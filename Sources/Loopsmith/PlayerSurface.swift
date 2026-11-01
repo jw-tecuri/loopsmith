@@ -101,12 +101,21 @@ final class CropOverlay: NSView {
          (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.left, CGPoint(x: r.minX, y: r.midY))]
     }
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .crosshair)
-        addCursorRect(selection.insetBy(dx: 7, dy: 7), cursor: .openHand)
+        registerCursorRect(bounds, cursor: .crosshair)
+        registerCursorRect(selection.insetBy(dx: 7, dy: 7), cursor: .openHand)
         for (handle, p) in handles(selection) {
             let cursor: NSCursor = [.left, .right].contains(handle) ? .resizeLeftRight : [.top, .bottom].contains(handle) ? .resizeUpDown : .crosshair
-            addCursorRect(CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14).intersection(bounds), cursor: cursor)
+            registerCursorRect(CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14), cursor: cursor)
         }
+    }
+    private func registerCursorRect(_ proposed: CGRect, cursor: NSCursor) {
+        // Insets on a tiny crop and intersections outside the view can produce
+        // CGRect.null (infinite coordinates), which AppKit rejects with an exception.
+        let rect = proposed.intersection(bounds).intersection(visibleRect)
+        guard !rect.isNull, !rect.isEmpty,
+              rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite else { return }
+        addCursorRect(rect, cursor: cursor)
     }
     override func draw(_ dirtyRect: NSRect) {
         let rect = selection
@@ -140,7 +149,7 @@ final class CropOverlay: NSView {
             hypot($0.1.x - origin.x, $0.1.y - origin.y) < hypot($1.1.x - origin.x, $1.1.y - origin.y)
         }), hypot(handle.1.x - origin.x, handle.1.y - origin.y) <= 12 {
             drag = .resize(handle.0)
-        } else { drag = selection.contains(origin) && crop != Crop() ? .move : .draw }
+        } else { drag = selection.contains(origin) ? .move : .draw }
     }
     override func mouseDragged(with event: NSEvent) {
         guard enabled, bounds.width > 0, bounds.height > 0 else { return }

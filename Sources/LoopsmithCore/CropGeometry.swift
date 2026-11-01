@@ -6,7 +6,100 @@ public enum CropHandle: CaseIterable, Sendable {
 
 public enum CropPixelField { case x, y, width, height }
 
+public enum CropAspectPreset: String, CaseIterable, Sendable {
+    case free = "Free"
+    case current = "Lock current ratio"
+    case original = "Original"
+    case square = "1:1"
+    case landscape = "4:3"
+    case portrait = "3:4"
+    case photo = "3:2"
+    case portraitPhoto = "2:3"
+    case wide = "16:9"
+    case tall = "9:16"
+    case iPadLargeLandscape = "iPad large landscape"
+    case iPadLargePortrait = "iPad large portrait"
+    case iPadProLandscape = "iPad Pro 11 landscape"
+    case iPadProPortrait = "iPad Pro 11 portrait"
+    case iPadLandscape = "iPad Air 4 landscape (59:41)"
+    case iPadPortrait = "iPad Air 4 portrait (41:59)"
+    case iPadMiniLandscape = "iPad mini landscape"
+    case iPadMiniPortrait = "iPad mini portrait"
+
+    public var isIPad: Bool {
+        switch self {
+        case .iPadLandscape, .iPadPortrait, .iPadLargeLandscape, .iPadLargePortrait,
+             .iPadProLandscape, .iPadProPortrait, .iPadMiniLandscape, .iPadMiniPortrait: return true
+        default: return false
+        }
+    }
+    public static var standardPresets: [Self] { allCases.filter { !$0.isIPad } }
+    public static var iPadPresets: [Self] { allCases.filter(\.isIPad) }
+
+    public var menuLabel: String {
+        switch self {
+        case .square: return "1:1 Square"
+        case .wide, .landscape, .photo: return "\(rawValue) Landscape"
+        case .tall, .portrait, .portraitPhoto: return "\(rawValue) Portrait"
+        case .iPadLandscape: return "59:41 Air 4/5/11″, iPad 10/A16 Landscape"
+        case .iPadPortrait: return "41:59 Air 4/5/11″, iPad 10/A16 Portrait"
+        case .iPadLargeLandscape: return "4:3 iPad 8/9, Air 13″, Pro 12.9″/13″ Landscape"
+        case .iPadLargePortrait: return "3:4 iPad 8/9, Air 13″, Pro 12.9″/13″ Portrait"
+        case .iPadProLandscape: return "10:7 Pro 11″ Landscape"
+        case .iPadProPortrait: return "7:10 Pro 11″ Portrait"
+        case .iPadMiniLandscape: return "3:2 mini 6 / A17 Pro Landscape"
+        case .iPadMiniPortrait: return "2:3 mini 6 / A17 Pro Portrait"
+        default: return rawValue
+        }
+    }
+
+    public var ratio: Double? {
+        switch self {
+        case .free, .original, .current: return nil
+        case .square: return 1
+        case .wide: return 16.0 / 9
+        case .tall: return 9.0 / 16
+        case .landscape: return 4.0 / 3
+        case .portrait: return 3.0 / 4
+        case .photo: return 3.0 / 2
+        case .portraitPhoto: return 2.0 / 3
+        case .iPadLandscape: return 59.0 / 41
+        case .iPadPortrait: return 41.0 / 59
+        case .iPadLargeLandscape: return 4.0 / 3
+        case .iPadLargePortrait: return 3.0 / 4
+        case .iPadProLandscape: return 10.0 / 7
+        case .iPadProPortrait: return 7.0 / 10
+        case .iPadMiniLandscape: return 3.0 / 2
+        case .iPadMiniPortrait: return 2.0 / 3
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .original: return "Orig."
+        case .current: return "Lock"
+        case .iPadLandscape: return "59:41"
+        case .iPadPortrait: return "41:59"
+        case .iPadLargeLandscape: return "4:3"
+        case .iPadLargePortrait: return "3:4"
+        case .iPadProLandscape: return "10:7"
+        case .iPadProPortrait: return "7:10"
+        case .iPadMiniLandscape: return "3:2"
+        case .iPadMiniPortrait: return "2:3"
+        default: return rawValue
+        }
+    }
+}
+
 public extension Crop {
+    /// Fit a ratio in normalized source coordinates without enlarging or moving the crop's center.
+    func fitting(ratio: Double) -> Crop {
+        guard isValid, ratio.isFinite, ratio > 0 else { return self }
+        let w = min(width, height * ratio)
+        let h = min(height, width / ratio)
+        return Crop(x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h)
+    }
+
     func moved(dx: Double, dy: Double) -> Crop {
         Crop(x: min(1 - width, max(0, x + dx)), y: min(1 - height, max(0, y + dy)), width: width, height: height)
     }

@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if flag { return true }
         showEditor?()
         return false
     }
@@ -97,14 +98,17 @@ final class Editor: ObservableObject {
     @Published var speedPercent = 100
     @Published var colorMode: GIFColorMode = .custom
     @Published var linked = true
+    @Published var confirmingCropReset = false
     @Published var cropping = false
     @Published var keepCropRatio = false
+    @Published var cropAspectPreset: CropAspectPreset = .free
     @Published var cropAspect = 16.0 / 9
     @Published var playing = false
     @Published var loading = false
     @Published var exporting = false
     @Published var progress = 0.0
     @Published var status = "Open a video to get started."
+    @Published var exportStatus: String?
     @Published var error: String?
     @Published var exported: URL?
     @Published var exportedFormat: OutputFormat = .gif
@@ -209,7 +213,17 @@ final class Editor: ObservableObject {
     }
     func resetCrop() {
         crop = Crop()
-        if keepCropRatio { cropAspect = ratio }
+        if keepCropRatio { cropAspect = ratio; cropAspectPreset = .original }
+    }
+    func setCropAspect(_ preset: CropAspectPreset) {
+        guard let info else { return }
+        cropAspectPreset = preset
+        guard preset != .free else { keepCropRatio = false; return }
+        pause(); cropping = true
+        let sourceAspect = Double(info.width) / Double(info.height)
+        cropAspect = preset == .original ? sourceAspect : preset.ratio ?? ratio
+        keepCropRatio = true
+        crop = crop.fitting(ratio: cropAspect / sourceAspect)
     }
     var busy: Bool { loading || exporting }
     var ratio: Double {
@@ -246,7 +260,7 @@ final class Editor: ObservableObject {
     }
     func load(_ url: URL) {
         guard !exporting else { return }
-        pause(); loading = true; status = "Reading video…"
+        pause(); loading = true; status = "Reading video…"; exportStatus = nil
         importTask?.cancel()
         let id = UUID(); importID = id
         importTask = Task { [self] in
@@ -256,6 +270,7 @@ final class Editor: ObservableObject {
                 guard importID == id else { return }
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
+                cropAspectPreset = keepCropRatio ? .original : .free
                 player.replaceCurrentItem(with: AVPlayerItem(url: url))
                 if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
                 endNotification = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [weak self] _ in
@@ -281,6 +296,13 @@ final class Editor: ObservableObject {
         if linked { width = min(4096, max(1, Int((Double(height) * ratio).rounded()))) }
     }
     func cropChanged() { updateWidth() }
+    func useCropSizeForOutput() {
+        guard info != nil else { return }
+        let cropWidth = max(1, pixelCrop(.width)), cropHeight = max(1, pixelCrop(.height))
+        let scale = min(1, 4096.0 / Double(max(cropWidth, cropHeight)))
+        width = max(1, Int((Double(cropWidth) * scale).rounded()))
+        height = max(1, Int((Double(cropHeight) * scale).rounded()))
+    }
     func export() {
         guard let info, canExport else { return }
         pause()
@@ -289,7 +311,7 @@ final class Editor: ObservableObject {
         panel.nameFieldStringValue = info.url.deletingPathExtension().lastPathComponent + "." + format.fileExtension
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let config = settings
-        exporting = true; progress = 0; exported = nil; status = "Encoding \(config.format.rawValue)…"
+        exporting = true; progress = 0; exported = nil; exportStatus = "Encoding \(config.format.rawValue)…"
         exportTask = Task {
             do {
                 try await AnimationExporter().export(info: info, settings: config, to: url) { value in
@@ -297,10 +319,10 @@ final class Editor: ObservableObject {
                 }
                 exported = url; exportedFormat = config.format
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                status = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
+                exportStatus = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
                 showPreview = true
-            } catch is CancellationError { status = "Export cancelled." }
-            catch { self.error = error.localizedDescription; status = "Export failed." }
+            } catch is CancellationError { exportStatus = "Export cancelled." }
+            catch { self.error = error.localizedDescription; exportStatus = "Export failed." }
             exporting = false; exportTask = nil
         }
     }

@@ -3,6 +3,28 @@ import Foundation
 @testable import LoopsmithCore
 
 struct CropGeometryTests {
+    @Test func aspectPresetsFitInsideCropWithoutMovingItsCenter() {
+        for sourceAspect in [16.0 / 9, 9.0 / 16] {
+            for crop in [Crop(), Crop(x: 0.17, y: 0.23, width: 0.61, height: 0.43)] {
+                for preset in CropAspectPreset.allCases {
+                    let physicalRatio = preset.ratio ?? sourceAspect
+                    let fitted = crop.fitting(ratio: physicalRatio / sourceAspect)
+                    #expect(fitted.isValid)
+                    #expect(abs(fitted.width * sourceAspect / fitted.height - physicalRatio) < 1e-9)
+                    #expect(abs(fitted.x + fitted.width / 2 - crop.x - crop.width / 2) < 1e-9)
+                    #expect(abs(fitted.y + fitted.height / 2 - crop.y - crop.height / 2) < 1e-9)
+                    #expect(fitted.width <= crop.width && fitted.height <= crop.height)
+                    #expect(abs(fitted.width - crop.width) < 1e-9 || abs(fitted.height - crop.height) < 1e-9)
+                }
+            }
+        }
+        #expect(CropAspectPreset.iPadLandscape.ratio == 2360.0 / 1640)
+        #expect(CropAspectPreset.iPadPortrait.ratio == 1640.0 / 2360)
+        let original = Crop(x: 0.1, y: 0.2, width: 0.4, height: 0.6)
+        #expect(original.fitting(ratio: 0) == original)
+        #expect(original.fitting(ratio: .infinity) == original)
+    }
+
     @Test func movingKeepsDimensionsAndClampsToFrame() {
         let crop = Crop(x: 0.2, y: 0.3, width: 0.4, height: 0.5)
         let bottomRight = crop.moved(dx: 10, dy: 10)

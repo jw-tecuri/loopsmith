@@ -115,3 +115,55 @@ All 22 tests pass. New APNG tests cover every dither at 16 and 256 colors with o
 
 
 Verified APNG initially shows Reduce colors off and full-color text. Enabling it reveals the shared controls (256 colors, Optimize palette on, Ordered default). Exported through the native Save dialog and visually inspected the animated preview. Raw file inspection confirms 8-bit indexed color type 3, one PLTE with 256 entries, 15 fcTL frames and exactly 1.00 s total at 320 × 180. This synthetic example is 126,035 bytes versus 295,193 bytes for the earlier full-color export of the same range/settings; savings vary with content. Rebuilt and restarted Loopsmith 0.6.0 and left the APNG palette controls visible.
+
+## Crop cursor crash regression
+
+The crash report identified an AppKit exception in CropOverlay.resetCursorRects. Cursor registration now clips to the visible bounds and skips null, empty, and nonfinite rectangles, including the null inset produced by crops narrower than 14 display points. Dragging inside a full-frame crop now uses the normal bounded move operation instead of starting a new crop.
+
+Rebuilt and restarted the release app. Verified dragging the full-frame 960 × 540 crop leaves its dimensions unchanged; entered one-pixel width and height without a crash, drew a small replacement crop, and moved it while preserving its dimensions. Reset to the full frame afterward. Code signature verification passes.
+
+## Initial playback controls and larger labels
+
+The playback buttons, timeline, and time/frame readout now remain visible before import, with interaction disabled until a source is available. Empty readouts show zero duration and frames. Small SwiftUI labels, explanations, status text, and time/frame text now use 12-point type; numeric row labels stay on one line. Rebuilt and restarted, and visually verified the empty window, disabled playback controls, aligned readouts, and sidebar label layout. The compact bottom editing rows retain their height. Build, diff whitespace check, and code signature verification pass.
+
+## Crop actions and separate input/export status
+
+Restored 12-point small text and hid the playback row until a video is loaded. Moved crop reset to the first row and added a second-row arrow that copies crop pixel dimensions to output dimensions, proportionally scaling only if necessary to stay within the existing 4096-pixel limit. Simplified the crop-lock tooltip to describe preserving the width/height proportion.
+
+Input status and export status now have separate model properties; export progress, saved messages, cancellation, and errors appear on the right, while source dimensions/duration remain on the left. Loading a new input clears the previous export status.
+
+Rebuilt and restarted. Verified no playback row in the initial window, playback row after import, 480 × 270 crop copied exactly to output by the arrow, and top-row reset restored 960 × 540. Exported a one-second 320 × 180 GIF and visually confirmed input details on the left and the saved filename/size beside export actions on the right. Diff whitespace and code signature checks pass.
+
+## Crop reset confirmation and loop ordering
+
+Crop reset now asks before restoring the full frame. Verified Cancel preserves a 480-pixel-wide crop and Reset Crop restores the 960 × 540 source. Loop type now precedes Loop count. Expanded Speed help to explain its multiplier on the timing above, unchanged source samples, unchanged loop delay, and normal-speed source preview. Rebuilt and restarted; build, diff whitespace, and code signature verification pass.
+
+## Speed slider
+
+Replaced the Speed numeric stepper with a slider, current percentage above the track, and explicit 25% / 400% endpoint labels. Values remain whole percentages and use the existing speed calculation. Verified the active slider updates both its percentage and duration summary, then restored 100%. Removed dense per-percent tick marks for a clean continuous track. Rebuilt and restarted the final app; diff whitespace and signature checks pass.
+
+## Centered logarithmic speed ticks
+
+Inspected GIF Brewery's running settings panel and native slider. Replaced the linear SwiftUI slider with a native NSSlider with five tick positions corresponding to 25%, 50%, 100%, 200%, and 400%. The logarithmic mapping places 100% at the center and each doubling one tick apart; intermediate percentages remain selectable. Added labels at each position and kept endpoint text inside the scroll viewport.
+
+Verified the centered default visually and set the next tick to 200%, which changed the six-second duration summary to three seconds with the same 90 frames. Rebuilt and restarted the final label adjustment. Build, diff whitespace, and signature verification pass.
+
+## Settings scrollbar clearance
+
+Extended the settings scroll viewport into its existing 14-point right margin, and placed that same margin inside the scroll content. The controls retain their 208-point width, right-edge gap, and total sidebar width; the overlay scrollbar now occupies the margin instead of covering controls. Rebuilt and restarted. Used the macOS Top window arrangement to reduce height, loaded the test video, and scrolled the settings while inspecting the visible bar. Confirmed the scrollbar sits to the right of steppers, pickers, and slider. Returned settings to the top. Build, diff whitespace, and signature verification pass.
+
+## Crop aspect-ratio presets
+
+Replaced the crop lock toggle with a compact ratio menu showing Free, Original, Lock current ratio, 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, 2:3, and iPad Air 4 landscape/portrait. Apple specifies 2360 × 1640 pixels (https://support.apple.com/en-lk/111905), giving exact ratios 59:41 and 41:59. Presets fit the largest matching rectangle within the existing crop, preserving its center, and lock subsequent resizing. Free only unlocks. Reset restores the full frame and identifies a retained lock as Original. New inputs update the menu consistently with the retained lock state.
+
+All 23 tests pass, including new center, containment, largest-fit, source orientation, and exact iPad ratio checks. Rebuilt and restarted. In the UI, square produced a centered 540 × 540 crop from 960 × 540; iPad landscape then produced approximately 540 × 375, and Free preserved those coordinates/dimensions. Restored the locked iPad landscape preset and verified the compact bottom rows fit at the existing minimum width/height. Also made the reopen delegate leave an already-visible window alone, preventing activation from dismissing its open menu. Diff whitespace and code signature checks pass.
+
+## Crop menu label alignment
+
+Switched preset items to native checked menu entries, reserving the checkmark gutter for every item so selected text does not indent. Swapped Lock current ratio and Original. Added Square / Landscape / Portrait descriptions and moved the iPad ratios to the front of their menu labels. Compact button titles stay unchanged. Rebuilt and restarted, visually verified all menu text aligns with Free checked, and selected 59:41 iPad Air 4 Landscape to confirm it still applies a locked ratio. Build, diff whitespace, and signature verification pass.
+
+## Grouped iPad crop presets
+
+Moved device presets into an iPad submenu, retaining the usual ratios at the top level. The Air 4/5/11-inch and iPad 10/A16 family retains exact 59:41 and 41:59. Grouped the other displays by their closest choice among 4:3, 3:2, and 10:7: standard iPad 8/9 plus large Air/Pro use 4:3; all 11-inch Pros introduced from 2020 onward use 10:7; mini 6/A17 Pro use 3:2. Both orientations are available and compact titles show only the ratio.
+
+Verified best-fit choices numerically by minimizing crop area loss. All 23 geometry/export tests pass, including fitting every new preset on landscape and portrait sources. Rebuilt and restarted, inspected the top-level menu and iPad submenu, and selected the 11-inch Pro landscape option: control shows locked 10:7 with a centered approximately 771 × 540 crop from 960 × 540. Diff whitespace and signature checks pass.

@@ -11,7 +11,7 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 8) {
                     preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if let info = model.info {
+                    if model.info != nil {
                         HStack(spacing: 10) {
                             Button { model.step(-1) } label: { Image(systemName: "backward.end.fill") }.help("Previous frame").accessibilityLabel("Previous frame")
                                 .keyboardShortcut(.leftArrow, modifiers: [])
@@ -25,16 +25,17 @@ struct ContentView: View {
                                 GridRow {
                                     Text(String(format: "%.2f", model.playhead)).gridColumnAlignment(.trailing)
                                     Text("/")
-                                    Text(String(format: "%.2f s", info.duration)).gridColumnAlignment(.leading)
+                                    Text(String(format: "%.2f s", (model.info?.duration ?? 0))).gridColumnAlignment(.leading)
                                 }
                                 GridRow {
-                                    Text("\(model.currentFrame)")
+                                    Text("\(model.info == nil ? 0 : model.currentFrame)")
                                     Text("/")
-                                    Text("\(model.sourceFrameCount) frames")
+                                    Text("\(model.info == nil ? 0 : model.sourceFrameCount) frames")
                                 }.foregroundStyle(.secondary)
-                            }.font(.system(.caption, design: .monospaced)).frame(width: 155)
+                            }.font(.system(size: 12, design: .monospaced)).frame(width: 165)
                                 .help("Source frame numbers; estimated for variable-frame-rate footage.")
                         }
+                        .disabled(model.info == nil || model.busy)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         trimControls
@@ -50,17 +51,22 @@ struct ContentView: View {
                     .disabled(model.info == nil || model.busy)
                 }.padding(12)
                 Divider()
-                outputControls.frame(width: 208).padding(14)
+                // Let the scrollbar use the existing outer margin, keeping the
+                // controls at their original width and distance from the edge.
+                outputControls.frame(width: 222).padding(.leading, 14).padding(.vertical, 14)
             }.disabled(model.busy)
             Divider()
             HStack(spacing: 10) {
                 Button("Open Video…", systemImage: "folder") { model.open() }.disabled(model.busy)
                 if model.loading { ProgressView().controlSize(.small) }
-                Text(model.status).font(.caption).lineLimit(1).truncationMode(.middle)
+                Text(model.status).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                if let status = model.exportStatus {
+                    Text(status).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                }
                 if model.exporting {
                     ProgressView(value: model.progress).frame(width: 90)
-                    Text("\(Int(model.progress * 100))%").font(.caption).monospacedDigit()
+                    Text("\(Int(model.progress * 100))%").font(.system(size: 12)).monospacedDigit()
                     Button("Cancel") { model.exportTask?.cancel() }
                 } else {
                     if let url = model.exported {
@@ -89,7 +95,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showPreview) {
             VStack {
                 if let url = model.exported { AnimationPreview(url: url).frame(minWidth: 500, minHeight: 400) }
-                Text("Exported \(model.exportedFormat.rawValue)").font(.caption).foregroundStyle(.secondary)
+                Text("Exported \(model.exportedFormat.rawValue)").font(.system(size: 12)).foregroundStyle(.secondary)
                 Button("Done") { model.showPreview = false }.keyboardShortcut(.defaultAction)
             }.padding(20)
         }
@@ -120,7 +126,7 @@ struct ContentView: View {
     func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(name).font(.caption).frame(width: 30, alignment: .leading)
+            Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
             seconds(value, label: "Selection \(name.lowercased())")
             Button { value.wrappedValue = model.playhead } label: {
                 HStack(spacing: 5) {
@@ -139,28 +145,53 @@ struct ContentView: View {
     var cropControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 38) }.toggleStyle(.button)
+                Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 60) }.toggleStyle(.button)
                     .accessibilityLabel("Edit Crop")
                     .onChange(of: model.cropping) { _, _ in model.pause() }
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
+                Button { model.confirmingCropReset = true } label: { Image(systemName: "arrow.counterclockwise") }
+                    .accessibilityLabel("Reset crop").help("Reset crop")
+                    .alert("Reset crop?", isPresented: $model.confirmingCropReset) {
+                        Button("Cancel", role: .cancel) { }
+                        Button("Reset Crop", role: .destructive) { model.resetCrop() }
+                    } message: {
+                        Text("Restore the crop to the full video frame?")
+                    }
             }.frame(height: 22)
             HStack(spacing: 8) {
-                Toggle(isOn: $model.keepCropRatio) {
-                    Image(systemName: model.keepCropRatio ? "lock.fill" : "lock.open").frame(width: 38)
-                }.toggleStyle(.button).accessibilityLabel("Keep crop ratio")
-                    .onChange(of: model.keepCropRatio) { _, enabled in if enabled { model.cropAspect = model.ratio } }
-                    .help("Lock the current crop proportions for fields and handles")
+                Menu {
+                    ForEach(CropAspectPreset.standardPresets, id: \.self) { preset in
+                        cropAspectItem(preset)
+                    }
+                    Menu("iPad") {
+                        ForEach(CropAspectPreset.iPadPresets, id: \.self) { preset in
+                            cropAspectItem(preset)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: model.keepCropRatio ? "lock.fill" : "lock.open")
+                            .font(.system(size: 9))
+                        Text(model.cropAspectPreset.shortLabel).font(.system(size: 12))
+                    }
+                }.frame(width: 72).accessibilityLabel("Crop aspect ratio")
+                    .help("Choose crop proportions, lock the current proportions, or choose Free to resize freely")
                 cropField("W", field: .width)
                 cropField("H", field: .height)
-                Button { model.resetCrop() } label: { Image(systemName: "arrow.counterclockwise") }
-                    .accessibilityLabel("Reset crop").help("Reset crop")
+                Button { model.useCropSizeForOutput() } label: { Image(systemName: "arrow.right") }
+                    .accessibilityLabel("Use crop size for output").help("Set output dimensions to the crop’s pixel size (up to 4096 pixels per side)")
             }.frame(height: 22)
         }.textFieldStyle(.roundedBorder)
     }
+    func cropAspectItem(_ preset: CropAspectPreset) -> some View {
+        Toggle(preset.menuLabel, isOn: Binding(
+            get: { preset == model.cropAspectPreset },
+            set: { selected in if selected { model.setCropAspect(preset) } }))
+    }
     func cropField(_ label: String, field: CropPixelField) -> some View {
         HStack(spacing: 4) {
-            Text(label).font(.caption).frame(width: 12)
+            Text(label).font(.system(size: 12)).frame(width: 12)
             TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { model.setPixelCrop(field, $0) }), format: .number.grouping(.never))
                 .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
         }
@@ -168,10 +199,10 @@ struct ContentView: View {
     var sizeControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("Output").font(.caption).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
                 HStack(spacing: 6) {
                     TextField("Output width", value: Binding(get: { model.width }, set: { model.width = $0; model.updateWidth() }), format: .number.grouping(.never)).frame(width: 57)
-                    Text("×").font(.caption).foregroundStyle(.secondary).frame(width: 10)
+                    Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
                     TextField("Output height", value: Binding(get: { model.height }, set: { model.height = $0; model.updateHeight() }), format: .number.grouping(.never)).frame(width: 57)
                 }
             }.frame(height: 22)
@@ -194,7 +225,7 @@ struct ContentView: View {
     var outputControls: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-            Text("EXPORT SETTINGS").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("EXPORT SETTINGS").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
             Picker("Format", selection: $model.format) {
                 ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
             }
@@ -205,7 +236,7 @@ struct ContentView: View {
                 integerControl("Frames per second", value: $model.fps, range: 1...50)
             } else {
                 HStack(spacing: 4) {
-                    Text("Frames per second").font(.caption)
+                    Text("Frames per second").font(.system(size: 12)).fixedSize()
                     Spacer(minLength: 0)
                     TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
                               format: .number.precision(.fractionLength(0...2)).grouping(.never))
@@ -221,38 +252,45 @@ struct ContentView: View {
                 .disabled(model.automaticTiming)
                 .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
             Divider()
-            integerControl("Loop count", value: $model.loopCount, range: 0...65535)
-                .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
-            Text(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
-                .font(.caption).foregroundStyle(.secondary)
             Picker("Loop type", selection: $model.loopType) {
                 ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            integerControl("Loop count", value: $model.loopCount, range: 0...65535)
+                .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
+            Text(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
             integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: 0...60000)
                 .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
-            integerControl("Speed (%)", value: $model.speedPercent, range: 25...400)
-                .help("Changes playback speed without changing which video frames are sampled. Loop delay stays unchanged.")
+            VStack(spacing: 4) {
+                HStack {
+                    Text("Speed (%)").font(.system(size: 12))
+                    Spacer()
+                    Text("\(model.speedPercent)%").monospacedDigit()
+                }
+                SpeedSlider(speed: $model.speedPercent).frame(height: 25)
+            }
+                .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
             if model.settingsAreValid {
                 Text("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
                 if model.loopType != .normal {
                     Text("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             } else if model.info != nil {
                 Text("Check timing, dimensions, and frame count (up to 15,000 output frames).")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.system(size: 12)).foregroundStyle(.orange)
             }
             Divider()
             switch model.format {
             case .gif:
-                Text("PALETTE").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("PALETTE").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Toggle("Automatic", isOn: Binding(get: { model.colorMode == .automatic },
                                                     set: { model.colorMode = $0 ? .automatic : .custom }))
                     .help("Let macOS choose the GIF palette and frame optimization.")
                 if model.colorMode == .automatic {
                     Text("macOS chooses the GIF palette and frame optimization.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 } else {
                     paletteControls
                 }
@@ -263,20 +301,21 @@ struct ContentView: View {
                     Slider(value: $model.webpQuality, in: 0...100, step: 1).accessibilityLabel("WebP quality")
                 }
                 Text(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
             case .apng:
-                Text("PALETTE").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("PALETTE").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
                     .help("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
                 if model.reduceAPNGColors {
                     paletteControls
                 } else {
                     Text("Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            Text("Silent preview · export has no audio").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+            Text("Silent preview · export has no audio").font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 8)
         }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 14)
         }.disabled(model.info == nil)
     }
     var paletteControls: some View {
@@ -287,17 +326,17 @@ struct ContentView: View {
             Toggle("Optimize palette", isOn: $model.optimizePalette)
                 .help("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
             Text(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 12)).foregroundStyle(.secondary)
             Picker("Dithering", selection: $model.dither) {
                 ForEach(GIFDither.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             Text(model.dither.explanation)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
     func integerControl(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack(spacing: 4) {
-            Text(label).font(.caption)
+            Text(label).font(.system(size: 12)).fixedSize()
             Spacer(minLength: 0)
             TextField(label, value: value, format: .number.grouping(.never))
                 .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel(label)
@@ -307,6 +346,37 @@ struct ContentView: View {
     func seconds(_ value: Binding<Double>, label: String) -> some View {
         TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
             .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
+    }
+}
+
+struct SpeedSlider: NSViewRepresentable {
+    @Binding var speed: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(speed: $speed) }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let slider = NSSlider(value: 0, minValue: -2, maxValue: 2,
+                              target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        slider.numberOfTickMarks = 5
+        slider.tickMarkPosition = .below
+        slider.allowsTickMarkValuesOnly = false
+        slider.isContinuous = true
+        slider.setAccessibilityLabel("Speed (%)")
+        return slider
+    }
+
+    func updateNSView(_ slider: NSSlider, context: Context) {
+        context.coordinator.speed = $speed
+        slider.doubleValue = log2(Double(max(25, min(400, speed))) / 100)
+        slider.isEnabled = context.environment.isEnabled
+    }
+
+    final class Coordinator: NSObject {
+        var speed: Binding<Int>
+        init(speed: Binding<Int>) { self.speed = speed }
+        @objc func changed(_ slider: NSSlider) {
+            speed.wrappedValue = max(25, min(400, Int((100 * pow(2, slider.doubleValue)).rounded())))
+        }
     }
 }
 
