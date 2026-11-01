@@ -1,0 +1,104 @@
+import Testing
+import AVFoundation
+import ImageIO
+import CWebP
+@testable import LoopsmithCore
+
+struct TimingTests {
+    @Test func manualSamplesSpeedAndLoopTypes() throws {
+        var settings = ExportSettings(start: 2, end: 6, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+            loopType: .reverse, loopCount: 3, loopDelayMS: 250, manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+        #expect(settings.frameIndices == [3,2,1,0])
+        #expect(settings.requestedFrameRate == 12.5)
+        #expect(settings.sourceOffset(3) == 3)
+        #expect(abs(settings.outputDuration-0.41) < 0.001)
+        settings.loopType = .palindrome
+        #expect(settings.frameIndices == [0,1,2,3,2,1])
+        #expect(abs(settings.outputDuration-0.49) < 0.001)
+        settings.loopCount = 1
+        #expect(settings.frameIndices == [0,1,2,3,2,1,0])
+        settings.manualFrameCount = 15000
+        #expect(settings.requestedFrameRate == 12.5)
+        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+        settings.manualFrameCount = 0
+        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+        settings.manualFrameCount = 4; settings.loopDelayMS = -1
+        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+    }
+
+    @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for mode in GIFColorMode.allCases {
+            let url = folder.appendingPathComponent("\(mode).gif")
+            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+                colorMode: mode, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
+                manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            #expect(CGImageSourceGetCount(source) == 4)
+            let props = CGImageSourceCopyProperties(source, nil)! as NSDictionary
+            let gif = props[kCGImagePropertyGIFDictionary] as! NSDictionary
+            #expect((gif[kCGImagePropertyGIFLoopCount] as? NSNumber)?.intValue == 3)
+            let bytes = try Data(contentsOf: url)
+            let loopExtension = try #require(bytes.range(of: Data("NETSCAPE2.0".utf8)))
+            let countOffset = loopExtension.upperBound+2
+            #expect(Int(bytes[countOffset]) | Int(bytes[countOffset+1])<<8 == 2)
+            var delays = [Double]()
+            for index in 0..<4 {
+                let props = CGImageSourceCopyPropertiesAtIndex(source,index,nil)! as NSDictionary
+                let gif = props[kCGImagePropertyGIFDictionary] as! NSDictionary
+                delays.append((gif[kCGImagePropertyGIFUnclampedDelayTime] as! NSNumber).doubleValue)
+                #expect(CGImageSourceCreateImageAtIndex(source,index,nil) != nil)
+            }
+            #expect(zip(delays,[0.04,0.04,0.04,0.29]).allSatisfy { abs($0-$1) < 0.001 })
+            let forwardURL = folder.appendingPathComponent("\(mode)-forward.gif")
+            var forward = settings; forward.loopType = .normal
+            try await AnimationExporter().export(info: info, settings: forward, to: forwardURL) { _ in }
+            let forwardSource = try #require(CGImageSourceCreateWithURL(forwardURL as CFURL,nil))
+            let firstReverse = try #require(CGImageSourceCreateImageAtIndex(source,0,nil))
+            let lastForward = try #require(CGImageSourceCreateImageAtIndex(forwardSource,3,nil))
+            #expect(try rgbaBytes(firstReverse) == rgbaBytes(lastForward))
+            var single = settings; single.loopCount = 1
+            let singleURL = folder.appendingPathComponent("\(mode)-once.gif")
+            try await AnimationExporter().export(info: info, settings: single, to: singleURL) { _ in }
+            #expect(try Data(contentsOf: singleURL).range(of: Data("NETSCAPE2.0".utf8)) == nil)
+        }
+    }
+
+    @Test func webpAndAPNGEncodeFiniteLoopsAndEndPause() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for format in [OutputFormat.webp,.apng] {
+            let url = folder.appendingPathComponent("finite.\(format.fileExtension)")
+            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+                format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
+                manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            if format == .webp {
+                let data = try Data(contentsOf: url)
+                var width: Int32 = 0, height: Int32 = 0, count: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
+                #expect(data.withUnsafeBytes { FBWebPInspect($0.bindMemory(to: UInt8.self).baseAddress,data.count,&width,&height,&count,&loops,&duration) } == 1)
+                #expect(count == 4 && loops == 3 && duration == 410)
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+                generator.appliesPreferredTrackTransform = true
+                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+                let original = try await generator.image(at: CMTime(seconds: 1.125, preferredTimescale: 60000)).image
+                let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
+                var decoded = [UInt8](repeating:0,count:expected.count)
+                #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { FBWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)
+                #expect(decoded == expected)
+            } else {
+                let source = try #require(CGImageSourceCreateWithURL(url as CFURL,nil))
+                #expect(CGImageSourceGetCount(source) == 4)
+                let props = CGImageSourceCopyProperties(source,nil)! as NSDictionary
+                #expect(((props[kCGImagePropertyPNGDictionary] as? NSDictionary)?[kCGImagePropertyAPNGLoopCount] as? NSNumber)?.intValue == 3)
+                let last = CGImageSourceCopyPropertiesAtIndex(source,3,nil)! as NSDictionary
+                let png = last[kCGImagePropertyPNGDictionary] as! NSDictionary
+                #expect(abs((png[kCGImagePropertyAPNGUnclampedDelayTime] as! NSNumber).doubleValue-0.29) < 0.001)
+            }
+        }
+    }
+}

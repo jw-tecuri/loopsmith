@@ -1,0 +1,76 @@
+import Testing
+import Foundation
+@testable import LoopsmithCore
+
+struct CropGeometryTests {
+    @Test func movingKeepsDimensionsAndClampsToFrame() {
+        let crop = Crop(x: 0.2, y: 0.3, width: 0.4, height: 0.5)
+        let bottomRight = crop.moved(dx: 10, dy: 10)
+        #expect(bottomRight == Crop(x: 0.6, y: 0.5, width: 0.4, height: 0.5))
+        #expect(crop.moved(dx: -10, dy: -10) == Crop(x: 0, y: 0, width: 0.4, height: 0.5))
+    }
+    @Test func resizingPreservesOppositeCorner() {
+        let crop = Crop(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        let result = crop.resized(.topLeft, dx: 0.1, dy: -0.1)
+        #expect(abs(result.x - 0.3) < 1e-9)
+        #expect(abs(result.y - 0.1) < 1e-9)
+        #expect(abs(result.x + result.width - 0.7) < 1e-9)
+        #expect(abs(result.y + result.height - 0.7) < 1e-9)
+    }
+    @Test func everyHandleStaysInBoundsAndCannotInvert() {
+        let crop = Crop(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        for handle in CropHandle.allCases {
+            for dx in [-10.0, 10.0] {
+                for dy in [-10.0, 10.0] {
+                    let result = crop.resized(handle, dx: dx, dy: dy)
+                    #expect(result.isValid)
+                    #expect(result.width >= 0.009999 && result.height >= 0.009999)
+                }
+            }
+        }
+    }
+
+    @Test func pixelFieldsAreExactAndBounded() {
+        var crop = Crop()
+        crop = crop.settingPixels(.width, value: 640, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+        crop = crop.settingPixels(.height, value: 300, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+        crop = crop.settingPixels(.x, value: 100, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+        crop = crop.settingPixels(.y, value: 50, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+        #expect(abs(crop.x * 960 - 100) < 1e-6)
+        #expect(abs(crop.y * 540 - 50) < 1e-6)
+        #expect(abs(crop.width * 960 - 640) < 1e-6)
+        #expect(abs(crop.height * 540 - 300) < 1e-6)
+        let moved = crop.settingPixels(.x, value: 10000, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+        #expect(abs(moved.x * 960 - 320) < 1e-6)
+        #expect(moved.isValid)
+        let singlePixel = Crop(x: 959.0 / 960, y: 539.0 / 540, width: 1.0 / 960, height: 1.0 / 540)
+        for handle in CropHandle.allCases {
+            #expect(singlePixel.resized(handle, dx: -1, dy: -1).isValid)
+            #expect(singlePixel.resized(handle, dx: 1, dy: 1).isValid)
+        }
+    }
+
+    @Test func pixelSizeLockUpdatesOtherDimension() {
+        let half = Crop().settingPixels(.width, value: 480, sourceWidth: 960, sourceHeight: 540, lockedAspect: 16.0 / 9)
+        #expect(abs(half.width * 960 - 480) < 1e-6)
+        #expect(abs(half.height * 540 - 270) < 1e-6)
+        let portrait = Crop(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+            .settingPixels(.height, value: 900, sourceWidth: 540, sourceHeight: 960, lockedAspect: 9.0 / 16)
+        #expect(portrait.isValid)
+        #expect(abs(portrait.width * 540 / (portrait.height * 960) - 9.0 / 16) < 0.002)
+    }
+
+    @Test func lockedHandlesAndDrawingPreserveRatioAtFrameEdges() {
+        let crop = Crop(x: 0.2, y: 0.2, width: 0.45, height: 0.3)
+        for handle in CropHandle.allCases {
+            for delta in [-3.0, -0.1, 0.1, 3.0] {
+                let result = crop.resized(handle, dx: delta, dy: delta, lockedRatio: 1.5)
+                #expect(result.isValid)
+                #expect(abs(result.width / result.height - 1.5) < 1e-6)
+            }
+        }
+        let drawn = Crop.drawn(from: CGPoint(x: 0.8, y: 0.8), to: CGPoint(x: 0.1, y: 0.2), lockedRatio: 1.5)
+        #expect(drawn.isValid)
+        #expect(abs(drawn.width / drawn.height - 1.5) < 1e-6)
+    }
+}

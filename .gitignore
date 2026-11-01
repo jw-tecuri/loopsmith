@@ -1,0 +1,6 @@
+.build/
+dist/
+.DS_Store
+# Generated test output stays local; only the sample input clips are tracked.
+test-media/*
+!test-media/*.mp4

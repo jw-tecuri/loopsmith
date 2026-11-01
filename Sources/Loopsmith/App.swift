@@ -1,0 +1,307 @@
+import SwiftUI
+import Combine
+import AppKit
+import AVFoundation
+import UniformTypeIdentifiers
+import LoopsmithCore
+
+@main
+struct LoopsmithApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var model = Editor()
+    var body: some Scene {
+        Window("Loopsmith", id: "editor") {
+            EditorWindow(model: model, appDelegate: appDelegate)
+                .frame(minWidth: 1080, minHeight: 620)
+        }
+        .defaultSize(width: 1120, height: 790)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Loopsmith") {
+                    AppDelegate.applyIdentity()
+                    NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: NSApp.applicationIconImage as Any])
+                }
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("Open Video…") {
+                    appDelegate.showEditor?()
+                    model.open()
+                }.keyboardShortcut("o").disabled(model.busy)
+            }
+        }
+    }
+}
+
+private struct EditorWindow: View {
+    @ObservedObject var model: Editor
+    let appDelegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        ContentView(model: model)
+            .onAppear {
+                AppDelegate.applyIdentity()
+                // Keep the scene action available after the last window closes.
+                appDelegate.showEditor = { openWindow(id: "editor") }
+            }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var showEditor: (() -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showEditor?()
+        return false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.applyIdentity()
+    }
+    static func applyIdentity() {
+        NSApp.setActivationPolicy(.regular)
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/AppIcon.icns")
+        if let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+            NSApp.dockTile.display()
+        }
+    }
+}
+
+@MainActor
+final class Editor: ObservableObject {
+    @Published var info: VideoInfo?
+    let player = AVPlayer()
+    private var timeObserver: Any?
+    private var boundaryObserver: Any?
+    private var seekID = UUID()
+    private var loopingBack = false
+    private var endNotification: NSObjectProtocol?
+    @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
+    @Published var end = 1.0 { didSet { updatePlaybackBoundary() } }
+    @Published var playhead = 0.0
+    @Published var crop = Crop()
+    @Published var width = 640
+    @Published var height = 360
+    @Published var fps = 15
+    @Published var loopCount = 0
+    @Published var loopType: LoopType = .normal
+    @Published var loopDelayMS = 0
+    @Published var automaticTiming = true
+    @Published var manualFrameCount = 15
+    @Published var manualFrameDelayMS = 67
+    @Published var speedPercent = 100
+    @Published var colorMode: GIFColorMode = .custom
+    @Published var linked = true
+    @Published var cropping = false
+    @Published var keepCropRatio = false
+    @Published var cropAspect = 16.0 / 9
+    @Published var playing = false
+    @Published var loading = false
+    @Published var exporting = false
+    @Published var progress = 0.0
+    @Published var status = "Open a video to get started."
+    @Published var error: String?
+    @Published var exported: URL?
+    @Published var exportedFormat: OutputFormat = .gif
+    @Published var showPreview = false
+    @Published var format: OutputFormat = .gif
+    @Published var colors = 256
+    @Published var optimizePalette = true
+    @Published var dither: GIFDither = .ordered
+    @Published var webpLossless = false
+    @Published var webpQuality = 80.0
+    @Published var reduceAPNGColors = false
+    var exportTask: Task<Void, Never>?
+    private var importTask: Task<Void, Never>?
+    private var importID = UUID()
+    init() {
+        player.isMuted = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in
+                guard let self, !self.loopingBack, time.seconds.isFinite else { return }
+                self.playhead = time.seconds
+                if self.playing && time.seconds >= self.end - 0.005 { self.restartSelection() }
+            }
+        }
+    }
+    deinit {
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
+        if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
+    }
+    func pause() { playing = false; player.pause() }
+    func togglePlayback() {
+        guard let info, !busy else { return }
+        if playing { pause(); return }
+        guard start >= 0, end > start, end <= info.duration + 0.001 else { return }
+        playing = true
+        if playhead < start || playhead >= end - 0.02 { restartSelection() }
+        else { player.play() }
+    }
+    private func restartSelection() {
+        guard !loopingBack else { return }
+        loopingBack = true
+        let target = min(max(0, start), info?.duration ?? 0)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.loopingBack = false
+                if finished && self.playing { self.player.play() }
+            }
+        }
+    }
+    private func updatePlaybackBoundary() {
+        if let boundaryObserver { player.removeTimeObserver(boundaryObserver); self.boundaryObserver = nil }
+        guard end.isFinite, end > start, end > 0 else { pause(); return }
+        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(seconds: end, preferredTimescale: 60000))], queue: .main) { [weak self] in
+            Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
+        }
+    }
+    func seek(_ seconds: Double) {
+        guard let info, seconds.isFinite else { return }
+        pause()
+        let target = min(info.duration, max(0, seconds))
+        playhead = target
+        let id = UUID(); seekID = id
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor [weak self] in
+                guard let self, finished, self.seekID == id else { return }
+                self.playhead = target
+            }
+        }
+    }
+    func step(_ direction: Double) {
+        if let event = NSApp.currentEvent, event.type == .keyDown,
+           event.keyCode == 123 || event.keyCode == 124,
+           let editor = (event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder) as? NSTextView {
+            editor.interpretKeyEvents([event])
+            return
+        }
+        guard !busy, let item = player.currentItem else { return }
+        pause()
+        item.step(byCount: direction < 0 ? -1 : 1)
+    }
+    var sourceFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * max(1, info?.fps ?? 30) - 1e-6))) }
+    var currentFrame: Int { min(sourceFrameCount, max(1, Int(floor(playhead * max(1, info?.fps ?? 30) + 1e-4)) + 1)) }
+    var normalizedCropRatio: Double? {
+        guard keepCropRatio, let info else { return nil }
+        return cropAspect * Double(info.height) / Double(info.width)
+    }
+    func pixelCrop(_ field: CropPixelField) -> Int {
+        guard let info else { return 0 }
+        switch field {
+        case .x: return Int((crop.x * Double(info.width)).rounded())
+        case .y: return Int((crop.y * Double(info.height)).rounded())
+        case .width: return Int((crop.width * Double(info.width)).rounded())
+        case .height: return Int((crop.height * Double(info.height)).rounded())
+        }
+    }
+    func setPixelCrop(_ field: CropPixelField, _ value: Int) {
+        guard let info else { return }
+        pause(); cropping = true
+        crop = crop.settingPixels(field, value: value, sourceWidth: info.width, sourceHeight: info.height,
+                                  lockedAspect: keepCropRatio ? cropAspect : nil)
+    }
+    func resetCrop() {
+        crop = Crop()
+        if keepCropRatio { cropAspect = ratio }
+    }
+    var busy: Bool { loading || exporting }
+    var ratio: Double {
+        guard let info else { return 16.0 / 9 }
+        return Double(info.width) * crop.width / (Double(info.height) * crop.height)
+    }
+    var settings: ExportSettings {
+        ExportSettings(start: start, end: end, fps: fps, width: width, height: height, crop: crop, loop: loopCount != 1,
+                       format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
+                       webpLossless: webpLossless, webpQuality: webpQuality,
+                       colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
+                       manualFrameCount: automaticTiming ? nil : manualFrameCount,
+                       manualFrameDelayMS: automaticTiming ? nil : manualFrameDelayMS, speedPercent: speedPercent,
+                       reduceAPNGColors: reduceAPNGColors)
+    }
+    func setAutomaticTiming(_ enabled: Bool) {
+        if !enabled && automaticTiming {
+            manualFrameCount = min(15000,settings.sourceFrameCount)
+            manualFrameDelayMS = max(1,Int((1000.0/Double(max(1,fps))).rounded()))
+        }
+        automaticTiming = enabled
+    }
+    var settingsAreValid: Bool {
+        guard let info else { return false }
+        return (try? settings.validate(duration: info.duration)) != nil
+    }
+    var canExport: Bool { settingsAreValid && !busy }
+    func open() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { load(url) }
+    }
+    func load(_ url: URL) {
+        guard !exporting else { return }
+        pause(); loading = true; status = "Reading video…"
+        importTask?.cancel()
+        let id = UUID(); importID = id
+        importTask = Task { [self] in
+            do {
+                let loaded = try await VideoInfo.load(url)
+                try Task.checkCancellation()
+                guard importID == id else { return }
+                info = loaded; crop = Crop(); cropping = false
+                cropAspect = Double(loaded.width) / Double(loaded.height)
+                player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
+                endNotification = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
+                }
+                start = 0; end = loaded.duration; playhead = 0
+                width = min(640, loaded.width)
+                height = max(1, Int((Double(width) / ratio).rounded()))
+                fps = min(15, max(1, Int(loaded.fps.rounded())))
+                exported = nil
+                status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
+            } catch is CancellationError { return }
+            catch { self.error = error.localizedDescription; status = "Could not open video." }
+            if importID == id { loading = false }
+        }
+    }
+    func updateWidth() {
+        width = min(4096, max(1, width))
+        if linked { height = min(4096, max(1, Int((Double(width) / ratio).rounded()))) }
+    }
+    func updateHeight() {
+        height = min(4096, max(1, height))
+        if linked { width = min(4096, max(1, Int((Double(height) * ratio).rounded()))) }
+    }
+    func cropChanged() { updateWidth() }
+    func export() {
+        guard let info, canExport else { return }
+        pause()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [format.contentType]
+        panel.nameFieldStringValue = info.url.deletingPathExtension().lastPathComponent + "." + format.fileExtension
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let config = settings
+        exporting = true; progress = 0; exported = nil; status = "Encoding \(config.format.rawValue)…"
+        exportTask = Task {
+            do {
+                try await AnimationExporter().export(info: info, settings: config, to: url) { value in
+                    await MainActor.run { self.progress = value }
+                }
+                exported = url; exportedFormat = config.format
+                let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                status = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
+                showPreview = true
+            } catch is CancellationError { status = "Export cancelled." }
+            catch { self.error = error.localizedDescription; status = "Export failed." }
+            exporting = false; exportTask = nil
+        }
+    }
+}

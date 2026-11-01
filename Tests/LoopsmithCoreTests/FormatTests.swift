@@ -1,0 +1,163 @@
+import Testing
+import AVFoundation
+import ImageIO
+import CWebP
+@testable import LoopsmithCore
+
+struct FormatTests {
+    @Test func errorDiffusionPreservesAverageToneAndHandlesNarrowImages() {
+        let palette = GIFPalette(rgb: [0,0,0,255,255,255])
+        let gray = Array(repeating: [UInt8](arrayLiteral:80,80,80,255), count: 128*64).flatMap { $0 }
+        let none = palette.indices(gray, width: 128, dither: .none)
+        var outputs = [[UInt8]]()
+        for dither in [GIFDither.sierra, .floydSteinberg] {
+            let output = palette.indices(gray, width: 128, dither: dither)
+            let average = Double(output.reduce(0) { $0 + Int($1)*255 }) / Double(output.count)
+            #expect(abs(average-80) < 5)
+            #expect(output != none)
+            #expect(output == palette.indices(gray, width: 128, dither: dither))
+            outputs.append(output)
+            for (width,height) in [(1,1),(1,100),(2,100),(100,1)] {
+                for value: UInt8 in [0,80,255] {
+                    let image = Array(repeating: [UInt8](arrayLiteral:value,value,value,255), count: width*height).flatMap { $0 }
+                    let indices = palette.indices(image, width: width, dither: dither)
+                    #expect(indices.count == width*height)
+                    #expect(indices.allSatisfy { $0 < 2 })
+                    if value != 80 { #expect(indices.allSatisfy { $0 == (value == 0 ? 0 : 1) }) }
+                }
+            }
+        }
+        #expect(outputs[0] != outputs[1])
+    }
+
+    @Test func gifLZWRoundTripsAcrossCodeWidthsAndDictionaryResets() throws {
+        let folder = try ExportTests().directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let width = 320, height = 160
+        for colors in [16,32,64,128,256] {
+            let palette = (0..<colors).flatMap { [UInt8($0), UInt8(255-$0), UInt8($0/2)] }
+            var state: UInt32 = 42
+            let indices: [UInt8] = (0..<(width*height)).map { _ in
+                state = state &* 1664525 &+ 1013904223
+                return UInt8((state >> 16) % UInt32(colors))
+            }
+            let url = folder.appendingPathComponent("\(colors).gif")
+            let writer = try GIFWriter(url: url, width: width, height: height, palette: palette, playbackCount: 0)
+            try writer.add(indices, delay: 0.1); try writer.finish()
+            let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            let bytes = try rgbaBytes(image)
+            var mismatches = 0
+            for p in indices.indices {
+                let expected = Int(indices[p])*3
+                if bytes[p*4] != palette[expected] || bytes[p*4+1] != palette[expected+1] || bytes[p*4+2] != palette[expected+2] { mismatches += 1 }
+            }
+            #expect(mismatches == 0, "\(colors) colors: \(mismatches) mismatches")
+        }
+    }
+
+    @Test func optimizedPaletteReducesErrorAndOrderedDitherChangesMapping() throws {
+        var rgba = [UInt8]()
+        for y in 0..<64 { for x in 0..<128 {
+            rgba += [UInt8(40+x),UInt8(70+y*2),UInt8(100+x/2),255]
+        } }
+        var histogram = PaletteHistogram(); histogram.add(rgba)
+        let optimized = GIFPalette(rgb: histogram.palette(colors: 64))
+        let fixed = GIFPalette.fixed(colors: 64)
+        func error(_ palette: GIFPalette) -> Int {
+            let indices = palette.indices(rgba, width: 128, dither: .none)
+            return indices.indices.reduce(0) { sum, p in
+                (0..<3).reduce(sum) { value, c in
+                    let d = Int(rgba[p*4+c])-Int(palette.rgb[Int(indices[p])*3+c])
+                    return value+d*d
+                }
+            }
+        }
+        #expect(error(optimized) < error(fixed)/2)
+        #expect(optimized.indices(rgba, width: 128, dither: .ordered) != optimized.indices(rgba, width: 128, dither: .none))
+        #expect(optimized.rgb.count <= 64*3)
+    }
+
+    @Test func animatedWebPAndAPNGRoundTripDimensionsTimingLoopsAndPalindrome() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder, rotated: true))
+        for format in [OutputFormat.webp, .apng] {
+            for loop in [false,true] {
+                let url = folder.appendingPathComponent("\(format)-\(loop).\(format.fileExtension)")
+                let settings = ExportSettings(start: 0.1, end: 0.6, fps: 10, width: 24, height: 40,
+                                              crop: Crop(), loop: loop, palindrome: true, format: format, webpLossless: true)
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+                generator.appliesPreferredTrackTransform = true
+                generator.requestedTimeToleranceBefore = .zero
+                generator.requestedTimeToleranceAfter = .zero
+                let original = try await generator.image(at: CMTime(seconds: settings.start, preferredTimescale: 60000)).image
+                let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))
+                try Data("existing".utf8).write(to: url)
+                try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+                if format == .webp {
+                    let data = try Data(contentsOf: url)
+                    var w: Int32 = 0, h: Int32 = 0, frames: Int32 = 0, loops: Int32 = -1, duration: Int32 = 0
+                    let success = data.withUnsafeBytes { FBWebPInspect($0.bindMemory(to: UInt8.self).baseAddress, data.count, &w, &h, &frames, &loops, &duration) }
+                    #expect(success == 1)
+                    var decoded = [UInt8](repeating: 0, count: expected.count)
+                    let copied = decoded.withUnsafeMutableBufferPointer { output in
+                        data.withUnsafeBytes { input in FBWebPCopyFrame(input.bindMemory(to: UInt8.self).baseAddress, data.count, 0, output.baseAddress, output.count) }
+                    }
+                    #expect(copied == 1)
+                    #expect(decoded == expected)
+                    let turn = settings.sourceFrameCount-2
+                    var reverse = [UInt8](repeating: 0, count: expected.count)
+                    let firstIndex = settings.frameIndices.firstIndex(of: turn)!
+                    let lastIndex = settings.frameIndices.lastIndex(of: turn)!
+                    _ = decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { FBWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(firstIndex), out.baseAddress, out.count) } }
+                    _ = reverse.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { FBWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(lastIndex), out.baseAddress, out.count) } }
+                    #expect(decoded == reverse)
+                    #expect(w == 24 && h == 40)
+                    #expect(frames == Int32(settings.frameCount))
+                    #expect(loops == (loop ? 0 : 1))
+                    #expect(duration == Int32((settings.outputDuration*1000).rounded()))
+                } else {
+                    let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+                    #expect(CGImageSourceGetCount(source) == settings.frameCount)
+                    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                    #expect(image.width == 24 && image.height == 40)
+                    #expect(try rgbaBytes(image) == expected)
+                    let forward = try #require(CGImageSourceCreateImageAtIndex(source, 1, nil))
+                    let reverseIndex = settings.frameIndices.lastIndex(of: 1)!
+                    let reverse = try #require(CGImageSourceCreateImageAtIndex(source, reverseIndex, nil))
+                    #expect(try rgbaBytes(forward) == rgbaBytes(reverse))
+                    let props = CGImageSourceCopyProperties(source, nil)! as NSDictionary
+                    let png = try #require(props[kCGImagePropertyPNGDictionary] as? NSDictionary)
+                    #expect((png[kCGImagePropertyAPNGLoopCount] as? NSNumber)?.intValue == (loop ? 0 : 1))
+                    var duration = 0.0
+                    for index in 0..<settings.frameCount {
+                        let frame = CGImageSourceCopyPropertiesAtIndex(source, index, nil)! as NSDictionary
+                        let timing = frame[kCGImagePropertyPNGDictionary] as! NSDictionary
+                        duration += (timing[kCGImagePropertyAPNGUnclampedDelayTime] as! NSNumber).doubleValue
+                    }
+                    #expect(abs(duration-settings.outputDuration) < 0.002)
+                }
+            }
+        }
+    }
+
+    @Test func cancellationPreservesDestinationsForNewFormats() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for format in [OutputFormat.webp, .apng] {
+            let url = folder.appendingPathComponent("keep.\(format.fileExtension)")
+            let original = Data("keep me".utf8); try original.write(to: url)
+            let task = Task {
+                try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
+                    width: 40, height: 24, crop: Crop(), loop: true, format: format), to: url) { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+            do { try await task.value; Issue.record("Expected cancellation") } catch is CancellationError {}
+            #expect(try Data(contentsOf: url) == original)
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".loopsmith-") })
+        }
+    }
+}

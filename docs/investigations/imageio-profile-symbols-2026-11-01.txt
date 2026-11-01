@@ -1,0 +1,10 @@
+macOS 27.2 (26B123); ImageIO 2851.1.8
+Three-second sample of the synthetic investigation process; no user files were encoded.
+Observed stack routines (addresses/offsets omitted):
+GIFWritePlugin::writeAllFramesWithGlobalColorMap()
+ColorQuantization::generateFromRGBImageWu
+ColorQuantization::hist3d
+ColorQuantization::m3d
+ColorQuantization::cut
+ColorQuantization::maximize
+GIFWritePlugin::reduceFrame

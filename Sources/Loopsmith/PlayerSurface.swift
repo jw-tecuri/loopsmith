@@ -1,0 +1,163 @@
+import AppKit
+import SwiftUI
+import AVFoundation
+import LoopsmithCore
+
+struct PlayerSurface: NSViewRepresentable {
+    let player: AVPlayer
+    let sourceSize: CGSize
+    @Binding var crop: Crop
+    let editing: Bool
+    let outputRatio: Double
+    let lockedCropRatio: Double?
+    let beginCrop: () -> Void
+    func makeNSView(context: Context) -> PlayerView { PlayerView() }
+    func updateNSView(_ view: PlayerView, context: Context) {
+        view.playerLayer.player = player
+        view.sourceSize = sourceSize
+        view.crop = crop
+        view.editing = editing
+        view.outputRatio = outputRatio
+        view.overlay.crop = crop
+        view.overlay.onChange = { crop = $0 }
+        view.overlay.onBegin = beginCrop
+        view.overlay.enabled = context.environment.isEnabled
+        view.overlay.lockedRatio = lockedCropRatio
+        view.needsLayout = true
+        view.overlay.needsDisplay = true
+        view.window?.invalidateCursorRects(for: view.overlay)
+    }
+}
+
+final class PlayerView: NSView {
+    let playerLayer = AVPlayerLayer()
+    let viewport = NSView()
+    let overlay = CropOverlay()
+    var sourceSize = CGSize(width: 16, height: 9)
+    var crop = Crop()
+    var editing = false
+    var outputRatio = 16.0 / 9
+    override var isFlipped: Bool { true }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        viewport.wantsLayer = true
+        viewport.layer?.masksToBounds = true
+        viewport.layer?.addSublayer(playerLayer)
+        playerLayer.videoGravity = .resize
+        addSubview(viewport)
+        addSubview(overlay)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layout() {
+        super.layout()
+        let aspect = editing ? sourceSize.width / sourceSize.height : max(0.001, outputRatio)
+        let w = min(bounds.width, bounds.height * aspect)
+        let h = w / aspect
+        let rect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        viewport.frame = rect
+        overlay.frame = rect
+        overlay.isHidden = !editing
+        if editing { playerLayer.frame = CGRect(origin: .zero, size: rect.size) }
+        else {
+            // CALayer's local coordinates are bottom-up. Crop coordinates are top-left.
+            let fullWidth = w / crop.width, fullHeight = h / crop.height
+            playerLayer.frame = CGRect(x: -crop.x * fullWidth,
+                                       y: -(1 - crop.y - crop.height) * fullHeight,
+                                       width: fullWidth, height: fullHeight)
+        }
+        CATransaction.commit()
+    }
+}
+
+final class CropOverlay: NSView {
+    var enabled = true
+    var lockedRatio: Double?
+    var crop = Crop()
+    var onChange: (Crop) -> Void = { _ in }
+    var onBegin: () -> Void = {}
+    private var original = Crop()
+    private var origin = CGPoint.zero
+    private enum Drag { case move, resize(CropHandle), draw }
+    private var drag: Drag = .draw
+    override var isFlipped: Bool { true }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Crop rectangle: drag inside to move, drag eight handles to resize, drag outside to draw")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    private var selection: CGRect {
+        CGRect(x: crop.x * bounds.width, y: crop.y * bounds.height,
+               width: crop.width * bounds.width, height: crop.height * bounds.height)
+    }
+    private func handles(_ r: CGRect) -> [(CropHandle, CGPoint)] {
+        [(.topLeft, CGPoint(x: r.minX, y: r.minY)), (.top, CGPoint(x: r.midX, y: r.minY)),
+         (.topRight, CGPoint(x: r.maxX, y: r.minY)), (.right, CGPoint(x: r.maxX, y: r.midY)),
+         (.bottomRight, CGPoint(x: r.maxX, y: r.maxY)), (.bottom, CGPoint(x: r.midX, y: r.maxY)),
+         (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.left, CGPoint(x: r.minX, y: r.midY))]
+    }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+        addCursorRect(selection.insetBy(dx: 7, dy: 7), cursor: .openHand)
+        for (handle, p) in handles(selection) {
+            let cursor: NSCursor = [.left, .right].contains(handle) ? .resizeLeftRight : [.top, .bottom].contains(handle) ? .resizeUpDown : .crosshair
+            addCursorRect(CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14).intersection(bounds), cursor: cursor)
+        }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = selection
+        let shade = NSBezierPath(rect: bounds)
+        shade.appendRect(rect); shade.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.5).setFill(); shade.fill()
+        NSColor.systemOrange.setStroke()
+        let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1)); border.lineWidth = 2; border.stroke()
+        NSColor.white.withAlphaComponent(0.3).setStroke()
+        let grid = NSBezierPath()
+        for fraction in [1.0 / 3, 2.0 / 3] {
+            grid.move(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.minY))
+            grid.line(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.maxY))
+            grid.move(to: CGPoint(x: rect.minX, y: rect.minY + fraction * rect.height))
+            grid.line(to: CGPoint(x: rect.maxX, y: rect.minY + fraction * rect.height))
+        }
+        grid.stroke()
+        for (_, point) in handles(rect) {
+            let handle = NSBezierPath(roundedRect: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8), xRadius: 1, yRadius: 1)
+            NSColor.white.setFill(); handle.fill()
+            NSColor.systemOrange.setStroke(); handle.stroke()
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        guard enabled else { return }
+        onBegin()
+        origin = convert(event.locationInWindow, from: nil)
+        original = crop
+        if event.modifierFlags.contains(.option) { drag = .draw }
+        else if let handle = handles(selection).min(by: {
+            hypot($0.1.x - origin.x, $0.1.y - origin.y) < hypot($1.1.x - origin.x, $1.1.y - origin.y)
+        }), hypot(handle.1.x - origin.x, handle.1.y - origin.y) <= 12 {
+            drag = .resize(handle.0)
+        } else { drag = selection.contains(origin) && crop != Crop() ? .move : .draw }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard enabled, bounds.width > 0, bounds.height > 0 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let dx = (point.x - origin.x) / bounds.width, dy = (point.y - origin.y) / bounds.height
+        switch drag {
+        case .move: crop = original.moved(dx: dx, dy: dy)
+        case .resize(let handle): crop = original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio)
+        case .draw:
+            let x1 = min(1, max(0, origin.x / bounds.width)), y1 = min(1, max(0, origin.y / bounds.height))
+            let x2 = min(1, max(0, point.x / bounds.width)), y2 = min(1, max(0, point.y / bounds.height))
+            guard abs(x2 - x1) >= 0.01, abs(y2 - y1) >= 0.01 else { return }
+            crop = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
+            guard crop.isValid else { return }
+        }
+        onChange(crop)
+        needsDisplay = true
+    }
+    override func mouseUp(with event: NSEvent) { window?.invalidateCursorRects(for: self) }
+}

@@ -1,0 +1,203 @@
+import Testing
+import AVFoundation
+import ImageIO
+@testable import LoopsmithCore
+
+struct ExportTests {
+    func fixture(in folder: URL, rotated: Bool = false) async throws -> URL {
+        let url = folder.appendingPathComponent(UUID().uuidString + ".mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 80, AVVideoHeightKey: 48
+        ])
+        if rotated { input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 48, ty: 0) }
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: 80, kCVPixelBufferHeightKey as String: 48,
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+        ])
+        writer.add(input)
+        check(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for index in 0..<20 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
+            var buffer: CVPixelBuffer?
+            equal(CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer), kCVReturnSuccess)
+            let pixel = buffer!
+            CVPixelBufferLockBaseAddress(pixel, [])
+            let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: 80, height: 48,
+                                bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixel),
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)!
+            ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 24, width: 80, height: 24))
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 24))
+            ctx.setFillColor(CGColor(gray: CGFloat(index) / 20, alpha: 1))
+            ctx.fill(CGRect(x: index * 3, y: 20, width: 4, height: 8))
+            CVPixelBufferUnlockBaseAddress(pixel, [])
+            check(adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        equal(writer.status, .completed, "\(String(describing: writer.error))")
+        return url
+    }
+
+    func directory() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    @Test func testTrimCropResizeTimingAndLoop() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = try await fixture(in: folder)
+        let info = try await VideoInfo.load(input)
+        equal(info.width, 80); equal(info.height, 48)
+        let output = folder.appendingPathComponent("output.gif")
+        let settings = ExportSettings(start: 0.2, end: 1.4, fps: 15, width: 40, height: 12,
+                                      crop: Crop(x: 0, y: 0, width: 1, height: 0.5), loop: true)
+        try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
+        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        equal(CGImageSourceGetCount(source), 18)
+        let first = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        equal(first.width, 40); equal(first.height, 12)
+        let props = CGImageSourceCopyProperties(source, nil)! as NSDictionary
+        let gif = props[kCGImagePropertyGIFDictionary] as! NSDictionary
+        equal((gif[kCGImagePropertyGIFLoopCount] as? NSNumber)?.intValue, 0)
+        var duration = 0.0
+        for index in 0..<CGImageSourceGetCount(source) {
+            let frame = CGImageSourceCopyPropertiesAtIndex(source, index, nil)! as NSDictionary
+            let metadata = frame[kCGImagePropertyGIFDictionary] as! NSDictionary
+            duration += (metadata[kCGImagePropertyGIFUnclampedDelayTime] as! NSNumber).doubleValue
+        }
+        equal(duration, 1.2, accuracy: 0.011)
+        // Top-half crop must stay top-half: the fixture is red on top, blue on bottom.
+        let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(first, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+        greater(bytes[0], 180)
+        less(bytes[2], 70)
+    }
+
+    @Test func testPortraitAndSinglePlayback() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = try await fixture(in: folder, rotated: true)
+        let info = try await VideoInfo.load(input)
+        equal(info.width, 48); equal(info.height, 80)
+        let output = folder.appendingPathComponent("portrait.gif")
+        // Also exercise successful replacement of an existing destination.
+        try Data("previous output".utf8).write(to: output)
+        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 24, height: 40, crop: Crop(), loop: false)
+        try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
+        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let image = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        equal(image.width, 24); equal(image.height, 40)
+        // ImageIO reports an implicit loop count of 1 even with no loop extension.
+        // Inspect the file itself: absent loop extensions mean a single playback.
+        let data = try Data(contentsOf: output)
+        isNil(data.range(of: Data("NETSCAPE2.0".utf8)))
+        isNil(data.range(of: Data("ANIMEXTS1.0".utf8)))
+    }
+
+    @Test func testCancellationPreservesExistingFile() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(fixture(in: folder))
+        let output = folder.appendingPathComponent("existing.gif")
+        let original = Data("keep me".utf8)
+        try original.write(to: output)
+        let task = Task {
+            try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
+                width: 40, height: 24, crop: Crop(), loop: true), to: output) { _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+        }
+        do { try await task.value; fail("Expected cancellation") }
+        catch is CancellationError {} catch { fail("Unexpected error: \(error)") }
+        equal(try Data(contentsOf: output), original)
+        isFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".loopsmith-") })
+    }
+
+    @Test func testInvalidSettings() throws {
+        for crop in [Crop(x: -0.1), Crop(width: 0), Crop(x: 0.5, width: 0.7)] {
+            throwsError { try ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20,
+                                                   crop: crop, loop: true).validate(duration: 2) }
+        }
+        throwsError { try ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20,
+                                               crop: Crop(), loop: true).validate(duration: 2) }
+    }
+
+    @Test(arguments: [GIFDither.ordered, .sierra, .floydSteinberg])
+    func testPalindromeExportReversesFramesWithoutRepeatedEndpoints(dither: GIFDither) async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(fixture(in: folder))
+        let output = folder.appendingPathComponent("palindrome.gif")
+        let settings = ExportSettings(start: 0, end: 1, fps: 5, width: 80, height: 48,
+                                      crop: Crop(), loop: true, palindrome: true, dither: dither)
+        #expect(settings.frameIndices == [0, 1, 2, 3, 4, 3, 2, 1])
+        #expect(settings.frameCount == 8)
+        #expect(abs(settings.outputDuration - 1.6) < 0.001)
+        try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
+        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetCount(source) == 8)
+        let frames = try (0..<8).map { index -> Data in
+            let image = try unwrap(CGImageSourceCreateImageAtIndex(source, index, nil))
+            let context = CGContext(data: nil, width: 80, height: 48, bitsPerComponent: 8, bytesPerRow: 320,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 80, height: 48))
+            return Data(bytes: context.data!, count: 320 * 48)
+        }
+        #expect(frames[0] != frames[1])
+        #expect(frames[1] == frames[7])
+        #expect(frames[2] == frames[6])
+        #expect(frames[3] == frames[5])
+        var duration = 0.0
+        for index in 0..<8 {
+            let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil)! as NSDictionary
+            let gif = props[kCGImagePropertyGIFDictionary] as! NSDictionary
+            duration += (gif[kCGImagePropertyGIFUnclampedDelayTime] as! NSNumber).doubleValue
+        }
+        #expect(abs(duration - 1.6) < 0.011)
+    }
+
+    @Test func testShortPalindromeAndOutputFrameLimit() throws {
+        var settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 20, height: 20,
+                                      crop: Crop(), loop: false, palindrome: true)
+        #expect(settings.frameIndices == [0])
+        #expect(settings.frameCount == 1)
+        settings.end = 0.2
+        #expect(settings.frameIndices == [0, 1, 0])
+        #expect(settings.frameCount == 3)
+        settings.loop = true
+        #expect(settings.frameIndices == [0, 1])
+        settings.loop = false
+        settings.end = 1000
+        #expect(throws: BrewError.self) { try settings.validate(duration: 1000) }
+    }
+}
+
+// Small assertions allow these media integration checks to run with Command Line Tools alone.
+private func check(_ condition: Bool, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(condition, "\(message)", sourceLocation: sourceLocation)
+}
+private func equal<T: Equatable>(_ a: T, _ b: T, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(a == b, "\(message): \(a) != \(b)", sourceLocation: sourceLocation)
+}
+private func equal(_ a: Double, _ b: Double, accuracy: Double, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(abs(a - b) <= accuracy, sourceLocation: sourceLocation)
+}
+private func unwrap<T>(_ value: T?) throws -> T { try #require(value) }
+private func greater<T: Comparable>(_ a: T, _ b: T) { #expect(a > b) }
+private func less<T: Comparable>(_ a: T, _ b: T) { #expect(a < b) }
+private func isNil<T>(_ value: T?) { #expect(value == nil) }
+private func isFalse(_ value: Bool) { #expect(!value) }
+private func fail(_ message: String) { Issue.record("\(message)") }
+private func throwsError(_ body: () throws -> Void) {
+    do { try body(); Issue.record("Expected an error") } catch {}
+}

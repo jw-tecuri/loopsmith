@@ -1,0 +1,369 @@
+import SwiftUI
+import AppKit
+import AVFoundation
+import WebKit
+import LoopsmithCore
+
+struct ContentView: View {
+    @ObservedObject var model: Editor
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if let info = model.info {
+                        HStack(spacing: 10) {
+                            Button { model.step(-1) } label: { Image(systemName: "backward.end.fill") }.help("Previous frame").accessibilityLabel("Previous frame")
+                                .keyboardShortcut(.leftArrow, modifiers: [])
+                            Button { model.togglePlayback() } label: { Image(systemName: model.playing ? "pause.fill" : "play.fill") }
+                                .accessibilityLabel(model.playing ? "Pause" : "Play").help("Play / pause selected range")
+                                .keyboardShortcut(.space, modifiers: [])
+                            Button { model.step(1) } label: { Image(systemName: "forward.end.fill") }.help("Next frame").accessibilityLabel("Next frame")
+                                .keyboardShortcut(.rightArrow, modifiers: [])
+                            Timeline(model: model).frame(height: 36)
+                            Grid(horizontalSpacing: 5, verticalSpacing: 3) {
+                                GridRow {
+                                    Text(String(format: "%.2f", model.playhead)).gridColumnAlignment(.trailing)
+                                    Text("/")
+                                    Text(String(format: "%.2f s", info.duration)).gridColumnAlignment(.leading)
+                                }
+                                GridRow {
+                                    Text("\(model.currentFrame)")
+                                    Text("/")
+                                    Text("\(model.sourceFrameCount) frames")
+                                }.foregroundStyle(.secondary)
+                            }.font(.system(.caption, design: .monospaced)).frame(width: 155)
+                                .help("Source frame numbers; estimated for variable-frame-rate footage.")
+                        }
+                    }
+                    HStack(alignment: .top, spacing: 12) {
+                        trimControls
+                        Divider()
+                        cropControls
+                        Spacer(minLength: 0)
+                        Divider()
+                        sizeControls
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                    .disabled(model.info == nil || model.busy)
+                }.padding(12)
+                Divider()
+                outputControls.frame(width: 208).padding(14)
+            }.disabled(model.busy)
+            Divider()
+            HStack(spacing: 10) {
+                Button("Open Video…", systemImage: "folder") { model.open() }.disabled(model.busy)
+                if model.loading { ProgressView().controlSize(.small) }
+                Text(model.status).font(.caption).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if model.exporting {
+                    ProgressView(value: model.progress).frame(width: 90)
+                    Text("\(Int(model.progress * 100))%").font(.caption).monospacedDigit()
+                    Button("Cancel") { model.exportTask?.cancel() }
+                } else {
+                    if let url = model.exported {
+                        Button("Preview \(model.exportedFormat.rawValue)") { model.showPreview = true }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }
+                    Button("Export \(model.format.rawValue)…", systemImage: "square.and.arrow.up") { model.export() }
+                        .buttonStyle(.borderedProminent).tint(.orange).disabled(!model.canExport)
+                }
+            }.padding(12)
+        }
+        .background(WindowTitle(title: model.info?.url.lastPathComponent ?? "Loopsmith"))
+        .background(WindowFocusDismissal())
+        .onDisappear { model.pause() }
+        .onChange(of: model.crop) { _, _ in model.cropChanged() }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard !model.busy, let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { Task { @MainActor in model.load(url) } }
+            }
+            return true
+        }
+        .alert("Loopsmith", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
+        .sheet(isPresented: $model.showPreview) {
+            VStack {
+                if let url = model.exported { AnimationPreview(url: url).frame(minWidth: 500, minHeight: 400) }
+                Text("Exported \(model.exportedFormat.rawValue)").font(.caption).foregroundStyle(.secondary)
+                Button("Done") { model.showPreview = false }.keyboardShortcut(.defaultAction)
+            }.padding(20)
+        }
+    }
+    @ViewBuilder var preview: some View {
+        if let info = model.info {
+            PlayerSurface(player: model.player, sourceSize: CGSize(width: info.width, height: info.height),
+                          crop: $model.crop, editing: model.cropping, outputRatio: Double(model.width) / Double(max(1, model.height)),
+                          lockedCropRatio: model.normalizedCropRatio, beginCrop: { model.pause() })
+                .frame(minHeight: 240).background(.black)
+        } else {
+            ZStack {
+                Color.black.opacity(0.9)
+                VStack(spacing: 14) {
+                    Image(systemName: "film").font(.system(size: 42)).foregroundStyle(.orange)
+                    Text(model.loading ? "Reading video…" : "Open or drop a video file").font(.title3)
+                    Button("Choose Video…") { model.open() }.disabled(model.busy)
+                }.foregroundStyle(.white)
+            }
+        }
+    }
+    var trimControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            trimRow("Start", color: .green, value: $model.start, setIcon: "pin.fill", goIcon: "arrow.left.to.line")
+            trimRow("End", color: .red, value: $model.end, setIcon: "pin.fill", goIcon: "arrow.right.to.line")
+        }
+    }
+    func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(name).font(.caption).frame(width: 30, alignment: .leading)
+            seconds(value, label: "Selection \(name.lowercased())")
+            Button { value.wrappedValue = model.playhead } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: setIcon).frame(width: 16)
+                    Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(width: 74)
+            }
+            Button { model.seek(value.wrappedValue) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: goIcon).frame(width: 16)
+                    Text("Go to \(name)").frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(width: 87)
+            }.help("Go to selection \(name.lowercased())")
+        }.frame(height: 22)
+    }
+    var cropControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 38) }.toggleStyle(.button)
+                    .accessibilityLabel("Edit Crop")
+                    .onChange(of: model.cropping) { _, _ in model.pause() }
+                cropField("X", field: .x)
+                cropField("Y", field: .y)
+            }.frame(height: 22)
+            HStack(spacing: 8) {
+                Toggle(isOn: $model.keepCropRatio) {
+                    Image(systemName: model.keepCropRatio ? "lock.fill" : "lock.open").frame(width: 38)
+                }.toggleStyle(.button).accessibilityLabel("Keep crop ratio")
+                    .onChange(of: model.keepCropRatio) { _, enabled in if enabled { model.cropAspect = model.ratio } }
+                    .help("Lock the current crop proportions for fields and handles")
+                cropField("W", field: .width)
+                cropField("H", field: .height)
+                Button { model.resetCrop() } label: { Image(systemName: "arrow.counterclockwise") }
+                    .accessibilityLabel("Reset crop").help("Reset crop")
+            }.frame(height: 22)
+        }.textFieldStyle(.roundedBorder)
+    }
+    func cropField(_ label: String, field: CropPixelField) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption).frame(width: 12)
+            TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { model.setPixelCrop(field, $0) }), format: .number.grouping(.never))
+                .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
+        }
+    }
+    var sizeControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Output").font(.caption).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                HStack(spacing: 6) {
+                    TextField("Output width", value: Binding(get: { model.width }, set: { model.width = $0; model.updateWidth() }), format: .number.grouping(.never)).frame(width: 57)
+                    Text("×").font(.caption).foregroundStyle(.secondary).frame(width: 10)
+                    TextField("Output height", value: Binding(get: { model.height }, set: { model.height = $0; model.updateHeight() }), format: .number.grouping(.never)).frame(width: 57)
+                }
+            }.frame(height: 22)
+            HStack(spacing: 6) {
+                Toggle(isOn: $model.linked) {
+                    Image(systemName: model.linked ? "lock.fill" : "lock.open").frame(width: 30)
+                }.toggleStyle(.button).frame(width: 46, alignment: .trailing).accessibilityLabel("Keep output proportions")
+                    .onChange(of: model.linked) { _, value in if value { model.updateWidth() } }
+                    .help("Keep output proportions")
+                HStack(spacing: 4) {
+                    ForEach([320, 480, 640], id: \.self) { width in
+                        Button { model.width = width; model.updateWidth() } label: {
+                            Text("\(width)").frame(maxWidth: .infinity)
+                        }.help("Set output width to \(width) pixels")
+                    }
+                }.frame(width: 136)
+            }.frame(height: 22)
+        }.textFieldStyle(.roundedBorder)
+    }
+    var outputControls: some View {
+        ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("EXPORT SETTINGS").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Picker("Format", selection: $model.format) {
+                ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
+            }
+            Divider()
+            Toggle("Calculate count & delay", isOn: Binding(get: { model.automaticTiming }, set: { model.setAutomaticTiming($0) }))
+                .help("Calculate frames and timing from FPS. Turn off to set the sample count and playback delay independently.")
+            if model.automaticTiming {
+                integerControl("Frames per second", value: $model.fps, range: 1...50)
+            } else {
+                HStack(spacing: 4) {
+                    Text("Frames per second").font(.caption)
+                    Spacer(minLength: 0)
+                    TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
+                              format: .number.precision(.fractionLength(0...2)).grouping(.never))
+                        .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
+                    Stepper("Frames per second", value: $model.fps, in: 1...50).labelsHidden().fixedSize()
+                }.disabled(true)
+                    .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
+            }
+            integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.sourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...15000)
+                .disabled(model.automaticTiming)
+                .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
+            integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? Int((1000.0/Double(max(1,model.fps))).rounded()) : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: 1...60000)
+                .disabled(model.automaticTiming)
+                .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
+            Divider()
+            integerControl("Loop count", value: $model.loopCount, range: 0...65535)
+                .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
+            Text(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("Loop type", selection: $model.loopType) {
+                ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: 0...60000)
+                .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
+            integerControl("Speed (%)", value: $model.speedPercent, range: 25...400)
+                .help("Changes playback speed without changing which video frames are sampled. Loop delay stays unchanged.")
+            if model.settingsAreValid {
+                Text("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
+                    .font(.caption).foregroundStyle(.secondary)
+                if model.loopType != .normal {
+                    Text("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if model.info != nil {
+                Text("Check timing, dimensions, and frame count (up to 15,000 output frames).")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Divider()
+            switch model.format {
+            case .gif:
+                Text("PALETTE").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Toggle("Automatic", isOn: Binding(get: { model.colorMode == .automatic },
+                                                    set: { model.colorMode = $0 ? .automatic : .custom }))
+                    .help("Let macOS choose the GIF palette and frame optimization.")
+                if model.colorMode == .automatic {
+                    Text("macOS chooses the GIF palette and frame optimization.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    paletteControls
+                }
+            case .webp:
+                Toggle("Lossless", isOn: $model.webpLossless)
+                if !model.webpLossless {
+                    HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
+                    Slider(value: $model.webpQuality, in: 0...100, step: 1).accessibilityLabel("WebP quality")
+                }
+                Text(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .apng:
+                Text("PALETTE").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
+                    .help("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
+                if model.reduceAPNGColors {
+                    paletteControls
+                } else {
+                    Text("Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Text("Silent preview · export has no audio").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+        }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
+        }.disabled(model.info == nil)
+    }
+    var paletteControls: some View {
+        Group {
+            Picker("Colors", selection: $model.colors) {
+                ForEach([16, 32, 64, 128, 256], id: \.self) { Text("\($0)").tag($0) }
+            }
+            Toggle("Optimize palette", isOn: $model.optimizePalette)
+                .help("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
+            Text(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("Dithering", selection: $model.dither) {
+                ForEach(GIFDither.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Text(model.dither.explanation)
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    func integerControl(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption)
+            Spacer(minLength: 0)
+            TextField(label, value: value, format: .number.grouping(.never))
+                .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel(label)
+            Stepper(label, value: value, in: range).labelsHidden().fixedSize()
+        }
+    }
+    func seconds(_ value: Binding<Double>, label: String) -> some View {
+        TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
+            .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
+    }
+}
+
+struct WindowTitle: NSViewRepresentable {
+    let title: String
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.title = title }
+    }
+}
+
+/// Clear the field editor before a click reaches another control, without consuming the click.
+struct WindowFocusDismissal: NSViewRepresentable {
+    func makeNSView(context: Context) -> FocusDismissalView { FocusDismissalView() }
+    func updateNSView(_ view: FocusDismissalView, context: Context) {}
+}
+
+final class FocusDismissalView: NSView {
+    private var monitor: Any?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let window = self?.window, event.window === window,
+                  let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return event }
+            if event.type == .keyDown {
+                guard event.keyCode == 53 else { return event }
+                window.makeFirstResponder(nil)
+                return nil
+            }
+            guard let content = window.contentView else { return event }
+            var hit = content.hitTest(content.convert(event.locationInWindow, from: nil))
+            while let view = hit {
+                if view is NSTextField || view is NSTextView { return event }
+                hit = view.superview
+            }
+            window.makeFirstResponder(nil)
+            return event
+        }
+    }
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+}
+
+struct AnimationPreview: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        return WKWebView(frame: .zero, configuration: configuration)
+    }
+    final class Coordinator { var loadedURL: URL? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.loadedURL != url, let data = try? Data(contentsOf: url) else { return }
+        context.coordinator.loadedURL = url
+        let mime = url.pathExtension.lowercased() == "webp" ? "image/webp" : url.pathExtension.lowercased() == "gif" ? "image/gif" : "image/png"
+        view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src='data:\(mime);base64,\(data.base64EncodedString())'></body></html>", baseURL: nil)
+    }
+}
