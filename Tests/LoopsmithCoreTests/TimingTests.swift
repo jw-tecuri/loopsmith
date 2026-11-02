@@ -35,6 +35,12 @@ struct TimingTests {
         settings.manualFrameCount = nil; settings.manualFrameDelayMS = nil; settings.fps = 30; settings.end = 600; settings.start = 0
         #expect(settings.requestedSourceFrameCount == 18_000)
         #expect(settings.sourceFrameCount == ExportSettings.maximumFrameCount + 1)
+        // End copied from the player at frame 39 of a 30 fps clip (AVPlayer reports 1.266666667 s, a few
+        // nanoseconds past 38/30) must not add a near-zero final sample.
+        let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
+        #expect(stepped.sourceFrameCount == 4)
+        #expect(abs(stepped.outputDuration - 0.27) < 0.001)
+        #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))

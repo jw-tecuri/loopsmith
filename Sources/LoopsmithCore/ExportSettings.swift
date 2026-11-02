@@ -90,7 +90,9 @@ public struct ExportSettings: Sendable {
     /// May exceed the frame limit; use it for display.
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
-        let count = ceil((end-start)*Double(fps)-1e-9)
+        // AVPlayer reports nanosecond-rounded times, so an End set from a stepped frame can sit a few
+        // nanoseconds past the frame boundary; within a millionth of a frame counts as on it.
+        let count = ceil((end-start)*Double(fps)-1e-6)
         return count.isFinite ? Int(min(1e9, max(1, count))) : 1
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects
