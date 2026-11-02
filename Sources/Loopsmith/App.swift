@@ -233,9 +233,10 @@ final class Editor: ObservableObject {
             editor.interpretKeyEvents([event])
             return
         }
-        guard !busy, let info, let item = player.currentItem else { return }
-        // Nothing before the first frame is selectable (an empty edit would step to a blank picture).
-        if direction < 0 && playhead <= info.firstFrameTime + VideoInfo.timeTolerance { return }
+        guard !busy, info != nil, let item = player.currentItem else { return }
+        // Nothing before the first frame is selectable. Stepping back anywhere inside frame 1 would snap
+        // into an empty edit before it (a blank picture), so the guard is on the frame, not the instant.
+        if direction < 0 && currentFrame <= 1 { return }
         pause()
         seekID = UUID(); seeking = false; aimedTime = nil // a step supersedes a pending seek; the observer tracks it
         item.step(byCount: direction < 0 ? -1 : 1)
