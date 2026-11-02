@@ -220,6 +220,28 @@ struct FormatTests {
         }
     }
 
+    @Test func denseManualSamplesStayInsideTheSelection() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        // 600 samples over 0–1 s are 1.67 ms apart; End is exactly the start of source frame 10.
+        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp,
+                                      webpLossless: true, manualFrameCount: 600, manualFrameDelayMS: 1)
+        let url = folder.appendingPathComponent("dense.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let data = try Data(contentsOf: url)
+        var w: Int32 = 0, h: Int32 = 0, frames: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
+        #expect(data.withUnsafeBytes { LoopsmithWebPInspect($0.bindMemory(to: UInt8.self).baseAddress, data.count, &w, &h, &frames, &loops, &duration) } == 1)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let lastInside = try await generator.image(at: CMTime(value: 9, timescale: 10)).image
+        let expected = try rgbaBytes(FrameProcessor.render(lastInside, crop: Crop(), width: 80, height: 48))
+        var decoded = [UInt8](repeating: 0, count: expected.count)
+        #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, frames - 1, out.baseAddress, out.count) } } == 1)
+        #expect(decoded == expected, "the last frame must be source frame 9, not frame 10 after End")
+    }
+
     @Test func cancellationPreservesDestinationsForNewFormats() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

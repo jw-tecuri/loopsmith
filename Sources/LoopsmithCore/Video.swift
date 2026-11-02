@@ -34,9 +34,11 @@ public struct VideoInfo: Sendable {
     }
     /// The time to request (zero tolerance) for the frame on screen at `seconds`. Aiming `timeTolerance`
     /// later means a time a rounding error below a frame boundary still selects that frame instead of the
-    /// previous one; near the end of the clip the request stays inside the last frame.
-    public func frameTime(_ seconds: Double) -> CMTime {
-        let request = time(min(seconds + Self.timeTolerance, max(seconds, duration - Self.timeTolerance)))
+    /// previous one; near `limit` (the selection end, or the clip end) the aim shrinks so the request
+    /// never reaches the next frame there, and it always stays inside the clip.
+    public func frameTime(_ seconds: Double, before limit: Double? = nil) -> CMTime {
+        let upper = min(duration, limit ?? duration)
+        let request = time(min(seconds + Self.timeTolerance, max(seconds, upper - Self.timeTolerance)))
         let lastTick = Int64((duration * Double(timescale)).rounded(.up)) - 1
         return CMTime(value: max(0, min(request.value, lastTick)), timescale: timescale)
     }

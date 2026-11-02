@@ -40,7 +40,7 @@ struct TimingTests {
         let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
-        // An overshoot under 5% of an output frame adds no sample; a real one does.
+        // An overshoot within the 2 ms timeTolerance adds no sample; a real one does.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
         #expect(ExportSettings(start: 1, end: 1.28, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
         // At low output rates the tolerance is still only 2 ms: a 2.033 s selection at 1 fps keeps its third frame.
@@ -57,6 +57,8 @@ struct TimingTests {
         #expect(info(1000).frameTime(0.0997).value == 102)
         #expect(info(1000).frameTime(9.997).value == 9998)
         #expect(info(1000).frameTime(9.9995).value == 9999 && info(1000).frameTime(10).value == 9999)
+        // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
+        #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))
