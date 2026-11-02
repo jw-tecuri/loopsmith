@@ -19,6 +19,7 @@ struct PlayerSurface: NSViewRepresentable {
         view.editing = editing
         view.outputRatio = outputRatio
         view.overlay.crop = crop
+        view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
         view.overlay.onBegin = beginCrop
         view.overlay.enabled = context.environment.isEnabled
@@ -62,10 +63,12 @@ final class PlayerView: NSView {
         overlay.isHidden = !editing
         if editing { playerLayer.frame = CGRect(origin: .zero, size: rect.size) }
         else {
+            // Show exactly the source pixels the export cuts (a mouse-drawn crop is fractional).
             // CALayer's local coordinates are bottom-up. Crop coordinates are top-left.
-            let fullWidth = w / crop.width, fullHeight = h / crop.height
-            playerLayer.frame = CGRect(x: -crop.x * fullWidth,
-                                       y: -(1 - crop.y - crop.height) * fullHeight,
+            let shown = crop.snappedToPixels(width: Int(sourceSize.width), height: Int(sourceSize.height))
+            let fullWidth = w / shown.width, fullHeight = h / shown.height
+            playerLayer.frame = CGRect(x: -shown.x * fullWidth,
+                                       y: -(1 - shown.y - shown.height) * fullHeight,
                                        width: fullWidth, height: fullHeight)
         }
         CATransaction.commit()
@@ -76,6 +79,8 @@ final class CropOverlay: NSView {
     var enabled = true
     var lockedRatio: Double?
     var crop = Crop()
+    /// Source pixels, so a move keeps the exported pixel size (`Crop.moved`).
+    var sourceSize = CGSize(width: 16, height: 9)
     var onChange: (Crop) -> Void = { _ in }
     var onBegin: () -> Void = {}
     private var original = Crop()
@@ -156,7 +161,7 @@ final class CropOverlay: NSView {
         let point = convert(event.locationInWindow, from: nil)
         let dx = (point.x - origin.x) / bounds.width, dy = (point.y - origin.y) / bounds.height
         switch drag {
-        case .move: crop = original.moved(dx: dx, dy: dy)
+        case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height))
         case .resize(let handle): crop = original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio)
         case .draw:
             let x1 = min(1, max(0, origin.x / bounds.width)), y1 = min(1, max(0, origin.y / bounds.height))

@@ -5,6 +5,39 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {
+    @Test func validationNamesTheProblemAndLimitsImageIOMemory() throws {
+        let gib = 1 << 30
+        // 4,096 × 4,096 × 15,000 APNG frames would make ImageIO hold about 937.5 GiB.
+        var large = ExportSettings(start: 0, end: 10, fps: 10, width: 4096, height: 4096, crop: Crop(), format: .apng,
+                                   manualFrameCount: 15_000, manualFrameDelayMS: 20)
+        #expect(Double(large.imageIOMemoryEstimate) / Double(gib) == 937.5)
+        #expect(large.problem(duration: 10, memoryLimit: 16 * gib)?.contains("Custom GIF or WebP") == true)
+        #expect(throws: LoopsmithError.self) { try large.validate(duration: 10, memoryLimit: 16 * gib) }
+        large.colorMode = .automatic; large.format = .gif
+        #expect(large.imageIOMemoryEstimate == 2 * 4096 * 4096 * 4 * 15_000)
+        // Custom GIF and WebP encode frame by frame, so their size is not limited by memory.
+        large.colorMode = .custom
+        #expect(large.imageIOMemoryEstimate == 0 && large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
+        large.format = .webp
+        #expect(large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
+        // A small APNG fits easily.
+        large.format = .apng; large.width = 320; large.height = 180; large.manualFrameCount = 150
+        #expect(large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
+        // WebP's 32-bit millisecond timestamps: 15,000 frames of 60 s at 25% speed would play 41.7 days.
+        var long = ExportSettings(start: 0, end: 10, fps: 10, width: 20, height: 20, crop: Crop(), format: .webp,
+                                  manualFrameCount: 15_000, manualFrameDelayMS: 60_000, speedPercent: 25)
+        #expect(long.problem(duration: 10)?.contains("days per play") == true)
+        long.speedPercent = 100
+        #expect(long.problem(duration: 10) == nil)
+        // Each failure keeps its own reason, which the thrown error carries.
+        let reversed = ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20, crop: Crop())
+        let reason = try #require(reversed.problem(duration: 10))
+        #expect(reason.hasPrefix("Set End after Start"))
+        #expect(throws: LoopsmithError.invalidSettings(reason)) { try reversed.validate(duration: 10) }
+        var tooMany = reversed; tooMany.start = 0; tooMany.fps = 50; tooMany.loopType = .palindrome
+        tooMany.end = 200
+        #expect(tooMany.problem(duration: 200)?.contains("output frames") == true)
+    }
     @Test func manualSamplesSpeedAndLoopTypes() throws {
         var settings = ExportSettings(start: 2, end: 6, fps: 15, width: 40, height: 24, crop: Crop(),
             loopType: .reverse, loopCount: 3, loopDelayMS: 250, manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
@@ -83,6 +116,12 @@ struct TimingTests {
         #expect(late.frameTime(0).value == 2088 && late.frameTime(1).value == 90180)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
         #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)
+        // Samples closer than one tick: 0.09967 s rounds to tick 100, the frame at End, so the bound is applied
+        // after rounding. A limit a nanosecond off a tick is still treated as that tick.
+        let subTick = ExportSettings(start: 0.099, end: 0.1, fps: 15, width: 1, height: 1, crop: Crop(),
+                                     manualFrameCount: 3, manualFrameDelayMS: 100)
+        #expect((0..<3).map { info(1000).frameTime(subTick.start + subTick.sourceOffset($0), before: subTick.end).value } == [99, 99, 99])
+        #expect(info(1000).frameTime(0.0999, before: 0.1 + 1e-9).value == 99 && info(1000).frameTime(0.0999, before: 0.1 - 1e-9).value == 99)
         // ImageIO drops the GIF loop extension above 32,767 plays, so Automatic GIF rejects those totals.
         var looping = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: Crop(), colorMode: .automatic,
                                      loopCount: ExportSettings.maximumAutomaticGIFLoopCount)

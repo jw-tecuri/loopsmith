@@ -7,7 +7,7 @@ final class GIFWriter {
     init(url: URL, width: Int, height: Int, palette: [UInt8], loopCount: Int) throws {
         self.width = width; self.height = height
         bits = max(1, Int(ceil(log2(Double(max(2,palette.count/3))))))
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw LoopsmithError.encoding }
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw LoopsmithError.encoding("the GIF file could not be created") }
         handle = try FileHandle(forWritingTo: url)
         var header = Data("GIF89a".utf8)
         header.le16(width); header.le16(height)

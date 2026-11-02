@@ -236,26 +236,40 @@ struct FormatTests {
         #expect(decoded == expected)
     }
 
+    @Test func undecodableVideoIsRejectedAtImport() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await helper.undecodableFixture(in: folder)
+        await #expect(throws: LoopsmithError.undecodableVideo) { try await VideoInfo.load(url) }
+    }
+
     @Test func selectionTimeIsTheStartOfTheFrameShown() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         // Constant 10 fps: anywhere inside frame 3 gives its start; the clip end gives the clip end.
         let constant = try await VideoInfo.load(helper.fixture(in: folder))
-        #expect(abs(await constant.selectionTime(at: 0.35, forEnd: false) - 0.3) < 1e-9)
-        #expect(await constant.selectionTime(at: constant.duration, forEnd: true) == constant.duration)
+        #expect(abs(await constant.selectionTime(showing: 0.35, forEnd: false) - 0.3) < 1e-9)
+        // Both sides of a frame boundary: 1 ms before frame 1 is still frame 0, and a time rounded to a
+        // nanosecond below the boundary (as AVPlayer reports it) is frame 1.
+        #expect(await constant.selectionTime(showing: 0.099, forEnd: false) == 0)
+        #expect(abs(await constant.selectionTime(showing: 0.1 - 4e-10, forEnd: false) - 0.1) < 1e-9)
+        #expect(abs(await constant.selectionTime(showing: 0.101, forEnd: false) - 0.1) < 1e-9)
+        // Inside the last frame, End excludes it; only the clip end itself includes it.
+        #expect(abs(await constant.selectionTime(showing: constant.duration - 0.001, forEnd: true) - 1.9) < 1e-9)
+        #expect(await constant.selectionTime(showing: constant.duration, forEnd: true) == constant.duration)
         // A Start at the clip end is the last frame's start, not an empty selection.
-        #expect(abs(await constant.selectionTime(at: constant.duration, forEnd: false) - 1.9) < 1e-9)
+        #expect(abs(await constant.selectionTime(showing: constant.duration, forEnd: false) - 1.9) < 1e-9)
         // 10 frames at 30 fps, then 10 at 60 fps: no regular grid, but the real frame start is found.
         let variable = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 10 ? index * 20 : 200 + (index - 10) * 10), timescale: 600)
         })
-        #expect(abs(await variable.selectionTime(at: 0.41, forEnd: false) - 0.4) < 1e-9) // frame 14 starts at 240/600
+        #expect(abs(await variable.selectionTime(showing: 0.41, forEnd: false) - 0.4) < 1e-9) // frame 14 starts at 240/600
         // A dropped frame (one frame lasting 2 intervals) does not shift later frame starts.
         let dropped = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 5 ? index * 20 : (index + 1) * 20), timescale: 600)
         })
-        #expect(abs(await dropped.selectionTime(at: 0.18, forEnd: false) - 80.0 / 600) < 1e-9) // inside the long frame 4
-        #expect(abs(await dropped.selectionTime(at: 0.21, forEnd: false) - 0.2) < 1e-9)        // frame 5 starts at 120/600
+        #expect(abs(await dropped.selectionTime(showing: 0.18, forEnd: false) - 80.0 / 600) < 1e-9) // inside the long frame 4
+        #expect(abs(await dropped.selectionTime(showing: 0.21, forEnd: false) - 0.2) < 1e-9)        // frame 5 starts at 120/600
     }
 
     @Test func losslessWebPDoesNotDependOnTheHiddenQualitySlider() async throws {

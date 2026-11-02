@@ -24,10 +24,19 @@ struct ExportTests {
             kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
         ])
         writer.add(input)
-        check(writer.startWriting())
+        // Every writer step must succeed before the next one; a failed writer is cancelled, and waiting for
+        // it is bounded, so a broken encoder fails the test instead of hanging the suite.
+        var written = false
+        defer { if !written { writer.cancelWriting() } }
+        try #require(writer.startWriting(), "\(String(describing: writer.error))")
         writer.startSession(atSourceTime: .zero)
         for index in 0..<20 {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
+            let deadline = Date().addingTimeInterval(10)
+            while !input.isReadyForMoreMediaData {
+                try #require(writer.status == .writing, "\(String(describing: writer.error))")
+                try #require(Date() < deadline, "AVAssetWriter not ready for frame \(index) within 10 s")
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
             // A standalone buffer avoids depending on the writer's shared pool across concurrent tests,
             // and a failure fails this test instead of crashing the test process.
             var buffer: CVPixelBuffer?
@@ -46,12 +55,25 @@ struct ExportTests {
             ctx.setFillColor(CGColor(gray: CGFloat(index) / 20, alpha: 1))
             ctx.fill(CGRect(x: index * 3, y: 20, width: 4, height: 8))
             CVPixelBufferUnlockBaseAddress(pixel, [])
-            check(adaptor.append(pixel, withPresentationTime: frameTime(index)), "\(String(describing: writer.error))")
+            try #require(adaptor.append(pixel, withPresentationTime: frameTime(index)), "\(String(describing: writer.error))")
         }
         input.markAsFinished()
         writer.endSession(atSourceTime: frameTime(20)) // gives the last frame its full duration
         await writer.finishWriting()
-        equal(writer.status, .completed, "\(String(describing: writer.error))")
+        try #require(writer.status == .completed, "\(String(describing: writer.error))")
+        written = true
+        return url
+    }
+
+    /// The standard fixture with its codec renamed in the sample description: all metadata still reads,
+    /// but no frame decodes (as with a codec this Mac does not support).
+    func undecodableFixture(in folder: URL) async throws -> URL {
+        let url = try await fixture(in: folder)
+        var data = try Data(contentsOf: url)
+        let codec = Data("avc1".utf8)
+        try #require(data.range(of: codec) != nil)
+        while let range = data.range(of: codec) { data.replaceSubrange(range, with: Data("zzzz".utf8)) }
+        try data.write(to: url)
         return url
     }
 
@@ -194,9 +216,6 @@ struct ExportTests {
 }
 
 // Compact assertions for the media checks; each reports failures at the caller's line.
-private func check(_ condition: Bool, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(condition, "\(message)", sourceLocation: sourceLocation)
-}
 private func equal<T: Equatable>(_ a: T, _ b: T, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
     #expect(a == b, "\(message): \(a) != \(b)", sourceLocation: sourceLocation)
 }

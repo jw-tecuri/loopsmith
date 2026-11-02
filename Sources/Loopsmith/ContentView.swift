@@ -83,7 +83,6 @@ struct ContentView: View {
         .background(WindowTitle(title: model.info?.url.lastPathComponent ?? "Loopsmith"))
         .background(WindowFocusDismissal())
         .onDisappear { model.pause() }
-        .onChange(of: model.crop) { _, _ in model.cropChanged() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard !model.busy, let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -144,7 +143,6 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 60) }.toggleStyle(.button)
                     .accessibilityLabel("Edit Crop")
-                    .onChange(of: model.cropping) { _, _ in model.pause() }
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
                 Button { model.confirmingCropReset = true } label: { Image(systemName: "arrow.counterclockwise") }
@@ -209,7 +207,6 @@ struct ContentView: View {
                 Toggle(isOn: $model.linked) {
                     Image(systemName: model.linked ? "lock.fill" : "lock.open").frame(width: 30)
                 }.toggleStyle(.button).frame(width: 46, alignment: .trailing).accessibilityLabel("Keep output proportions")
-                    .onChange(of: model.linked) { _, value in if value { model.updateWidth() } }
                     .help("Keep output proportions")
                 HStack(spacing: 4) {
                     ForEach([320, 480, 640], id: \.self) { width in
@@ -278,9 +275,8 @@ struct ContentView: View {
                     if model.loopType != .normal {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
-                } else if model.info != nil {
-                    Text("Check the trim range (End after Start), timing, dimensions, loop count, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
-                        .font(.system(size: 12)).foregroundStyle(.orange)
+                } else if let problem = model.settingsProblem {
+                    Text(problem).font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Divider()
                 switch model.format {

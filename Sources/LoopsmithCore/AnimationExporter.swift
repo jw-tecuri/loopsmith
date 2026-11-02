@@ -15,8 +15,8 @@ public actor AnimationExporter {
                        progress: @Sendable (Double) async -> Void) async throws {
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
-        do { try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false) }
-        catch { throw LoopsmithError.encoding }
+        // Its own error names the folder and the reason (permissions, a read-only volume, a full disk).
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: workspace) }
         let temporary = workspace.appendingPathComponent("export.\(settings.format.fileExtension)")
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
@@ -52,7 +52,7 @@ public actor AnimationExporter {
         } else { gif = nil }
         var automaticGIF: CGImageDestination?
         if settings.format == .gif && settings.colorMode == .automatic {
-            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.gif.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding }
+            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.gif.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding("ImageIO could not create the GIF") }
             automaticGIF = destination
             // ImageIO takes total plays here and writes the GIF repeat count itself.
             if settings.loopCount != 1 {
@@ -61,14 +61,14 @@ public actor AnimationExporter {
         }
         var png: CGImageDestination?
         if settings.format == .apng {
-            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.png.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding }
+            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.png.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding("ImageIO could not create the APNG") }
             png = destination
             CGImageDestinationSetProperties(destination, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: settings.loopCount]] as CFDictionary)
         }
         var webp: OpaquePointer?
         if settings.format == .webp {
             webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount), settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality))
-            guard webp != nil else { throw LoopsmithError.encoding }
+            guard webp != nil else { throw LoopsmithError.encoding("libwebp could not start the encoder") }
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
         var timestamp = 0
@@ -93,7 +93,9 @@ public actor AnimationExporter {
                     ]] as CFDictionary)
                 } else if let webp {
                     let bytes = try rgbaBytes(rendered)
-                    guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else { throw LoopsmithError.encoding }
+                    guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else {
+                        throw LoopsmithError.encoding("WebP: " + String(cString: LoopsmithWebPError(webp)))
+                    }
                 }
             }
             timestamp += Int((delay*1000).rounded())
@@ -101,9 +103,11 @@ public actor AnimationExporter {
         }
         try Task.checkCancellation()
         try gif?.finish()
-        if let automaticGIF, !CGImageDestinationFinalize(automaticGIF) { throw LoopsmithError.encoding }
-        if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding }
-        if let webp, LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path) == 0 { throw LoopsmithError.encoding }
+        if let automaticGIF, !CGImageDestinationFinalize(automaticGIF) { throw LoopsmithError.encoding("ImageIO could not finish the GIF") }
+        if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
+        if let webp, LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path) == 0 {
+            throw LoopsmithError.encoding("WebP: " + String(cString: LoopsmithWebPError(webp)))
+        }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)

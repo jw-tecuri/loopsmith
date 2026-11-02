@@ -77,9 +77,15 @@ struct CropGeometryTests {
 
     @Test func movingKeepsDimensionsAndClampsToFrame() {
         let crop = Crop(x: 0.2, y: 0.3, width: 0.4, height: 0.5)
-        let bottomRight = crop.moved(dx: 10, dy: 10)
+        let bottomRight = crop.moved(dx: 10, dy: 10, sourceWidth: 100, sourceHeight: 100)
         #expect(bottomRight == Crop(x: 0.6, y: 0.5, width: 0.4, height: 0.5))
-        #expect(crop.moved(dx: -10, dy: -10) == Crop(x: 0, y: 0, width: 0.4, height: 0.5))
+        #expect(crop.moved(dx: -10, dy: -10, sourceWidth: 100, sourceHeight: 100) == Crop(x: 0, y: 0, width: 0.4, height: 0.5))
+        // A fractional crop (10.4 px + 20.2 px wide exports 21 px) keeps its exported size at every offset.
+        let fractional = Crop(x: 10.4 / 960, y: 0, width: 20.2 / 960, height: 0.5)
+        for (offset, left) in [(0.0, 10.0), (0.2, 10), (0.4, 10), (0.7, 11), (1.2, 11), (2.9, 13), (-0.6, 9)] {
+            let rect = fractional.moved(dx: offset / 960, dy: 0, sourceWidth: 960, sourceHeight: 10).pixelRect(width: 960, height: 10)
+            #expect(rect.width == 21 && rect.minX == left)
+        }
     }
     @Test func resizingPreservesOppositeCorner() {
         let crop = Crop(x: 0.2, y: 0.2, width: 0.5, height: 0.5)

@@ -1,14 +1,19 @@
 import Foundation
 import AVFoundation
 
-public enum LoopsmithError: LocalizedError {
-    case invalidVideo, invalidSettings, imageProcessing, encoding
+public enum LoopsmithError: LocalizedError, Equatable {
+    case invalidVideo, undecodableVideo, imageProcessing
+    /// Settings that cannot be exported, with the reason in words the user can act on (`ExportSettings.problem`).
+    case invalidSettings(String)
+    /// The file system or an encoder refused; the detail names the step and the underlying reason.
+    case encoding(String)
     public var errorDescription: String? {
         switch self {
         case .invalidVideo: return "This file has no readable video track or duration. Try a video supported by QuickTime."
-        case .invalidSettings: return "Check the trim range, crop, dimensions, and frame rate."
+        case .undecodableVideo: return "This video's frames cannot be decoded on this Mac; its codec may not be supported. Try converting it with QuickTime Player."
+        case .invalidSettings(let reason): return reason
         case .imageProcessing: return "A video frame could not be cropped or resized."
-        case .encoding: return "The animation could not be written. Check the destination and available disk space."
+        case .encoding(let detail): return "The animation could not be written: \(detail). Check the destination and available disk space."
         }
     }
 }
@@ -30,6 +35,9 @@ public struct VideoInfo: Sendable {
     /// Frame times arrive rounded: to the container's ticks (as coarse as 1 ms), by edit-list offsets,
     /// and to nanoseconds by AVPlayer. Times within this many seconds of a frame boundary count as on it.
     public static let timeTolerance = 0.002
+    /// Slack for a time that differs from a frame's own time only by AVPlayer's nanosecond rounding or a
+    /// floating-point conversion: far below one tick of any track clock, so it never crosses a frame.
+    public static let roundingSlack = 1e-6
     /// `fps`, or 30 when the container reports no rate.
     public var frameRate: Double { fps > 0 ? fps : 30 }
     /// Number of frames, from the nominal rate (an estimate for variable-frame-rate footage).
@@ -38,15 +46,18 @@ public struct VideoInfo: Sendable {
     public func frameIndex(at seconds: Double) -> Int {
         min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.timeTolerance) * frameRate))))
     }
-    /// The selection time for the frame on screen at `seconds`: that frame's actual presentation time,
-    /// looked up in the file (no frame-rate grid is assumed, so variable-rate footage and dropped frames
-    /// work too). Start then includes that frame and End excludes it. For an End at the clip end, the clip
-    /// end, so a selection can include the last frame (a Start there gets the last frame's start).
-    public func selectionTime(at seconds: Double, forEnd: Bool) async -> Double {
-        if forEnd && seconds >= duration - Self.timeTolerance { return duration }
-        let fallback = min(duration, max(firstFrameTime, seconds))
+    /// The selection time for the frame shown at `shown`, a time the player reports or was sent to: that
+    /// frame's actual presentation time, looked up in the file (no frame-rate grid is assumed, so
+    /// variable-rate footage and dropped frames work too). Start then includes that frame and End excludes
+    /// it. An End at the clip end stays there, so a selection can include the last frame. `shown` is
+    /// already the time of the frame on screen, so only rounding slack is added, never the forward aim
+    /// of `frameTime`.
+    public func selectionTime(showing shown: Double, forEnd: Bool) async -> Double {
+        if forEnd && shown >= duration - Self.roundingSlack { return duration }
+        let fallback = min(duration, max(firstFrameTime, shown))
+        let tick = Int64(((shown + Self.roundingSlack) * Double(timescale)).rounded(.down))
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
-        guard let actual = try? await generator.image(at: frameTime(seconds)).actualTime, actual.isNumeric else { return fallback }
+        guard let actual = try? await generator.image(at: clamped(tick, before: duration)).actualTime, actual.isNumeric else { return fallback }
         return min(duration, max(firstFrameTime, actual.seconds))
     }
     /// The one frame-generator configuration, shared by size measurement at load, Set Start/End lookups,
@@ -64,14 +75,19 @@ public struct VideoInfo: Sendable {
     }
     /// The time to request (zero tolerance) for the frame on screen at `seconds`. Aiming `timeTolerance`
     /// later means a time a rounding error below a frame boundary still selects that frame instead of the
-    /// previous one; near `limit` (the selection end, or the clip end) the aim shrinks so the request
-    /// never reaches the next frame there, and it always stays inside the clip.
+    /// previous one; near `limit` (the selection end, or the clip end) the aim shrinks. The rounded request
+    /// stays inside the clip and strictly before `limit`, so it never reaches the frame there.
     public func frameTime(_ seconds: Double, before limit: Double? = nil) -> CMTime {
         let upper = min(duration, limit ?? duration)
-        let request = time(min(seconds + Self.timeTolerance, max(seconds, upper - Self.timeTolerance)))
-        let lastTick = Int64((duration * Double(timescale)).rounded(.up)) - 1
-        let firstTick = Int64((firstFrameTime * Double(timescale)).rounded(.up))
-        return CMTime(value: max(firstTick, min(request.value, lastTick)), timescale: timescale)
+        return clamped(time(min(seconds + Self.timeTolerance, max(seconds, upper - Self.timeTolerance))).value, before: upper)
+    }
+    /// `tick` on the track clock, kept between the first frame and the last tick before `limit`. The bound
+    /// applies after rounding to ticks, since rounding can carry a time onto the frame at `limit`.
+    private func clamped(_ tick: Int64, before limit: Double) -> CMTime {
+        let ticksPerSecond = Double(timescale)
+        let first = Int64((firstFrameTime * ticksPerSecond).rounded(.up))
+        let last = Int64(((limit - Self.roundingSlack) * ticksPerSecond).rounded(.up)) - 1
+        return CMTime(value: max(first, min(tick, last)), timescale: timescale)
     }
 
     public static func load(_ url: URL) async throws -> VideoInfo {
@@ -94,23 +110,24 @@ public struct VideoInfo: Sendable {
         let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
-        let estimate = VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
+        let metadata = VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
                                  height: Int(abs(rect.height).rounded()), fps: fps,
                                  timescale: timescale > 0 ? timescale : 600,
                                  firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
         // naturalSize is scaled by the pixel aspect ratio and can differ by a pixel from the frames the
         // exporter actually decodes (anamorphic sources), so measure one decoded frame. Crop pixel fields and
-        // "use crop size for output" then match the exported pixels exactly.
+        // "use crop size for output" then match the exported pixels exactly. A file whose metadata reads but
+        // whose frames do not decode (an unsupported codec) is rejected here rather than at export.
         let generator = VideoInfo.frameGenerator(for: asset)
-        guard let frame = try? await generator.image(at: estimate.frameTime(estimate.firstFrameTime)).image else { return estimate }
+        guard let frame = try? await generator.image(at: metadata.frameTime(metadata.firstFrameTime)).image else { throw LoopsmithError.undecodableVideo }
         return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
-                         timescale: estimate.timescale, firstFrameTime: estimate.firstFrameTime)
+                         timescale: metadata.timescale, firstFrameTime: metadata.firstFrameTime)
     }
 }
 
 public enum FrameProcessor {
     public static func render(_ image: CGImage, crop: Crop, width: Int, height: Int) throws -> CGImage {
-        guard crop.isValid, width > 0, height > 0 else { throw LoopsmithError.invalidSettings }
+        guard crop.isValid, width > 0, height > 0 else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
         let rect = crop.pixelRect(width: image.width, height: image.height)
         guard !rect.isEmpty, let cropped = image.cropping(to: rect),
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,

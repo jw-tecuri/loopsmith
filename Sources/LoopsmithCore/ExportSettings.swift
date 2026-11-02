@@ -52,6 +52,8 @@ public struct ExportSettings: Sendable {
     public var webpEncoderQuality: Double { webpLossless ? Self.webpLosslessEffort : webpQuality }
     /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
     public static let maximumAPNGFrameDelay = 65.535
+    /// libwebp stores timestamps as 32-bit millisecond counts, so one play can last about 24.9 days.
+    public static let maximumWebPDuration = Double(Int32.max) / 1000
     public var start: Double
     public var end: Double
     public var fps: Int
@@ -163,20 +165,61 @@ public struct ExportSettings: Sendable {
     public var allowedLoopCounts: ClosedRange<Int> {
         format == .gif && colorMode == .automatic ? 0...Self.maximumAutomaticGIFLoopCount : Self.loopCountRange
     }
+    /// The most memory ImageIO may hold for one export (`imageIOMemoryEstimate`): half of this Mac's RAM.
+    /// More would swap heavily or exhaust memory before the file is written.
+    public static var imageIOMemoryLimit: Int { Int(ProcessInfo.processInfo.physicalMemory / 2) }
+    /// Bytes ImageIO keeps before it finalizes (`finishesInImageIO`): every output frame uncompressed at
+    /// 4 bytes per pixel, about twice that for Automatic GIF. 0 for formats that encode frame by frame.
+    public var imageIOMemoryEstimate: Int {
+        guard finishesInImageIO else { return 0 }
+        return width * height * 4 * frameCount * (format == .gif ? 2 : 1)
+    }
+    /// Why these settings cannot be exported, in words the user can act on; nil when they can.
     /// `firstFrameTime`: a Start before the video's first frame would export that frame, frozen, for the lead-in.
-    public func validate(duration: Double, firstFrameTime: Double = 0) throws {
-        guard start.isFinite, end.isFinite, start >= max(0, firstFrameTime - VideoInfo.timeTolerance), end > start,
-              end <= duration + 0.001,
-              Self.fpsRange.contains(fps), (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height),
-              crop.isValid, (manualFrameCount ?? 1) >= 1,
-              (manualFrameDelayMS.map { Self.frameDelayRangeMS.contains($0) } ?? true),
-              (manualFrameCount == nil) == (manualFrameDelayMS == nil),
-              allowedLoopCounts.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
-              Self.speedPercentRange.contains(speedPercent),
-              frameCount <= Self.maximumFrameCount, Self.colorChoices.contains(colors),
-              webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality),
-              (format != .webp || outputDuration <= Double(Int32.max)/1000),
-              (format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay) else { throw LoopsmithError.invalidSettings }
+    public func problem(duration: Double, firstFrameTime: Double = 0, memoryLimit: Int = ExportSettings.imageIOMemoryLimit) -> String? {
+        let first = max(0, firstFrameTime)
+        guard start.isFinite, end.isFinite, start >= first - VideoInfo.timeTolerance, end > start, end <= duration + 0.001 else {
+            let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
+            return "Set End after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
+        }
+        guard Self.fpsRange.contains(fps) else { return "Set a frame rate of \(Self.fpsRange.lowerBound)–\(Self.fpsRange.upperBound) fps." }
+        guard (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height) else {
+            return "Set an output size of 1–\(Self.maximumDimension.formatted()) pixels per side."
+        }
+        guard crop.isValid else { return "The crop must lie inside the video frame." }
+        guard (manualFrameCount == nil) == (manualFrameDelayMS == nil), (manualFrameCount ?? 1) >= 1,
+              manualFrameDelayMS.map(Self.frameDelayRangeMS.contains) ?? true else {
+            return "Set a frame count of at least 1 and a frame delay of \(Self.frameDelayRangeMS.lowerBound)–\(Self.frameDelayRangeMS.upperBound.formatted()) ms."
+        }
+        guard allowedLoopCounts.contains(loopCount) else {
+            return allowedLoopCounts == Self.loopCountRange ? "Set a loop count of 0–\(Self.loopCountRange.upperBound.formatted())."
+                : "Automatic GIF supports up to \(Self.maximumAutomaticGIFLoopCount.formatted()) plays. Lower the loop count, use 0 to loop forever, or turn Automatic off."
+        }
+        guard Self.loopDelayRangeMS.contains(loopDelayMS) else { return "Set a loop delay of 0–\(Self.loopDelayRangeMS.upperBound.formatted()) ms." }
+        guard Self.speedPercentRange.contains(speedPercent) else { return "Set a speed of \(Self.speedPercentRange.lowerBound)–\(Self.speedPercentRange.upperBound)%." }
+        guard frameCount <= Self.maximumFrameCount else {
+            return "This export has more than \(Self.maximumFrameCount.formatted()) output frames. Shorten the selection, lower the frame rate or frame count, or use the Normal loop type."
+        }
+        guard Self.colorChoices.contains(colors) else { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
+        guard webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality) else { return "Set a WebP quality of 0–100." }
+        guard format != .webp || outputDuration <= Self.maximumWebPDuration else {
+            return "A WebP can play for at most \((Self.maximumWebPDuration / 86_400).formatted(.number.precision(.fractionLength(1)))) days per play. Shorten the frame delay, loop delay, or selection, or raise the speed."
+        }
+        guard format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay else {
+            return "An APNG frame, including the loop delay, can last at most \(Self.maximumAPNGFrameDelay.formatted()) s. Shorten the frame delay or loop delay, or raise the speed."
+        }
+        guard imageIOMemoryEstimate <= memoryLimit else {
+            let needed = ByteCountFormatter.string(fromByteCount: Int64(imageIOMemoryEstimate), countStyle: .memory)
+            let limit = ByteCountFormatter.string(fromByteCount: Int64(memoryLimit), countStyle: .memory)
+            return "\(format == .gif ? "Automatic GIF" : "APNG") keeps every frame in memory until the file is written: about \(needed) here, more than the \(limit) allowed (half of this Mac's memory). Reduce the output size or frame count, or export Custom GIF or WebP, which encode frame by frame."
+        }
+        return nil
+    }
+    /// Throws `LoopsmithError.invalidSettings` with the reason from `problem`.
+    public func validate(duration: Double, firstFrameTime: Double = 0, memoryLimit: Int = ExportSettings.imageIOMemoryLimit) throws {
+        if let problem = problem(duration: duration, firstFrameTime: firstFrameTime, memoryLimit: memoryLimit) {
+            throw LoopsmithError.invalidSettings(problem)
+        }
     }
     public var longestOutputDelay: Double {
         frameIndices.enumerated().reduce(0) { max($0, outputDelay(outputIndex: $1.offset, sourceIndex: $1.element)) }

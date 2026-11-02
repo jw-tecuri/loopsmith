@@ -115,8 +115,17 @@ public extension Crop {
         return Crop(x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h)
     }
 
-    func moved(dx: Double, dy: Double) -> Crop {
-        Crop(x: min(1 - width, max(0, x + dx)), y: min(1 - height, max(0, y + dy)), width: width, height: height)
+    /// The exported pixel rectangle (`pixelRect`) moved by whole source pixels and kept inside the frame.
+    /// Moving the normalized crop instead would round its two edges independently, so a fractional crop
+    /// could gain or lose a pixel of exported width while being dragged.
+    func moved(dx: Double, dy: Double, sourceWidth: Int, sourceHeight: Int) -> Crop {
+        let sw = max(1, sourceWidth), sh = max(1, sourceHeight)
+        let rect = pixelRect(width: sw, height: sh)
+        let w = Int(rect.width), h = Int(rect.height)
+        func shift(_ delta: Double, _ size: Int) -> Int { Int((min(1, max(-1, delta)) * Double(size)).rounded()) }
+        let px = min(sw - w, max(0, Int(rect.minX) + shift(dx, sw)))
+        let py = min(sh - h, max(0, Int(rect.minY) + shift(dy, sh)))
+        return Crop(x: Double(px) / Double(sw), y: Double(py) / Double(sh), width: Double(w) / Double(sw), height: Double(h) / Double(sh))
     }
     func resized(_ handle: CropHandle, dx: Double, dy: Double, minimum: Double = 0.01, lockedRatio: Double? = nil) -> Crop {
         var left = x, top = y, right = x + width, bottom = y + height

@@ -118,10 +118,13 @@ final class Editor: ObservableObject {
     private var aimedTime: CMTime?
     private var loopingBack = false
     private var endNotification: NSObjectProtocol?
+    private var itemStatus: AnyCancellable?
     @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
     @Published var end = 1.0 { didSet { updatePlaybackBoundary() } }
     @Published var playhead = 0.0
-    @Published var crop = Crop()
+    /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
+    /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
+    @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
     @Published var width = 640
     @Published var height = 360
     @Published var fps = 15
@@ -133,10 +136,10 @@ final class Editor: ObservableObject {
     @Published var manualFrameDelayMS = 67
     @Published var speedPercent = 100
     @Published var colorMode: GIFColorMode = .custom
-    @Published var linked = true
+    @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
     @Published var confirmingCropReset = false
-    @Published var cropping = false
+    @Published var cropping = false { didSet { if cropping != oldValue { pause() } } }
     @Published var cropAspectPreset: CropAspectPreset = .free
     var keepCropRatio: Bool { cropAspectPreset != .free }
     @Published var cropAspect = 16.0 / 9
@@ -163,9 +166,9 @@ final class Editor: ObservableObject {
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
     var exportTask: Task<Void, Never>?
-    private var selectionLookups: [SelectionEdge: Task<Void, Never>] = [:]
+    private(set) var selectionLookups: [SelectionEdge: Task<Void, Never>] = [:]
     @Published private(set) var pendingLookups: Set<SelectionEdge> = []
-    private var importTask: Task<Void, Never>?
+    private(set) var importTask: Task<Void, Never>?
     private var importID = UUID()
     init() {
         player.isMuted = true
@@ -253,14 +256,24 @@ final class Editor: ObservableObject {
     func setSelectionEdge(_ edge: SelectionEdge) {
         guard let info else { return }
         cancelSelectionLookup(edge)
-        let time = playhead
+        let shown = shownTime
         pendingLookups.insert(edge)
         selectionLookups[edge] = Task { [self] in
-            let value = await info.selectionTime(at: time, forEnd: edge == .end)
+            let value = await info.selectionTime(showing: shown, forEnd: edge == .end)
             guard !Task.isCancelled else { return }
             if edge == .start { start = value } else { end = value }
             selectionLookups[edge] = nil; pendingLookups.remove(edge)
         }
+    }
+    /// The time of the frame on screen. After a seek the playhead keeps the requested time while the
+    /// player shows the frame at the slightly later aim, so this is the aim while a seek is pending and
+    /// the player's own time otherwise; a seek to the clip end stays the clip end (End then includes the
+    /// last frame).
+    private var shownTime: Double {
+        guard let info, playhead < info.duration else { return playhead }
+        if seeking, let aimedTime { return aimedTime.seconds }
+        let time = player.currentTime().seconds
+        return time.isFinite ? time : playhead
     }
     /// Cancels the pending lookup for `edge`, or for both edges.
     func cancelSelectionLookup(_ edge: SelectionEdge? = nil) {
@@ -336,10 +349,12 @@ final class Editor: ObservableObject {
         }
         automaticTiming = enabled
     }
-    var settingsAreValid: Bool {
-        guard let info else { return false }
-        return (try? settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)) != nil
+    /// Why the current settings cannot be exported, or nil (also nil with no video loaded).
+    var settingsProblem: String? {
+        guard let info else { return nil }
+        return settings.problem(duration: info.duration, firstFrameTime: info.firstFrameTime)
     }
+    var settingsAreValid: Bool { info != nil && settingsProblem == nil }
     var canExport: Bool { settingsAreValid && !busy && pendingLookups.isEmpty }
     func open() {
         let panel = NSOpenPanel()
@@ -364,7 +379,16 @@ final class Editor: ObservableObject {
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
                 cropAspectPreset = keepCropRatio ? .original : .free
-                player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                let item = AVPlayerItem(url: url)
+                // Import decoded a frame, but playback can still fail (for example a damaged later part).
+                itemStatus = item.publisher(for: \.status).sink { [weak self] status in
+                    guard status == .failed else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.player.currentItem === item else { return }
+                        self.error = "The video cannot be played: \(item.error?.localizedDescription ?? "unknown error")"
+                    }
+                }
+                player.replaceCurrentItem(with: item)
                 if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
                 endNotification = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [weak self] _ in
                     Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
@@ -402,7 +426,7 @@ final class Editor: ObservableObject {
         else { height = min(ExportSettings.maximumDimension, max(1, height)) }
     }
     /// The crop changed; linked sizes follow it from the user's last chosen side.
-    func cropChanged() {
+    private func cropChanged() {
         if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
     }
     func useCropSizeForOutput() {
