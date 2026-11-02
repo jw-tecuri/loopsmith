@@ -24,7 +24,7 @@ struct LoopsmithApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open Video…") {
-                    appDelegate.showEditor?()
+                    appDelegate.showEditor()
                     model.open()
                 }.keyboardShortcut("o").disabled(model.busy)
             }
@@ -49,17 +49,16 @@ private struct EditorWindow: View {
             .onAppear {
                 AppDelegate.applyIdentity()
                 appDelegate.editor = model
-                // Stored so a finished export can open its preview, or bring this window back for its
-                // error alert, even after this window closed.
+                // Stored so windows can still be opened after this one closed: the preview for a finished
+                // export, and this window for an export error, a Dock reopen, or Open Video.
                 model.openWindow = { openWindow(id: $0) }
-                // Keep the scene action available after the last window closes.
-                appDelegate.showEditor = { openWindow(id: EditorWindow.id) }
             }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var showEditor: (() -> Void)?
+    /// Opens (or brings back) the editor through the model's stored scene action.
+    @MainActor func showEditor() { editor?.openWindow?(EditorWindow.id) }
     weak var editor: Editor?
     private var terminationPending = false
 
@@ -86,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         let editorVisible = sender.windows.contains { $0.identifier?.rawValue.hasPrefix(EditorWindow.id) == true && $0.isVisible }
         if editorVisible { return true }
-        showEditor?()
+        showEditor()
         return false
     }
 

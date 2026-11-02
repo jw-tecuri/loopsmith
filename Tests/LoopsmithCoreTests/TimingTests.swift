@@ -44,7 +44,7 @@ struct TimingTests {
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
         #expect(ExportSettings(start: 1, end: 1.28, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
         // At low output rates the tolerance is still only 2 ms: a 2.033 s selection at 1 fps keeps its third frame.
-        #expect(ExportSettings(start: 0, end: 62.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
+        #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Times land on the track's own ticks, even from slightly low values.
         func info(_ timescale: CMTimeScale) -> VideoInfo {
             VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale, firstFrameTime: 0)

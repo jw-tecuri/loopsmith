@@ -446,7 +446,8 @@ struct ExportPreviewWindow: View {
             }
             Button("Done") { dismissWindow(id: Self.id) }.keyboardShortcut(.defaultAction)
         }.padding(20)
-        // Never linger without an export: not restored at launch, and closed when a new video loads.
+        // Never linger without an export: not restored at launch, and closed when a new video loads or
+        // a new export starts (a failed or cancelled re-export leaves no preview).
         .background(NonRestorableWindow())
         .onAppear { if model.exported == nil { DispatchQueue.main.async { dismissWindow(id: Self.id) } } }
         .onChange(of: model.exported) { _, url in if url == nil { dismissWindow(id: Self.id) } }
