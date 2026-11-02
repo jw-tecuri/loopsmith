@@ -156,6 +156,13 @@ public extension Crop {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
+    /// The crop moved to exactly the source pixels `pixelRect` selects.
+    func snappedToPixels(width sourceWidth: Int, height sourceHeight: Int) -> Crop {
+        let rect = pixelRect(width: sourceWidth, height: sourceHeight)
+        let sw = Double(sourceWidth), sh = Double(sourceHeight)
+        return Crop(x: rect.minX / sw, y: rect.minY / sh, width: rect.width / sw, height: rect.height / sh)
+    }
+
     /// Pixel inputs are integer source coordinates. Linked dimensions round to the nearest pixel.
     func settingPixels(_ field: CropPixelField, value: Int, sourceWidth: Int, sourceHeight: Int, lockedAspect: Double?) -> Crop {
         let sw = max(1, sourceWidth), sh = max(1, sourceHeight)

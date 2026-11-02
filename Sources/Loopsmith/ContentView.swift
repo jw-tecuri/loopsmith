@@ -352,7 +352,8 @@ struct ContentView: View {
     }
 }
 
-/// Logarithmic speed slider: 100% at the center, each tick a doubling.
+/// Logarithmic speed slider with a tick at each doubling; 100% is centered when the range is
+/// symmetric around it (25...400).
 struct SpeedSlider: NSViewRepresentable {
     @Binding var speed: Int
     private let range = ExportSettings.speedPercentRange
@@ -362,7 +363,7 @@ struct SpeedSlider: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSlider {
         let slider = NSSlider(value: 0, minValue: log2(Double(range.lowerBound) / 100), maxValue: log2(Double(range.upperBound) / 100),
                               target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        slider.numberOfTickMarks = 5
+        slider.numberOfTickMarks = Int(log2(Double(range.upperBound) / Double(range.lowerBound)).rounded()) + 1
         slider.tickMarkPosition = .below
         slider.allowsTickMarkValuesOnly = false
         slider.isContinuous = true

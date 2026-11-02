@@ -1,6 +1,6 @@
 # What Automatic GIF export does
 
-Investigated 2026-11-01 on this Mac: **macOS 27.2, build 26B123; ImageIO 2851.1.8**. These are observed implementation details, not promises about other macOS versions or other applications' GIF encoders.
+Investigated 2026-11-01 on **macOS 27.2, build 26B123; ImageIO 2851.1.8** (the environment recorded in the raw data). Re-running the script on 2026-11-02 under macOS 27.0.1 (26A434), ImageIO 2851, reproduced every measurement and hash; only the version strings and timings differed. These are observed implementation details, not promises about other macOS versions or other applications' GIF encoders.
 
 Loopsmith's Automatic mode passes its cropped/resized, opaque sRGB frames to `CGImageDestination` as GIF images, supplies playback timing and looping metadata, and finalizes the destination. Loopsmith supplies no custom palette or dithering option in this mode.
 

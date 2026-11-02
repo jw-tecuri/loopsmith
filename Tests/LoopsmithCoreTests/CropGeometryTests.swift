@@ -59,6 +59,22 @@ struct CropGeometryTests {
             .pixelRect(width: 960, height: 540) == CGRect(x: 10, y: 3, width: 21, height: 270))
     }
 
+    @Test func snappingKeepsExportedPixelsAndTheirRatio() {
+        var state: UInt64 = 11
+        func random() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 11) / Double(1 << 53) }
+        for _ in 0..<20_000 {
+            let w = 0.02 + random() * 0.9, h = 0.02 + random() * 0.9
+            let dragged = Crop(x: random() * (1 - w), y: random() * (1 - h), width: w, height: h)
+            let rect = dragged.pixelRect(width: 1920, height: 1080)
+            let snapped = dragged.snappedToPixels(width: 1920, height: 1080)
+            #expect(snapped.isValid)
+            #expect(snapped.pixelRect(width: 1920, height: 1080) == rect)
+            // Locking the snapped crop's own pixel ratio must not move any edge.
+            let locked = snapped.fitting(ratio: (rect.width / rect.height) / (1920.0 / 1080))
+            #expect(locked.pixelRect(width: 1920, height: 1080) == rect)
+        }
+    }
+
     @Test func movingKeepsDimensionsAndClampsToFrame() {
         let crop = Crop(x: 0.2, y: 0.3, width: 0.4, height: 0.5)
         let bottomRight = crop.moved(dx: 10, dy: 10)

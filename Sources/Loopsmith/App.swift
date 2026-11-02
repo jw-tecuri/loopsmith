@@ -246,6 +246,12 @@ final class Editor: ObservableObject {
         cropAspectPreset = preset
         guard preset != .free else { return }
         pause(); cropping = true
+        if preset == .current {
+            // Lock exactly the exported pixels; refitting a fractional crop to its rounded ratio could shift an edge.
+            crop = crop.snappedToPixels(width: info.width, height: info.height)
+            cropAspect = cropPixelAspect
+            return
+        }
         let sourceAspect = Double(info.width) / Double(info.height)
         cropAspect = preset == .original ? sourceAspect : preset.ratio ?? cropPixelAspect
         crop = crop.fitting(ratio: cropAspect / sourceAspect)
