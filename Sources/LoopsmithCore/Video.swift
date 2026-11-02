@@ -87,10 +87,20 @@ public struct VideoInfo: Sendable {
         let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
-        return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps,
-                         timescale: timescale > 0 ? timescale : 600,
-                         firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
+        let estimate = VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
+                                 height: Int(abs(rect.height).rounded()), fps: fps,
+                                 timescale: timescale > 0 ? timescale : 600,
+                                 firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
+        // naturalSize is scaled by the pixel aspect ratio and can differ by a pixel from the frames the
+        // exporter actually decodes (anamorphic sources), so measure one decoded frame. Crop pixel fields and
+        // "use crop size for output" then match the exported pixels exactly.
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        guard let frame = try? await generator.image(at: estimate.frameTime(estimate.firstFrameTime)).image else { return estimate }
+        return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
+                         timescale: estimate.timescale, firstFrameTime: estimate.firstFrameTime)
     }
 }
 

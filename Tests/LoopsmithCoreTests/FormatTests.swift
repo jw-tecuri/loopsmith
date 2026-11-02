@@ -282,6 +282,20 @@ struct FormatTests {
         #expect(outputs[0] == outputs[1])
     }
 
+    @Test func sourceSizeIsTheSizeOfTheDecodedFrames() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Anamorphic 40:33 pixels: naturalSize is 80 × 40/33 = 96.97 wide, but the frames the exporter
+        // decodes are whole pixels; the crop pixel fields must use those.
+        let url = try await helper.fixture(in: folder, pixelAspect: (40, 33))
+        let info = try await VideoInfo.load(url)
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        let frame = try await generator.image(at: CMTime(value: 1, timescale: 10)).image
+        #expect(info.width == frame.width && info.height == frame.height, "info \(info.width)×\(info.height), frames \(frame.width)×\(frame.height)")
+        #expect(info.width != 80) // the pixel aspect is applied
+    }
+
     @Test func denseManualSamplesStayInsideTheSelection() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

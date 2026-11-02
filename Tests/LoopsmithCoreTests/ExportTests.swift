@@ -6,13 +6,15 @@ import ImageIO
 struct ExportTests {
     /// 20 distinct 80 × 48 frames. `frameTime` and `timescale` set each frame's presentation time and the
     /// track's clock (default: 10 fps, timescale chosen by AVFoundation).
-    func fixture(in folder: URL, rotated: Bool = false, timescale: CMTimeScale? = nil,
+    func fixture(in folder: URL, rotated: Bool = false, timescale: CMTimeScale? = nil, pixelAspect: (Int, Int)? = nil,
                  frameTime: (Int) -> CMTime = { CMTime(value: Int64($0), timescale: 10) }) async throws -> URL {
         let url = folder.appendingPathComponent(UUID().uuidString + ".mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 80, AVVideoHeightKey: 48
-        ])
+        var output: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 80, AVVideoHeightKey: 48]
+        if let (h, v) = pixelAspect {
+            output[AVVideoPixelAspectRatioKey] = [AVVideoPixelAspectRatioHorizontalSpacingKey: h, AVVideoPixelAspectRatioVerticalSpacingKey: v]
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: output)
         if rotated { input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 48, ty: 0) }
         if let timescale { input.mediaTimeScale = timescale }
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
