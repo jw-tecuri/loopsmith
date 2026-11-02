@@ -77,8 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    /// Bring the editor back when it is closed or minimized, even if the Export Preview window is
+    /// showing; leave a visible editor alone so activation does not dismiss an open menu.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if flag { return true }
+        let editorVisible = sender.windows.contains { $0.identifier?.rawValue.hasPrefix("editor") == true && $0.isVisible }
+        if editorVisible { return true }
         showEditor?()
         return false
     }
@@ -323,7 +326,8 @@ final class Editor: ObservableObject {
                 endNotification = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [weak self] _ in
                     Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
                 }
-                start = 0; end = loaded.duration; playhead = 0
+                // The selection starts at the first frame; an empty edit before it would export as a held frame.
+                start = loaded.firstFrameTime; end = loaded.duration; playhead = loaded.firstFrameTime
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
