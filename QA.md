@@ -7,10 +7,10 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
 | 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (41 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
-| 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: the first run failed to compile one test expression (fixed since); not yet passing |
+| 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
-macOS 14 is the declared minimum; until the CI workflow passes there, behavior on it is unverified. ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
+macOS 14 is the declared minimum. There, the automated tests and the build pass in CI, but the app itself has not been run (no manual checks). ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
 
 ## Automated
 
@@ -243,4 +243,4 @@ Fixed the findings of an outside review. Each fix has a test and all 40 tests pa
 - **Negative Start:** a Start below 0 is rejected again; the rounding tolerance applies only below a first frame after 0. This was a regression from the second review.
 - **App handoff:** `build-app.sh` builds in a unique staging folder and swaps the app in with two renames, putting the previous app back if the move fails or the build is interrupted. Both cases were forced, and the previous app was intact each time.
 - **QA wording:** the automated tests cancel while frames are being added, not during ImageIO's finalization, and the coverage above now says so.
-- **CI:** the first CI run failed on both runners because older compilers could not type-check one test expression in time; it now has explicit types.
+- **CI:** the first CI run failed on both runners because older compilers could not type-check one test expression in time. It and the slowest similar expressions now have explicit types, and the next run passed on both runners: 41 tests and the release build on macOS 14.8.9 (Swift 6.0.3) and 26.6.2 (Swift 6.3.3).
