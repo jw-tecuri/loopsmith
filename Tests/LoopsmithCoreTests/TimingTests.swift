@@ -39,6 +39,11 @@ struct TimingTests {
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))
         #expect(ExportSettings.fittedOutputSize(width: 0, height: 0.2) == (1, 1))
+        // A temporarily narrow crop must not shrink the user's chosen width for later crops.
+        let anchor = OutputSizeAnchor.width(640)
+        #expect(anchor.size(aspect: 50.0 / 1080) == (190, 4096))
+        #expect(anchor.size(aspect: 500.0 / 1080) == (640, 1382))
+        #expect(OutputSizeAnchor.height(360).size(aspect: 16.0 / 9) == (640, 360))
     }
 
     @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {

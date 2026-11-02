@@ -81,7 +81,7 @@ struct ContentView: View {
         .background(WindowTitle(title: model.info?.url.lastPathComponent ?? "Loopsmith"))
         .background(WindowFocusDismissal())
         .onDisappear { model.pause() }
-        .onChange(of: model.crop) { _, _ in model.updateWidth() }
+        .onChange(of: model.crop) { _, _ in model.cropChanged() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard !model.busy, let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in

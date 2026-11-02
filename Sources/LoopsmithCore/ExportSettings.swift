@@ -14,6 +14,19 @@ public enum LoopType: String, CaseIterable, Sendable {
     case normal = "Normal", reverse = "Reverse", palindrome = "Palindrome"
 }
 
+/// The output side the user last chose. Linked sizes are always recomputed from it, so a size
+/// that was scaled down at the dimension limit is never remembered as the user's choice.
+public enum OutputSizeAnchor: Equatable, Sendable {
+    case width(Int), height(Int)
+    /// Output size for a crop with the given width / height pixel aspect.
+    public func size(aspect: Double) -> (width: Int, height: Int) {
+        switch self {
+        case .width(let w): return ExportSettings.fittedOutputSize(width: Double(w), height: Double(w) / aspect)
+        case .height(let h): return ExportSettings.fittedOutputSize(width: Double(h) * aspect, height: Double(h))
+        }
+    }
+}
+
 public struct ExportSettings: Sendable {
     /// Hard limit on encoded frames, after Reverse or Palindrome is applied.
     public static let maximumFrameCount = 15_000

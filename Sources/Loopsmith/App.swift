@@ -115,6 +115,7 @@ final class Editor: ObservableObject {
     @Published var speedPercent = 100
     @Published var colorMode: GIFColorMode = .custom
     @Published var linked = true
+    private var outputAnchor = OutputSizeAnchor.width(640)
     @Published var confirmingCropReset = false
     @Published var cropping = false
     @Published var cropAspectPreset: CropAspectPreset = .free
@@ -312,7 +313,8 @@ final class Editor: ObservableObject {
                     Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
                 }
                 start = 0; end = loaded.duration; playhead = 0
-                setOutputSize(width: Double(min(640, loaded.width)), height: Double(min(640, loaded.width)) / cropPixelAspect)
+                outputAnchor = .width(min(640, loaded.width))
+                (width, height) = outputAnchor.size(aspect: cropPixelAspect)
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
                 exported = nil
                 status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
@@ -325,26 +327,27 @@ final class Editor: ObservableObject {
             if importID == id { loading = false }
         }
     }
-    /// Every output-size change goes through one rule: whole pixels, both sides scaled down together at the limit.
-    private func setOutputSize(width w: Double, height h: Double) {
-        (width, height) = ExportSettings.fittedOutputSize(width: w, height: h)
-    }
-    /// Width was edited; with the lock on, height follows the crop's pixel proportions.
-    /// Unlinked sides are clamped independently.
+    /// Width was edited (or the lock turned on); with the lock on, height follows the crop's pixel
+    /// proportions and both sides scale down together at the limit. Unlinked sides clamp independently.
     func updateWidth() {
-        guard linked else { width = min(ExportSettings.maximumDimension, max(1, width)); return }
-        let w = Double(max(1, width))
-        setOutputSize(width: w, height: w / cropPixelAspect)
+        outputAnchor = .width(max(1, width))
+        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
+        else { width = min(ExportSettings.maximumDimension, max(1, width)) }
     }
-    /// Height was edited; with the lock on, width follows the crop's pixel proportions.
+    /// Height was edited; the counterpart of `updateWidth`.
     func updateHeight() {
-        guard linked else { height = min(ExportSettings.maximumDimension, max(1, height)); return }
-        let h = Double(max(1, height))
-        setOutputSize(width: h * cropPixelAspect, height: h)
+        outputAnchor = .height(max(1, height))
+        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
+        else { height = min(ExportSettings.maximumDimension, max(1, height)) }
+    }
+    /// The crop changed; linked sizes follow it from the user's last chosen side.
+    func cropChanged() {
+        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
     }
     func useCropSizeForOutput() {
         guard info != nil else { return }
-        setOutputSize(width: Double(pixelCrop(.width)), height: Double(pixelCrop(.height)))
+        outputAnchor = .width(pixelCrop(.width))
+        (width, height) = ExportSettings.fittedOutputSize(width: Double(pixelCrop(.width)), height: Double(pixelCrop(.height)))
     }
     func export() {
         guard let info, canExport else { return }
