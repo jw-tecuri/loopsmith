@@ -25,6 +25,7 @@ public struct ExportSettings: Sendable {
     public static let loopDelayRangeMS = 0...60_000
     public static let speedPercentRange = 25...400
     public static let colorChoices = [16, 32, 64, 128, 256]
+    public static let webpQualityRange = 0.0...100.0
     /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
     public static let maximumAPNGFrameDelay = 65.535
     public var start: Double
@@ -121,7 +122,7 @@ public struct ExportSettings: Sendable {
               Self.loopCountRange.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
               Self.speedPercentRange.contains(speedPercent),
               frameCount <= Self.maximumFrameCount, Self.colorChoices.contains(colors),
-              webpQuality.isFinite, (0...100).contains(webpQuality),
+              webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality),
               (format != .webp || outputDuration <= Double(Int32.max)/1000),
               (format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay) else { throw LoopsmithError.invalidSettings }
     }

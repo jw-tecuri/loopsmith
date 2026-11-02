@@ -295,7 +295,7 @@ struct ContentView: View {
                     Toggle("Lossless", isOn: $model.webpLossless)
                     if !model.webpLossless {
                         HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
-                        Slider(value: $model.webpQuality, in: 0...100, step: 1).accessibilityLabel("WebP quality")
+                        Slider(value: $model.webpQuality, in: ExportSettings.webpQualityRange, step: 1).accessibilityLabel("WebP quality")
                     }
                     note(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
                 case .apng:

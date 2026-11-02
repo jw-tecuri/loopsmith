@@ -27,7 +27,7 @@ Start and end controls are stacked below the timeline, beside crop and output si
 
 The summary shows output frames and encoded duration **per play**, including the final pause. Source preview stays forward-only at the source speed; the exported preview shows the actual timing and loop type.
 
-The app includes a generated icon (an amber film strip twisted into an infinity loop with a ball bouncing across its frames), explicitly loaded as the runtime Dock icon on launch and displayed in About Loopsmith. Its master image and generation prompt are in `Resources/`; the build packages all standard macOS icon sizes.
+The app includes a generated icon (an amber film strip twisted into an infinity loop with a ball bouncing across its frames), explicitly loaded as the runtime Dock icon on launch and displayed in About Loopsmith. Its master image and provenance notes are in `Resources/`; the build packages all standard macOS icon sizes.
 
 ## Build and verify
 

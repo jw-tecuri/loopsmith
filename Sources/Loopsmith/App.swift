@@ -313,7 +313,7 @@ final class Editor: ObservableObject {
                 }
                 start = 0; end = loaded.duration; playhead = 0
                 width = min(640, loaded.width)
-                height = min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded())))
+                height = linkedHeight
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
                 exported = nil
                 status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
@@ -326,13 +326,16 @@ final class Editor: ObservableObject {
             if importID == id { loading = false }
         }
     }
+    /// Output dimension that keeps the crop's pixel proportions for the other side.
+    private var linkedHeight: Int { min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
+    private var linkedWidth: Int { min(ExportSettings.maximumDimension, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
     func updateWidth() {
         width = min(ExportSettings.maximumDimension, max(1, width))
-        if linked { height = min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
+        if linked { height = linkedHeight }
     }
     func updateHeight() {
         height = min(ExportSettings.maximumDimension, max(1, height))
-        if linked { width = min(ExportSettings.maximumDimension, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
+        if linked { width = linkedWidth }
     }
     func useCropSizeForOutput() {
         guard info != nil else { return }
