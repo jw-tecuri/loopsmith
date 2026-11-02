@@ -27,7 +27,7 @@ A table's capacity is not its used-color count. Some tested palettes included un
 
 ## Practical interpretation
 
-For this machine, Automatic is best summarized as **a shared adaptive Wu palette, variable table size up to 256 entries, no detected dithering, and frame-difference optimization**. It is not equivalent to Loopsmith's Custom / 256 colors / Ordered combination.
+On the tested systems, Automatic is best summarized as **a shared adaptive Wu palette, variable table size up to 256 entries, no detected dithering, and frame-difference optimization**. It is not equivalent to Loopsmith's Custom / 256 colors / Ordered combination.
 
 Automatic can work well for flat graphics and can produce compact animations. Smooth gradients can band: the 256-level grayscale ramp is a concrete example. Custom mode gives predictable palette/dither choices; Automatic gives ImageIO control over encoding decisions. This investigation did not benchmark overall quality or speed against custom modes, and does not establish a universal winner.
 
