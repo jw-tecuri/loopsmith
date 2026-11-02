@@ -4,19 +4,20 @@ import Foundation
 final class GIFWriter {
     let handle: FileHandle
     let width: Int, height: Int, bits: Int
-    init(url: URL, width: Int, height: Int, palette: [UInt8], playbackCount: Int) throws {
+    init(url: URL, width: Int, height: Int, palette: [UInt8], loopCount: Int) throws {
         self.width = width; self.height = height
         bits = max(1, Int(ceil(log2(Double(max(2,palette.count/3))))))
-        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw BrewError.encoding }
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else { throw LoopsmithError.encoding }
         handle = try FileHandle(forWritingTo: url)
         var header = Data("GIF89a".utf8)
         header.le16(width); header.le16(height)
         header.append(UInt8(0xF0 | (bits-1))); header.append(contentsOf: [0,0])
         header.append(contentsOf: palette)
         header.append(contentsOf: [UInt8](repeating: 0, count: (1<<bits)*3-palette.count))
-        if playbackCount != 1 {
+        // GIF stores additional repeats; a single play omits the extension entirely.
+        if loopCount != 1 {
             header.append(contentsOf: [0x21,0xFF,11]); header.append(Data("NETSCAPE2.0".utf8))
-            header.append(contentsOf: [3,1]); header.le16(playbackCount == 0 ? 0 : playbackCount-1); header.append(0)
+            header.append(contentsOf: [3,1]); header.le16(loopCount == 0 ? 0 : loopCount-1); header.append(0)
         }
         try handle.write(contentsOf: header)
     }

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-public enum GIFDither: String, CaseIterable, Sendable {
+public enum DitherMethod: String, CaseIterable, Sendable {
     case none = "None", ordered = "Ordered", floydSteinberg = "Floyd–Steinberg", sierra = "Sierra"
 
     public var explanation: String {
@@ -72,7 +72,7 @@ struct PaletteHistogram {
     }
 }
 
-struct GIFPalette {
+struct IndexedPalette {
     let rgb: [UInt8]
     let lookup: [UInt8]
     init(rgb: [UInt8]) {
@@ -90,16 +90,16 @@ struct GIFPalette {
         }
         lookup = table
     }
-    static func fixed(colors: Int) -> GIFPalette {
+    static func fixed(colors: Int) -> IndexedPalette {
         let bits = Int(log2(Double(colors)))
         let rb = (bits+2)/3, gb = (bits+1)/3, bb = bits/3
         var rgb = [UInt8]()
         for r in 0..<(1<<rb) { for g in 0..<(1<<gb) { for b in 0..<(1<<bb) {
             rgb += [UInt8(r*255/max(1,(1<<rb)-1)), UInt8(g*255/max(1,(1<<gb)-1)), UInt8(b*255/max(1,(1<<bb)-1))]
         } } }
-        return GIFPalette(rgb: rgb)
+        return IndexedPalette(rgb: rgb)
     }
-    func indexedImage(_ rgba: [UInt8], width: Int, height: Int, dither: GIFDither) throws -> CGImage {
+    func indexedImage(_ rgba: [UInt8], width: Int, height: Int, dither: DitherMethod) throws -> CGImage {
         let pixels = indices(rgba, width: width, dither: dither)
         let space = rgb.withUnsafeBufferPointer {
             CGColorSpace(indexedBaseSpace: CGColorSpace(name: CGColorSpace.sRGB)!, last: rgb.count/3-1, colorTable: $0.baseAddress!)
@@ -107,10 +107,10 @@ struct GIFPalette {
         guard let space, let provider = CGDataProvider(data: Data(pixels) as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
                                   bytesPerRow: width, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw BrewError.imageProcessing }
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw LoopsmithError.imageProcessing }
         return image
     }
-    func indices(_ rgba: [UInt8], width: Int, dither: GIFDither) -> [UInt8] {
+    func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
@@ -119,7 +119,7 @@ struct GIFPalette {
                      2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21]
         var result = [UInt8](repeating: 0, count: rgba.count/4)
         for pixel in result.indices {
-            let delta = dither == .ordered ? (bayer[((pixel/width)&7)*8 + (pixel&7)]-32)/2 : 0
+            let delta = dither == .ordered ? (bayer[((pixel/width)&7)*8 + ((pixel%width)&7)]-32)/2 : 0
             let r = max(0,min(255,Int(rgba[pixel*4])+delta)) >> 3
             let g = max(0,min(255,Int(rgba[pixel*4+1])+delta)) >> 3
             let b = max(0,min(255,Int(rgba[pixel*4+2])+delta)) >> 3
@@ -128,7 +128,7 @@ struct GIFPalette {
         return result
     }
 
-    private func diffusedIndices(_ rgba: [UInt8], width: Int, dither: GIFDither) -> [UInt8] {
+    private func diffusedIndices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
         // Standard three-row Sierra (weights / 32) and Floyd–Steinberg (/ 16).
         // Alternate scan direction each row; reset error for every frame so that
         // identical frames (including palindrome returns) map identically.
@@ -170,7 +170,7 @@ func rgbaBytes(_ image: CGImage) throws -> [UInt8] {
     try bytes.withUnsafeMutableBytes { buffer in
         guard let ctx = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
                                   bytesPerRow: image.width*4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { throw BrewError.imageProcessing }
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { throw LoopsmithError.imageProcessing }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
     return bytes

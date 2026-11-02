@@ -58,7 +58,7 @@ struct ExportTests {
         equal(info.width, 80); equal(info.height, 48)
         let output = folder.appendingPathComponent("output.gif")
         let settings = ExportSettings(start: 0.2, end: 1.4, fps: 15, width: 40, height: 12,
-                                      crop: Crop(x: 0, y: 0, width: 1, height: 0.5), loop: true)
+                                      crop: Crop(x: 0, y: 0, width: 1, height: 0.5))
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
         let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
         equal(CGImageSourceGetCount(source), 18)
@@ -92,7 +92,7 @@ struct ExportTests {
         let output = folder.appendingPathComponent("portrait.gif")
         // Also exercise successful replacement of an existing destination.
         try Data("previous output".utf8).write(to: output)
-        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 24, height: 40, crop: Crop(), loop: false)
+        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 24, height: 40, crop: Crop(), loopCount: 1)
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
         let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
         let image = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -113,7 +113,7 @@ struct ExportTests {
         try original.write(to: output)
         let task = Task {
             try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
-                width: 40, height: 24, crop: Crop(), loop: true), to: output) { _ in
+                width: 40, height: 24, crop: Crop()), to: output) { _ in
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
         }
@@ -126,20 +126,20 @@ struct ExportTests {
     @Test func testInvalidSettings() throws {
         for crop in [Crop(x: -0.1), Crop(width: 0), Crop(x: 0.5, width: 0.7)] {
             throwsError { try ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20,
-                                                   crop: crop, loop: true).validate(duration: 2) }
+                                                   crop: crop).validate(duration: 2) }
         }
         throwsError { try ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20,
-                                               crop: Crop(), loop: true).validate(duration: 2) }
+                                               crop: Crop()).validate(duration: 2) }
     }
 
-    @Test(arguments: [GIFDither.ordered, .sierra, .floydSteinberg])
-    func testPalindromeExportReversesFramesWithoutRepeatedEndpoints(dither: GIFDither) async throws {
+    @Test(arguments: [DitherMethod.ordered, .sierra, .floydSteinberg])
+    func testPalindromeExportReversesFramesWithoutRepeatedEndpoints(dither: DitherMethod) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder))
         let output = folder.appendingPathComponent("palindrome.gif")
         let settings = ExportSettings(start: 0, end: 1, fps: 5, width: 80, height: 48,
-                                      crop: Crop(), loop: true, palindrome: true, dither: dither)
+                                      crop: Crop(), dither: dither, loopType: .palindrome)
         #expect(settings.frameIndices == [0, 1, 2, 3, 4, 3, 2, 1])
         #expect(settings.frameCount == 8)
         #expect(abs(settings.outputDuration - 1.6) < 0.001)
@@ -168,17 +168,17 @@ struct ExportTests {
 
     @Test func testShortPalindromeAndOutputFrameLimit() throws {
         var settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 20, height: 20,
-                                      crop: Crop(), loop: false, palindrome: true)
+                                      crop: Crop(), loopType: .palindrome, loopCount: 1)
         #expect(settings.frameIndices == [0])
         #expect(settings.frameCount == 1)
         settings.end = 0.2
         #expect(settings.frameIndices == [0, 1, 0])
         #expect(settings.frameCount == 3)
-        settings.loop = true
+        settings.loopCount = 0
         #expect(settings.frameIndices == [0, 1])
-        settings.loop = false
+        settings.loopCount = 1
         settings.end = 1000
-        #expect(throws: BrewError.self) { try settings.validate(duration: 1000) }
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 1000) }
     }
 }
 

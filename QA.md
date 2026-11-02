@@ -2,7 +2,7 @@
 
 Tested the ARM64 release build on this Mac through Computer Use. Screen capture, accessibility inspection, mouse clicks, keyboard input, file selection, and saving all worked.
 
-Generate the synthetic fixtures with `bash scripts/generate-test-clips.sh` (requires a current FFmpeg with libx264). Generated media and UI exports are kept in ignored `test-media/`.
+The synthetic fixtures `test-media/landscape.mp4` (960 × 540, 30 fps, six seconds) and `test-media/portrait.mp4` (the same stream tagged with a 90-degree display rotation) are tracked for manual testing; regenerate them with `bash scripts/generate-test-clips.sh` (requires a current FFmpeg with libx264). UI exports and other generated media in `test-media/` are ignored. The automated tests do not use these files; they synthesize their own clips.
 
 | Check | Result |
 | --- | --- |
@@ -66,7 +66,6 @@ Verified focusing the start field, pressing Escape, then Right advances from fra
 
 Not covered by this smoke test: Finder drag-and-drop, exhaustive codecs/HDR/color profiles, very long or large exports, minimum-size window layout, other macOS versions, and distribution/notarization.
 
-
 ## GIF palette, WebP, and APNG revision
 
 Loopsmith now defaults to optimized 256-color GIF with Ordered dithering and exposes format-specific controls in the right panel. The initial selection now covers the full video; crop/output controls remain inside the video pane.
@@ -77,7 +76,6 @@ Sixteen automated tests pass. Added coverage for GIF LZW code-width transitions 
 
 libwebp 1.6.0 was rebuilt from official source for ARM64 macOS 14; release linkage contains only system frameworks/libraries. The pinned source checksum and regeneration script are included. License, authors, and patent notices are bundled with the app. Other macOS versions and large real-world clips remain untested.
 
-
 ## Automatic GIF colors and timing controls
 
 Added Automatic color mode using the previous ImageIO GIF path; Custom retains optimized 256-color/Ordered defaults. Added automatic FPS timing or independent manual sample count/frame delay, Normal/Reverse/Palindrome loop type, total play count (0 forever, 1 once), end pause, and speed. The right panel scrolls; the bottom controls remain confined to the video pane.
@@ -86,11 +84,9 @@ All 19 tests pass. New tests cover manual source sampling, speed and pause durat
 
 Verified in the running app that disabling Calculate count & delay enables manual fields, and Automatic hides custom color controls. Exported a 320 × 180 Automatic GIF using 4 samples across a six-second source, 80 ms delay, 200% speed, Reverse, 3 total plays, and 250 ms final pause. FFprobe confirms 4 frames and 0.410 s per play. The raw GIF repeat count is 2, corresponding to 3 total plays. The animation preview opens successfully.
 
-
 ## Timing alignment and Automatic checkbox
 
 Renamed the row to Frame delay (ms) and removed the suffix beside its input, aligning the timing fields. Manual timing now displays the requested FPS derived from delay at 100% speed; verified 80 ms updates the disabled FPS field to 12.5. Frame count changes duration without changing FPS. Replaced Color mode with an Automatic checkbox; verified checking it hides the custom color controls. All 19 tests pass, including manual-rate assertions. Rebuilt and restarted the app for UI verification.
-
 
 ## Sierra and Floyd–Steinberg dithering
 
@@ -98,21 +94,17 @@ Removed history from Automatic's on-screen explanation and tooltip. Palette and 
 
 All 20 tests pass. The new tone test verifies that both algorithms preserve the average intensity of a gray image quantized to black/white, differ from None and each other, remain deterministic, preserve black/white endpoints, and handle 1-pixel-wide/high images. Actual GIF palindrome pixel/timing tests now run with Ordered, Sierra, and Floyd–Steinberg.
 
-
 Verified both new menu choices in the running release build and exported one-second GIFs through the Save dialog. FFprobe confirms both Sierra and Floyd–Steinberg files decode as 320 × 180, 15 frames, 1.00 second. The Sierra animation preview was visually inspected; the palette and algorithm explanations are separate in the sidebar. The rebuilt app is running with Floyd–Steinberg selected for inspection.
-
 
 ## Wider numeric inputs and unit labels
 
 Expanded all right-panel numeric fields from 48 to 76 points, including the calculated FPS field, to fit values shaped like 999,99. Moved loop-delay and speed units into Loop delay (ms) and Speed (%) and removed the suffix columns. Rebuilt and restarted; visually verified 333,33 is fully visible and the timing/loop fields align. Restored automatic timing after the check. This revision changes layout only.
-
 
 ## Reduced-color APNG
 
 Added Reduce colors for APNG, disabled by default. Enabling it reuses the same color-count, Optimize palette, and dithering controls as custom GIF. The GIF Automatic switch remains independent. The exporter shares palette sampling, optimization, and dithering, then passes indexed CGImages with the same color table to ImageIO's APNG encoder. Full-color APNG continues through the existing lossless path.
 
 All 22 tests pass. New APNG tests cover every dither at 16 and 256 colors with optimized and fixed palettes, including an Automatic GIF mode setting to verify format independence. Raw PNG chunks confirm indexed color type 3 and exactly one PLTE chunk. Decoded frames use only that palette, retain the intended crop and dimensions, preserve palindrome pixels, finite loops and end-pause timing, and cancellation preserves an existing destination and cleans up partial output. Existing full-color APNG lossless pixel tests continue to pass.
-
 
 Verified APNG initially shows Reduce colors off and full-color text. Enabling it reveals the shared controls (256 colors, Optimize palette on, Ordered default). Exported through the native Save dialog and visually inspected the animated preview. Raw file inspection confirms 8-bit indexed color type 3, one PLTE with 256 entries, 15 fcTL frames and exactly 1.00 s total at 320 × 180. This synthetic example is 126,035 bytes versus 295,193 bytes for the earlier full-color export of the same range/settings; savings vary with content. Rebuilt and restarted Loopsmith 0.6.0 and left the APNG palette controls visible.
 

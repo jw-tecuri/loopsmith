@@ -19,15 +19,15 @@ struct IndexedAPNGTests {
         return chunks
     }
 
-    @Test(arguments: GIFDither.allCases, [16,256])
-    func indexedAPNGHasOnePaletteAndCorrectDecodedFrames(dither: GIFDither, colors: Int) async throws {
+    @Test(arguments: DitherMethod.allCases, [16,256])
+    func indexedAPNGHasOnePaletteAndCorrectDecodedFrames(dither: DitherMethod, colors: Int) async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for optimized in [false,true] {
             let url = folder.appendingPathComponent("indexed.png")
             let settings = ExportSettings(start: 0.2, end: 0.7, fps: 10, width: 40, height: 12,
-                crop: Crop(x: 0,y: 0,width: 1,height: 0.5), loop: true, format: .apng, colors: colors,
+                crop: Crop(x: 0,y: 0,width: 1,height: 0.5), format: .apng, colors: colors,
                 optimizePalette: optimized, dither: dither, colorMode: .automatic, loopType: .palindrome,
                 loopCount: 3, loopDelayMS: 125, reduceAPNGColors: true)
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
@@ -71,7 +71,7 @@ struct IndexedAPNGTests {
         try original.write(to: url)
         let task = Task {
             try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0,end:1,fps:10,
-                width:40,height:24,crop:Crop(),loop:true,format:.apng,reduceAPNGColors:true), to:url) { progress in
+                width:40,height:24,crop:Crop(),format:.apng,reduceAPNGColors:true), to:url) { progress in
                 if progress > 0.2 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }

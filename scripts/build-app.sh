@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache
 APP="$PWD/dist/Loopsmith.app"
+# Start from an empty bundle so files removed from the build cannot linger.
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bash scripts/build-icon.sh
 cp .build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

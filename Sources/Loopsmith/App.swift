@@ -116,7 +116,7 @@ final class Editor: ObservableObject {
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
     @Published var optimizePalette = true
-    @Published var dither: GIFDither = .ordered
+    @Published var dither: DitherMethod = .ordered
     @Published var webpLossless = false
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
@@ -125,6 +125,8 @@ final class Editor: ObservableObject {
     private var importID = UUID()
     init() {
         player.isMuted = true
+        // Selection looping has three triggers: this periodic check, a boundary observer at the
+        // selection end, and the end-of-item notification. Any one of them restarts playback.
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
                 guard let self, !self.loopingBack, time.seconds.isFinite else { return }
@@ -181,7 +183,7 @@ final class Editor: ObservableObject {
     }
     func step(_ direction: Double) {
         if let event = NSApp.currentEvent, event.type == .keyDown,
-           event.keyCode == 123 || event.keyCode == 124,
+           event.keyCode == 123 || event.keyCode == 124, // Left / Right arrow
            let editor = (event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder) as? NSTextView {
             editor.interpretKeyEvents([event])
             return
@@ -190,8 +192,13 @@ final class Editor: ObservableObject {
         pause()
         item.step(byCount: direction < 0 ? -1 : 1)
     }
-    var sourceFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * max(1, info?.fps ?? 30) - 1e-6))) }
-    var currentFrame: Int { min(sourceFrameCount, max(1, Int(floor(playhead * max(1, info?.fps ?? 30) + 1e-4)) + 1)) }
+    /// Nominal source rate; 30 fps when the container reports none.
+    private var sourceFPS: Double {
+        guard let fps = info?.fps, fps > 0 else { return 30 }
+        return fps
+    }
+    var videoFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * sourceFPS - 1e-6))) }
+    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor(playhead * sourceFPS + 1e-4)) + 1)) }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
@@ -213,7 +220,7 @@ final class Editor: ObservableObject {
     }
     func resetCrop() {
         crop = Crop()
-        if keepCropRatio { cropAspect = ratio; cropAspectPreset = .original }
+        if keepCropRatio { cropAspect = cropPixelAspect; cropAspectPreset = .original }
     }
     func setCropAspect(_ preset: CropAspectPreset) {
         guard let info else { return }
@@ -221,17 +228,18 @@ final class Editor: ObservableObject {
         guard preset != .free else { keepCropRatio = false; return }
         pause(); cropping = true
         let sourceAspect = Double(info.width) / Double(info.height)
-        cropAspect = preset == .original ? sourceAspect : preset.ratio ?? ratio
+        cropAspect = preset == .original ? sourceAspect : preset.ratio ?? cropPixelAspect
         keepCropRatio = true
         crop = crop.fitting(ratio: cropAspect / sourceAspect)
     }
     var busy: Bool { loading || exporting }
-    var ratio: Double {
+    /// Width / height of the current crop in source pixels.
+    var cropPixelAspect: Double {
         guard let info else { return 16.0 / 9 }
         return Double(info.width) * crop.width / (Double(info.height) * crop.height)
     }
     var settings: ExportSettings {
-        ExportSettings(start: start, end: end, fps: fps, width: width, height: height, crop: crop, loop: loopCount != 1,
+        ExportSettings(start: start, end: end, fps: fps, width: width, height: height, crop: crop,
                        format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
@@ -239,10 +247,12 @@ final class Editor: ObservableObject {
                        manualFrameDelayMS: automaticTiming ? nil : manualFrameDelayMS, speedPercent: speedPercent,
                        reduceAPNGColors: reduceAPNGColors)
     }
+    /// Per-frame delay implied by FPS when count and delay are calculated.
+    var automaticFrameDelayMS: Int { max(1, Int((1000.0 / Double(max(1, fps))).rounded())) }
     func setAutomaticTiming(_ enabled: Bool) {
         if !enabled && automaticTiming {
-            manualFrameCount = min(15000,settings.sourceFrameCount)
-            manualFrameDelayMS = max(1,Int((1000.0/Double(max(1,fps))).rounded()))
+            manualFrameCount = min(ExportSettings.maximumFrameCount, settings.sourceFrameCount)
+            manualFrameDelayMS = automaticFrameDelayMS
         }
         automaticTiming = enabled
     }
@@ -253,7 +263,7 @@ final class Editor: ObservableObject {
     var canExport: Bool { settingsAreValid && !busy }
     func open() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+        panel.allowedContentTypes = [.movie]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url { load(url) }
@@ -278,24 +288,27 @@ final class Editor: ObservableObject {
                 }
                 start = 0; end = loaded.duration; playhead = 0
                 width = min(640, loaded.width)
-                height = max(1, Int((Double(width) / ratio).rounded()))
-                fps = min(15, max(1, Int(loaded.fps.rounded())))
+                height = min(4096, max(1, Int((Double(width) / cropPixelAspect).rounded())))
+                fps = min(15, max(1, Int(sourceFPS.rounded())))
                 exported = nil
                 status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
             } catch is CancellationError { return }
-            catch { self.error = error.localizedDescription; status = "Could not open video." }
+            catch {
+                // A superseded import must not report its failure over the newer one.
+                guard importID == id else { return }
+                self.error = error.localizedDescription; status = "Could not open video."
+            }
             if importID == id { loading = false }
         }
     }
     func updateWidth() {
         width = min(4096, max(1, width))
-        if linked { height = min(4096, max(1, Int((Double(width) / ratio).rounded()))) }
+        if linked { height = min(4096, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
     }
     func updateHeight() {
         height = min(4096, max(1, height))
-        if linked { width = min(4096, max(1, Int((Double(height) * ratio).rounded()))) }
+        if linked { width = min(4096, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
     }
-    func cropChanged() { updateWidth() }
     func useCropSizeForOutput() {
         guard info != nil else { return }
         let cropWidth = max(1, pixelCrop(.width)), cropHeight = max(1, pixelCrop(.height))

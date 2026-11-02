@@ -6,7 +6,7 @@ import CWebP
 
 struct TimingTests {
     @Test func manualSamplesSpeedAndLoopTypes() throws {
-        var settings = ExportSettings(start: 2, end: 6, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+        var settings = ExportSettings(start: 2, end: 6, fps: 15, width: 40, height: 24, crop: Crop(),
             loopType: .reverse, loopCount: 3, loopDelayMS: 250, manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
         #expect(settings.frameIndices == [3,2,1,0])
         #expect(settings.requestedFrameRate == 12.5)
@@ -19,11 +19,11 @@ struct TimingTests {
         #expect(settings.frameIndices == [0,1,2,3,2,1,0])
         settings.manualFrameCount = 15000
         #expect(settings.requestedFrameRate == 12.5)
-        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
         settings.manualFrameCount = 0
-        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
         settings.manualFrameCount = 4; settings.loopDelayMS = -1
-        #expect(throws: BrewError.self) { try settings.validate(duration: 10) }
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
     }
 
     @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {
@@ -32,7 +32,7 @@ struct TimingTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for mode in GIFColorMode.allCases {
             let url = folder.appendingPathComponent("\(mode).gif")
-            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(),
                 colorMode: mode, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
                 manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
@@ -73,14 +73,14 @@ struct TimingTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for format in [OutputFormat.webp,.apng] {
             let url = folder.appendingPathComponent("finite.\(format.fileExtension)")
-            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(), loop: true,
+            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(),
                 format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
                 manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
             if format == .webp {
                 let data = try Data(contentsOf: url)
                 var width: Int32 = 0, height: Int32 = 0, count: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
-                #expect(data.withUnsafeBytes { FBWebPInspect($0.bindMemory(to: UInt8.self).baseAddress,data.count,&width,&height,&count,&loops,&duration) } == 1)
+                #expect(data.withUnsafeBytes { LoopsmithWebPInspect($0.bindMemory(to: UInt8.self).baseAddress,data.count,&width,&height,&count,&loops,&duration) } == 1)
                 #expect(count == 4 && loops == 3 && duration == 410)
                 let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
                 generator.appliesPreferredTrackTransform = true
@@ -88,7 +88,7 @@ struct TimingTests {
                 let original = try await generator.image(at: CMTime(seconds: 1.125, preferredTimescale: 60000)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
                 var decoded = [UInt8](repeating:0,count:expected.count)
-                #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { FBWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)
+                #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)
                 #expect(decoded == expected)
             } else {
                 let source = try #require(CGImageSourceCreateWithURL(url as CFURL,nil))

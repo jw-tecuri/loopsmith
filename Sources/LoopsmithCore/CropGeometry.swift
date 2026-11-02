@@ -1,5 +1,20 @@
 import Foundation
 
+/// Normalized coordinates in the displayed, orientation-corrected frame; origin at top left.
+public struct Crop: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public init(x: Double = 0, y: Double = 0, width: Double = 1, height: Double = 1) {
+        self.x = x; self.y = y; self.width = width; self.height = height
+    }
+    public var isValid: Bool {
+        [x, y, width, height].allSatisfy(\.isFinite) && x >= 0 && y >= 0 && width > 0 && height > 0
+        && x + width <= 1.000001 && y + height <= 1.000001
+    }
+}
+
 public enum CropHandle: CaseIterable, Sendable {
     case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
 }

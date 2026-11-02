@@ -5,22 +5,22 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-struct FBWebP { WebPAnimEncoder *encoder; WebPConfig config; int width, height; };
-FBWebP *FBWebPCreate(int width, int height, int playback_count, int lossless, float quality) {
-    FBWebP *p = calloc(1, sizeof(*p));
+struct LoopsmithWebP { WebPAnimEncoder *encoder; WebPConfig config; int width, height; };
+LoopsmithWebP *LoopsmithWebPCreate(int width, int height, int loop_count, int lossless, float quality) {
+    LoopsmithWebP *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     WebPAnimEncoderOptions options;
     if (!WebPAnimEncoderOptionsInit(&options) || !WebPConfigInit(&p->config)) { free(p); return NULL; }
-    options.anim_params.loop_count = playback_count;
+    options.anim_params.loop_count = loop_count;
     p->config.lossless = lossless;
     p->config.quality = quality;
     p->config.method = 4;
     p->width = width; p->height = height;
     p->encoder = WebPAnimEncoderNew(width, height, &options);
-    if (!p->encoder || !WebPValidateConfig(&p->config)) { FBWebPDestroy(p); return NULL; }
+    if (!p->encoder || !WebPValidateConfig(&p->config)) { LoopsmithWebPDestroy(p); return NULL; }
     return p;
 }
-int FBWebPAdd(FBWebP *p, const uint8_t *rgba, int stride, int timestamp) {
+int LoopsmithWebPAdd(LoopsmithWebP *p, const uint8_t *rgba, int stride, int timestamp) {
     WebPPicture frame;
     if (!WebPPictureInit(&frame)) return 0;
     frame.use_argb = 1; frame.width = p->width; frame.height = p->height;
@@ -28,7 +28,7 @@ int FBWebPAdd(FBWebP *p, const uint8_t *rgba, int stride, int timestamp) {
     WebPPictureFree(&frame);
     return ok;
 }
-int FBWebPFinish(FBWebP *p, int timestamp, const char *path) {
+int LoopsmithWebPFinish(LoopsmithWebP *p, int timestamp, const char *path) {
     if (!WebPAnimEncoderAdd(p->encoder, NULL, timestamp, NULL)) return 0;
     WebPData data = {0};
     if (!WebPAnimEncoderAssemble(p->encoder, &data)) return 0;
@@ -38,8 +38,8 @@ int FBWebPFinish(FBWebP *p, int timestamp, const char *path) {
     WebPDataClear(&data);
     return ok;
 }
-void FBWebPDestroy(FBWebP *p) { if (p) { WebPAnimEncoderDelete(p->encoder); free(p); } }
-int FBWebPInspect(const uint8_t *data, size_t size, int *width, int *height, int *frames, int *loops, int *duration) {
+void LoopsmithWebPDestroy(LoopsmithWebP *p) { if (p) { WebPAnimEncoderDelete(p->encoder); free(p); } }
+int LoopsmithWebPInspect(const uint8_t *data, size_t size, int *width, int *height, int *frames, int *loops, int *duration) {
     WebPData input = {data, size};
     WebPAnimDecoder *decoder = WebPAnimDecoderNew(&input, NULL);
     if (!decoder) return 0;
@@ -54,7 +54,7 @@ int FBWebPInspect(const uint8_t *data, size_t size, int *width, int *height, int
     WebPAnimDecoderDelete(decoder);
     return ok;
 }
-int FBWebPCopyFrame(const uint8_t *data, size_t size, int frame_index, uint8_t *rgba, size_t capacity) {
+int LoopsmithWebPCopyFrame(const uint8_t *data, size_t size, int frame_index, uint8_t *rgba, size_t capacity) {
     WebPData input = {data, size};
     WebPAnimDecoder *decoder = WebPAnimDecoderNew(&input, NULL);
     if (!decoder) return 0;

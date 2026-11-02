@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import WebKit
+import UniformTypeIdentifiers
 import LoopsmithCore
 
 struct ContentView: View {
@@ -11,7 +12,7 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 8) {
                     preview.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if model.info != nil {
+                    if let info = model.info {
                         HStack(spacing: 10) {
                             Button { model.step(-1) } label: { Image(systemName: "backward.end.fill") }.help("Previous frame").accessibilityLabel("Previous frame")
                                 .keyboardShortcut(.leftArrow, modifiers: [])
@@ -25,17 +26,16 @@ struct ContentView: View {
                                 GridRow {
                                     Text(String(format: "%.2f", model.playhead)).gridColumnAlignment(.trailing)
                                     Text("/")
-                                    Text(String(format: "%.2f s", (model.info?.duration ?? 0))).gridColumnAlignment(.leading)
+                                    Text(String(format: "%.2f s", info.duration)).gridColumnAlignment(.leading)
                                 }
                                 GridRow {
-                                    Text("\(model.info == nil ? 0 : model.currentFrame)")
+                                    Text("\(model.currentFrame)")
                                     Text("/")
-                                    Text("\(model.info == nil ? 0 : model.sourceFrameCount) frames")
+                                    Text("\(model.videoFrameCount) frames")
                                 }.foregroundStyle(.secondary)
                             }.font(.system(size: 12, design: .monospaced)).frame(width: 165)
                                 .help("Source frame numbers; estimated for variable-frame-rate footage.")
                         }
-                        .disabled(model.info == nil || model.busy)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         trimControls
@@ -48,7 +48,7 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .controlSize(.small)
                     .padding(.top, 4)
-                    .disabled(model.info == nil || model.busy)
+                    .disabled(model.info == nil)
                 }.padding(12)
                 Divider()
                 // Let the scrollbar use the existing outer margin, keeping the
@@ -81,7 +81,7 @@ struct ContentView: View {
         .background(WindowTitle(title: model.info?.url.lastPathComponent ?? "Loopsmith"))
         .background(WindowFocusDismissal())
         .onDisappear { model.pause() }
-        .onChange(of: model.crop) { _, _ in model.cropChanged() }
+        .onChange(of: model.crop) { _, _ in model.updateWidth() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard !model.busy, let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -224,98 +224,92 @@ struct ContentView: View {
     }
     var outputControls: some View {
         ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("EXPORT SETTINGS").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            Picker("Format", selection: $model.format) {
-                ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
-            }
-            Divider()
-            Toggle("Calculate count & delay", isOn: Binding(get: { model.automaticTiming }, set: { model.setAutomaticTiming($0) }))
-                .help("Calculate frames and timing from FPS. Turn off to set the sample count and playback delay independently.")
-            if model.automaticTiming {
-                integerControl("Frames per second", value: $model.fps, range: 1...50)
-            } else {
-                HStack(spacing: 4) {
-                    Text("Frames per second").font(.system(size: 12)).fixedSize()
-                    Spacer(minLength: 0)
-                    TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
-                              format: .number.precision(.fractionLength(0...2)).grouping(.never))
-                        .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
-                    Stepper("Frames per second", value: $model.fps, in: 1...50).labelsHidden().fixedSize()
-                }.disabled(true)
-                    .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
-            }
-            integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.sourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...15000)
-                .disabled(model.automaticTiming)
-                .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
-            integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? Int((1000.0/Double(max(1,model.fps))).rounded()) : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: 1...60000)
-                .disabled(model.automaticTiming)
-                .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
-            Divider()
-            Picker("Loop type", selection: $model.loopType) {
-                ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            integerControl("Loop count", value: $model.loopCount, range: 0...65535)
-                .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
-            Text(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-            integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: 0...60000)
-                .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
-            VStack(spacing: 4) {
-                HStack {
-                    Text("Speed (%)").font(.system(size: 12))
-                    Spacer()
-                    Text("\(model.speedPercent)%").monospacedDigit()
+            VStack(alignment: .leading, spacing: 10) {
+                heading("EXPORT SETTINGS")
+                Picker("Format", selection: $model.format) {
+                    ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
                 }
-                SpeedSlider(speed: $model.speedPercent).frame(height: 25)
-            }
-                .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
-            if model.settingsAreValid {
-                Text("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                if model.loopType != .normal {
-                    Text("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-            } else if model.info != nil {
-                Text("Check timing, dimensions, and frame count (up to 15,000 output frames).")
-                    .font(.system(size: 12)).foregroundStyle(.orange)
-            }
-            Divider()
-            switch model.format {
-            case .gif:
-                Text("PALETTE").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                Toggle("Automatic", isOn: Binding(get: { model.colorMode == .automatic },
-                                                    set: { model.colorMode = $0 ? .automatic : .custom }))
-                    .help("Let macOS choose the GIF palette and frame optimization.")
-                if model.colorMode == .automatic {
-                    Text("macOS chooses the GIF palette and frame optimization.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                Divider()
+                Toggle("Calculate count & delay", isOn: Binding(get: { model.automaticTiming }, set: { model.setAutomaticTiming($0) }))
+                    .help("Calculate frames and timing from FPS. Turn off to set the sample count and playback delay independently.")
+                if model.automaticTiming {
+                    integerControl("Frames per second", value: $model.fps, range: 1...50)
                 } else {
-                    paletteControls
+                    HStack(spacing: 4) {
+                        Text("Frames per second").font(.system(size: 12)).fixedSize()
+                        Spacer(minLength: 0)
+                        TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
+                                  format: .number.precision(.fractionLength(0...2)).grouping(.never))
+                            .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
+                        Stepper("Frames per second", value: $model.fps, in: 1...50).labelsHidden().fixedSize()
+                    }.disabled(true)
+                        .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
                 }
-            case .webp:
-                Toggle("Lossless", isOn: $model.webpLossless)
-                if !model.webpLossless {
-                    HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
-                    Slider(value: $model.webpQuality, in: 0...100, step: 1).accessibilityLabel("WebP quality")
+                integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.sourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...ExportSettings.maximumFrameCount)
+                    .disabled(model.automaticTiming)
+                    .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
+                integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: 1...60000)
+                    .disabled(model.automaticTiming)
+                    .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
+                Divider()
+                Picker("Loop type", selection: $model.loopType) {
+                    ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                Text(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-            case .apng:
-                Text("PALETTE").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
-                    .help("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
-                if model.reduceAPNGColors {
-                    paletteControls
-                } else {
-                    Text("Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                integerControl("Loop count", value: $model.loopCount, range: 0...65535)
+                    .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
+                note(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
+                integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: 0...60000)
+                    .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Speed (%)").font(.system(size: 12))
+                        Spacer()
+                        Text("\(model.speedPercent)%").monospacedDigit()
+                    }
+                    SpeedSlider(speed: $model.speedPercent).frame(height: 25)
                 }
-            }
-            Text("Silent preview · export has no audio").font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 8)
-        }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, 14)
+                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
+                if model.settingsAreValid {
+                    note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
+                    if model.loopType != .normal {
+                        note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
+                    }
+                } else if model.info != nil {
+                    Text("Check timing, dimensions, and frame count (up to 15,000 output frames).")
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                }
+                Divider()
+                switch model.format {
+                case .gif:
+                    heading("PALETTE")
+                    Toggle("Automatic", isOn: Binding(get: { model.colorMode == .automatic },
+                                                        set: { model.colorMode = $0 ? .automatic : .custom }))
+                        .help("Let macOS choose the GIF palette and frame optimization.")
+                    if model.colorMode == .automatic {
+                        note("macOS chooses the GIF palette and frame optimization.")
+                    } else {
+                        paletteControls
+                    }
+                case .webp:
+                    Toggle("Lossless", isOn: $model.webpLossless)
+                    if !model.webpLossless {
+                        HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
+                        Slider(value: $model.webpQuality, in: 0...100, step: 1).accessibilityLabel("WebP quality")
+                    }
+                    note(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
+                case .apng:
+                    heading("PALETTE")
+                    Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
+                        .help("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
+                    if model.reduceAPNGColors {
+                        paletteControls
+                    } else {
+                        note("Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
+                    }
+                }
+                note("Silent preview · export has no audio").padding(.top, 8)
+            }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 14)
         }.disabled(model.info == nil)
     }
     var paletteControls: some View {
@@ -325,14 +319,19 @@ struct ContentView: View {
             }
             Toggle("Optimize palette", isOn: $model.optimizePalette)
                 .help("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
-            Text(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+            note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
             Picker("Dithering", selection: $model.dither) {
-                ForEach(GIFDither.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(DitherMethod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            Text(model.dither.explanation)
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+            note(model.dither.explanation)
         }
+    }
+    /// Secondary 12-point explanation text used throughout the settings panel.
+    func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+    }
+    func heading(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
     }
     func integerControl(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack(spacing: 4) {
@@ -404,7 +403,7 @@ final class FocusDismissalView: NSView {
             guard let window = self?.window, event.window === window,
                   let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return event }
             if event.type == .keyDown {
-                guard event.keyCode == 53 else { return event }
+                guard event.keyCode == 53 else { return event } // Escape
                 window.makeFirstResponder(nil)
                 return nil
             }
@@ -433,7 +432,7 @@ struct AnimationPreview: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         guard context.coordinator.loadedURL != url, let data = try? Data(contentsOf: url) else { return }
         context.coordinator.loadedURL = url
-        let mime = url.pathExtension.lowercased() == "webp" ? "image/webp" : url.pathExtension.lowercased() == "gif" ? "image/gif" : "image/png"
+        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png"
         view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src='data:\(mime);base64,\(data.base64EncodedString())'></body></html>", baseURL: nil)
     }
 }
