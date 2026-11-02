@@ -148,7 +148,8 @@ final class Editor: ObservableObject {
     /// Increments after each successful export, giving the preview a fresh view (even when the same
     /// path is exported again).
     @Published var exportSerial = 0
-    /// Opens a window by scene id; set by the editor window, used when an export finishes.
+    /// Opens a window by scene id; set by the editor window. Opens the preview after an export and the
+    /// editor for an export error, a Dock reopen, or Open Video (`AppDelegate.showEditor`).
     var openWindow: ((String) -> Void)?
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
@@ -368,7 +369,7 @@ final class Editor: ObservableObject {
     func useCropSizeForOutput() {
         guard info != nil else { return }
         outputAnchor = .width(pixelCrop(.width))
-        (width, height) = ExportSettings.fittedOutputSize(width: Double(pixelCrop(.width)), height: Double(pixelCrop(.height)))
+        (width, height) = outputAnchor.size(aspect: cropPixelAspect)
     }
     func export() {
         guard let info, canExport else { return }
