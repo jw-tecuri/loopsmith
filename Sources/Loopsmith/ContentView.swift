@@ -69,6 +69,7 @@ struct ContentView: View {
                     ProgressView(value: model.progress).frame(width: 90)
                     Text("\(Int(model.progress * 100))%").font(.system(size: 12)).monospacedDigit()
                     Button("Cancel") { model.exportTask?.cancel() }
+                        .help("Stops after the current frame. While APNG or Automatic GIF is finishing, the cancel takes effect when ImageIO is done.")
                 } else {
                     if let url = model.exported {
                         Button("Preview \(model.exportedFormat.rawValue)") { openWindow(id: ExportPreviewWindow.id) }
@@ -122,7 +123,7 @@ struct ContentView: View {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
             seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
-            Button { value.wrappedValue = model.playhead } label: {
+            Button { value.wrappedValue = model.selectablePlayhead } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)

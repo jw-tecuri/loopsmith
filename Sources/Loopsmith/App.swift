@@ -112,6 +112,10 @@ final class Editor: ObservableObject {
     /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
     /// rather than the slightly later time the player is asked for.
     private var seeking = false
+    /// The time the last `seek(_:)` asked the player for. While paused, a report of exactly that time is
+    /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
+    /// new item loads) and must not replace the requested time.
+    private var aimedTime: CMTime?
     private var loopingBack = false
     private var endNotification: NSObjectProtocol?
     @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
@@ -167,7 +171,8 @@ final class Editor: ObservableObject {
         // selection end, and the end-of-item notification. Any one of them restarts playback.
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite else { return }
+                guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite,
+                      self.playing || time != self.aimedTime else { return }
                 self.playhead = time.seconds
                 if self.playing && time.seconds >= self.end - 0.005 { self.restartSelection() }
             }
@@ -212,7 +217,8 @@ final class Editor: ObservableObject {
         let target = min(info.duration, max(info.firstFrameTime, seconds))
         playhead = target
         let id = UUID(); seekID = id; seeking = true
-        player.seek(to: info.frameTime(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        let aim = info.frameTime(target); aimedTime = aim
+        player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
                 self.seeking = false
@@ -227,12 +233,19 @@ final class Editor: ObservableObject {
             editor.interpretKeyEvents([event])
             return
         }
-        guard !busy, let item = player.currentItem else { return }
+        guard !busy, let info, let item = player.currentItem else { return }
+        // Nothing before the first frame is selectable (an empty edit would step to a blank picture).
+        if direction < 0 && playhead <= info.firstFrameTime + VideoInfo.timeTolerance { return }
         pause()
-        seekID = UUID(); seeking = false // a step supersedes a pending seek; the observer tracks it
+        seekID = UUID(); seeking = false; aimedTime = nil // a step supersedes a pending seek; the observer tracks it
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
+    /// The playhead limited to the selectable range (first frame through the end), for Set Start / Set End.
+    var selectablePlayhead: Double {
+        guard let info else { return playhead }
+        return min(info.duration, max(info.firstFrameTime, playhead))
+    }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     private var firstFrameTime: Double { info?.firstFrameTime ?? 0 }
     var videoFrameCount: Int { max(1, Int(ceil(((info?.duration ?? 0) - firstFrameTime - VideoInfo.timeTolerance) * sourceFPS))) }
@@ -388,7 +401,13 @@ final class Editor: ObservableObject {
         exportTask = Task {
             do {
                 try await AnimationExporter().export(info: info, settings: config, to: url) { value in
-                    await MainActor.run { self.progress = value }
+                    await MainActor.run {
+                        self.progress = value
+                        // ImageIO formats encode everything at the end; say so instead of sitting at 80%.
+                        if config.finishesInImageIO && value >= AnimationExporter.finishingProgress && value < 1 {
+                            self.exportStatus = "Finishing \(config.format.rawValue)…"
+                        }
+                    }
                 }
                 exported = url; exportedFormat = config.format
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

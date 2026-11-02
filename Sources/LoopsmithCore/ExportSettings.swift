@@ -88,6 +88,9 @@ public struct ExportSettings: Sendable {
         func side(_ value: Double) -> Int { min(maximumDimension, max(1, Int((value * scale).rounded()))) }
         return (side(width), side(height))
     }
+    /// APNG and Automatic GIF are assembled by ImageIO, which keeps every frame in memory and does all
+    /// of its encoding when the file is finalized; that step cannot be interrupted.
+    public var finishesInImageIO: Bool { format == .apng || (format == .gif && colorMode == .automatic) }
     public var usesPalette: Bool { (format == .gif && colorMode == .custom) || (format == .apng && reduceAPNGColors) }
     /// Requested number of source samples, before reversing or adding a palindrome return path.
     /// May exceed the frame limit; use it for display.

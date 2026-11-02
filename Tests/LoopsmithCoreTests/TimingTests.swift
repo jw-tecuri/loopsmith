@@ -137,7 +137,14 @@ struct TimingTests {
             let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(),
                 format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
                 manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
-            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            let recorder = ProgressRecorder()
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { await recorder.add($0) }
+            // APNG reports finishingProgress once every frame is added (ImageIO still encodes), then 1.
+            let values = await recorder.values
+            #expect(values.last == 1)
+            if format == .apng {
+                #expect(values.dropLast().max() == AnimationExporter.finishingProgress)
+            }
             if format == .webp {
                 let data = try Data(contentsOf: url)
                 var width: Int32 = 0, height: Int32 = 0, count: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
@@ -162,4 +169,9 @@ struct TimingTests {
             }
         }
     }
+}
+
+private actor ProgressRecorder {
+    private(set) var values: [Double] = []
+    func add(_ value: Double) { values.append(value) }
 }

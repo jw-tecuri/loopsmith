@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 import CWebP
 
 public actor AnimationExporter {
+    /// Progress reported once every frame is added when ImageIO still has to encode them all
+    /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
+    public static let finishingProgress = 0.8
     public init() {}
     /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
@@ -73,6 +76,7 @@ public actor AnimationExporter {
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
         var timestamp = 0
         let base = settings.usesPalette && settings.optimizePalette ? 0.2 : 0
+        let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
         for (outputIndex, sourceIndex) in settings.frameIndices.enumerated() {
             let frame = try await image(sourceIndex)
             try Task.checkCancellation()
@@ -96,7 +100,7 @@ public actor AnimationExporter {
                 }
             }
             timestamp += Int((delay*1000).rounded())
-            await progress(base + (1-base)*Double(outputIndex+1)/Double(settings.frameCount))
+            await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(settings.frameCount))
         }
         try Task.checkCancellation()
         try gif?.finish()
@@ -107,5 +111,6 @@ public actor AnimationExporter {
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
+        await progress(1)
     }
 }
