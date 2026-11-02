@@ -22,13 +22,17 @@ struct ExportTests {
         writer.startSession(atSourceTime: .zero)
         for index in 0..<20 {
             while !input.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 1_000_000) }
+            // A standalone buffer avoids depending on the writer's shared pool across concurrent tests,
+            // and a failure fails this test instead of crashing the test process.
             var buffer: CVPixelBuffer?
-            equal(CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer), kCVReturnSuccess)
-            let pixel = buffer!
+            let status = CVPixelBufferCreate(nil, 80, 48, kCVPixelFormatType_32ARGB, [
+                kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true
+            ] as CFDictionary, &buffer)
+            let pixel = try #require(buffer, "CVPixelBufferCreate status \(status)")
             CVPixelBufferLockBaseAddress(pixel, [])
-            let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: 80, height: 48,
+            let ctx = try #require(CGContext(data: CVPixelBufferGetBaseAddress(pixel), width: 80, height: 48,
                                 bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pixel),
-                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)!
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue))
             ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
             ctx.fill(CGRect(x: 0, y: 24, width: 80, height: 24))
             ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
@@ -36,7 +40,7 @@ struct ExportTests {
             ctx.setFillColor(CGColor(gray: CGFloat(index) / 20, alpha: 1))
             ctx.fill(CGRect(x: index * 3, y: 20, width: 4, height: 8))
             CVPixelBufferUnlockBaseAddress(pixel, [])
-            check(adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 10)))
+            check(adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 10)), "\(String(describing: writer.error))")
         }
         input.markAsFinished()
         await writer.finishWriting()

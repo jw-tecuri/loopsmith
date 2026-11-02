@@ -65,6 +65,13 @@ public struct ExportSettings: Sendable {
         self.webpLossless = webpLossless; self.webpQuality = webpQuality
         self.reduceAPNGColors = reduceAPNGColors
     }
+    /// Rounds a requested output size to whole pixels, scaling both sides down together when
+    /// either exceeds `maximumDimension` so the proportions survive the limit.
+    public static func fittedOutputSize(width: Double, height: Double) -> (width: Int, height: Int) {
+        let scale = min(1, Double(maximumDimension) / max(width, height, 1))
+        func side(_ value: Double) -> Int { min(maximumDimension, max(1, Int((value * scale).rounded()))) }
+        return (side(width), side(height))
+    }
     public var usesPalette: Bool { (format == .gif && colorMode == .custom) || (format == .apng && reduceAPNGColors) }
     /// Requested number of source samples, before reversing or adding a palindrome return path.
     /// May exceed the frame limit; use it for display.

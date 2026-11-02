@@ -312,8 +312,7 @@ final class Editor: ObservableObject {
                     Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
                 }
                 start = 0; end = loaded.duration; playhead = 0
-                width = min(640, loaded.width)
-                height = linkedHeight
+                setOutputSize(width: Double(min(640, loaded.width)), height: Double(min(640, loaded.width)) / cropPixelAspect)
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
                 exported = nil
                 status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
@@ -326,23 +325,26 @@ final class Editor: ObservableObject {
             if importID == id { loading = false }
         }
     }
-    /// Output dimension that keeps the crop's pixel proportions for the other side.
-    private var linkedHeight: Int { min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
-    private var linkedWidth: Int { min(ExportSettings.maximumDimension, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
-    func updateWidth() {
-        width = min(ExportSettings.maximumDimension, max(1, width))
-        if linked { height = linkedHeight }
+    /// Every output-size change goes through one rule: whole pixels, both sides scaled down together at the limit.
+    private func setOutputSize(width w: Double, height h: Double) {
+        (width, height) = ExportSettings.fittedOutputSize(width: w, height: h)
     }
+    /// Width was edited; with the lock on, height follows the crop's pixel proportions.
+    /// Unlinked sides are clamped independently.
+    func updateWidth() {
+        guard linked else { width = min(ExportSettings.maximumDimension, max(1, width)); return }
+        let w = Double(max(1, width))
+        setOutputSize(width: w, height: w / cropPixelAspect)
+    }
+    /// Height was edited; with the lock on, width follows the crop's pixel proportions.
     func updateHeight() {
-        height = min(ExportSettings.maximumDimension, max(1, height))
-        if linked { width = linkedWidth }
+        guard linked else { height = min(ExportSettings.maximumDimension, max(1, height)); return }
+        let h = Double(max(1, height))
+        setOutputSize(width: h * cropPixelAspect, height: h)
     }
     func useCropSizeForOutput() {
         guard info != nil else { return }
-        let cropWidth = pixelCrop(.width), cropHeight = pixelCrop(.height)
-        let scale = min(1, Double(ExportSettings.maximumDimension) / Double(max(cropWidth, cropHeight)))
-        width = max(1, Int((Double(cropWidth) * scale).rounded()))
-        height = max(1, Int((Double(cropHeight) * scale).rounded()))
+        setOutputSize(width: Double(pixelCrop(.width)), height: Double(pixelCrop(.height)))
     }
     func export() {
         guard let info, canExport else { return }

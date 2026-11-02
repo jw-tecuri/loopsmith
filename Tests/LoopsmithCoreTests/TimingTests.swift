@@ -35,6 +35,10 @@ struct TimingTests {
         settings.manualFrameCount = nil; settings.manualFrameDelayMS = nil; settings.fps = 30; settings.end = 600; settings.start = 0
         #expect(settings.requestedSourceFrameCount == 18_000)
         #expect(settings.sourceFrameCount == ExportSettings.maximumFrameCount + 1)
+        // Output sizes keep their proportions at the dimension limit.
+        #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
+        #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))
+        #expect(ExportSettings.fittedOutputSize(width: 0, height: 0.2) == (1, 1))
     }
 
     @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {
