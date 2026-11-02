@@ -109,10 +109,7 @@ struct FormatTests {
                 let settings = ExportSettings(start: 0.1, end: 0.6, fps: 10, width: 24, height: 40,
                                               crop: Crop(), format: format, webpLossless: true,
                                               loopType: .palindrome, loopCount: loop ? 0 : 1)
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-                generator.appliesPreferredTrackTransform = true
-                generator.requestedTimeToleranceBefore = .zero
-                generator.requestedTimeToleranceAfter = .zero
+                let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
                 let original = try await generator.image(at: info.time(settings.start)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))
                 try Data("existing".utf8).write(to: url)
@@ -173,9 +170,7 @@ struct FormatTests {
                                       format: .webp, webpLossless: true)
         let url = folder.appendingPathComponent("boundary.webp")
         try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         let data = try Data(contentsOf: url)
         for (output, sourceFrame) in [(0, 3), (2, 5)] {
             let original = try await generator.image(at: CMTime(value: Int64(sourceFrame), timescale: 10)).image
@@ -207,9 +202,7 @@ struct FormatTests {
                                       format: .webp, webpLossless: true, manualFrameCount: 12, manualFrameDelayMS: 42)
         let url = folder.appendingPathComponent("rounded.webp")
         try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         let data = try Data(contentsOf: url)
         for output in 0..<settings.frameCount {
             let original = try await generator.image(at: ticks(first + output)).image
@@ -234,9 +227,7 @@ struct FormatTests {
         let settings = inLeadIn
         let url = folder.appendingPathComponent("late.webp")
         try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         let first = try await generator.image(at: CMTime(value: 1, timescale: 10)).image
         let expected = try rgbaBytes(FrameProcessor.render(first, crop: Crop(), width: 80, height: 48))
         let data = try Data(contentsOf: url)
@@ -289,8 +280,7 @@ struct FormatTests {
         // decodes are whole pixels; the crop pixel fields must use those.
         let url = try await helper.fixture(in: folder, pixelAspect: (40, 33))
         let info = try await VideoInfo.load(url)
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
         let frame = try await generator.image(at: CMTime(value: 1, timescale: 10)).image
         #expect(info.width == frame.width && info.height == frame.height, "info \(info.width)×\(info.height), frames \(frame.width)×\(frame.height)")
         #expect(info.width != 80) // the pixel aspect is applied
@@ -308,9 +298,7 @@ struct FormatTests {
         let data = try Data(contentsOf: url)
         var w: Int32 = 0, h: Int32 = 0, frames: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
         #expect(data.withUnsafeBytes { LoopsmithWebPInspect($0.bindMemory(to: UInt8.self).baseAddress, data.count, &w, &h, &frames, &loops, &duration) } == 1)
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         let lastInside = try await generator.image(at: CMTime(value: 9, timescale: 10)).image
         let expected = try rgbaBytes(FrameProcessor.render(lastInside, crop: Crop(), width: 80, height: 48))
         var decoded = [UInt8](repeating: 0, count: expected.count)

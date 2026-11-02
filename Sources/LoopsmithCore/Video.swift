@@ -45,11 +45,18 @@ public struct VideoInfo: Sendable {
     public func selectionTime(at seconds: Double, forEnd: Bool) async -> Double {
         if forEnd && seconds >= duration - Self.timeTolerance { return duration }
         let fallback = min(duration, max(firstFrameTime, seconds))
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
         guard let actual = try? await generator.image(at: frameTime(seconds)).actualTime, actual.isNumeric else { return fallback }
         return min(duration, max(firstFrameTime, actual.seconds))
+    }
+    /// The one frame-generator configuration, shared by size measurement at load, Set Start/End lookups,
+    /// the exporter and the tests, so all of them see exactly the same decoded frames.
+    public static func frameGenerator(for asset: AVAsset) -> AVAssetImageGenerator {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        return generator
     }
     /// A media time on the track's own clock, rounded to the nearest tick.
     public func time(_ seconds: Double) -> CMTime {
@@ -94,10 +101,7 @@ public struct VideoInfo: Sendable {
         // naturalSize is scaled by the pixel aspect ratio and can differ by a pixel from the frames the
         // exporter actually decodes (anamorphic sources), so measure one decoded frame. Crop pixel fields and
         // "use crop size for output" then match the exported pixels exactly.
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: asset)
         guard let frame = try? await generator.image(at: estimate.frameTime(estimate.firstFrameTime)).image else { return estimate }
         return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
                          timescale: estimate.timescale, firstFrameTime: estimate.firstFrameTime)

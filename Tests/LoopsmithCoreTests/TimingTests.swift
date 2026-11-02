@@ -171,9 +171,7 @@ struct TimingTests {
                 var width: Int32 = 0, height: Int32 = 0, count: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
                 #expect(data.withUnsafeBytes { LoopsmithWebPInspect($0.bindMemory(to: UInt8.self).baseAddress,data.count,&width,&height,&count,&loops,&duration) } == 1)
                 #expect(count == 4 && loops == 3 && duration == 410)
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-                generator.appliesPreferredTrackTransform = true
-                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+                let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
                 let original = try await generator.image(at: info.time(1.125)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
                 var decoded = [UInt8](repeating:0,count:expected.count)

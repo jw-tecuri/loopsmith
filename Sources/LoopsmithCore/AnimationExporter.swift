@@ -19,10 +19,7 @@ public actor AnimationExporter {
         catch { throw LoopsmithError.encoding }
         defer { try? FileManager.default.removeItem(at: workspace) }
         let temporary = workspace.appendingPathComponent("export.\(settings.format.fileExtension)")
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         defer { generator.cancelAllCGImageGeneration() }
         func image(_ index: Int) async throws -> CGImage {
             try Task.checkCancellation()
