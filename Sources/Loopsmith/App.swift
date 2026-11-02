@@ -314,9 +314,12 @@ final class Editor: ObservableObject {
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url { load(url) }
     }
+    private static func summary(_ info: VideoInfo) -> String {
+        "\(info.width) × \(info.height) · \(String(format: "%.2f", info.duration)) seconds"
+    }
     func load(_ url: URL) {
         guard !exporting else { return }
-        pause(); loading = true; status = "Reading video…"; exportStatus = nil
+        pause(); loading = true; status = "Reading video…"
         importTask?.cancel()
         let id = UUID(); importID = id
         importTask = Task { [self] in
@@ -338,13 +341,15 @@ final class Editor: ObservableObject {
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
-                exported = nil
-                status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
+                exported = nil; exportStatus = nil
+                status = Self.summary(loaded)
             } catch is CancellationError { return }
             catch {
                 // A superseded import must not report its failure over the newer one.
                 guard importID == id else { return }
-                self.error = error.localizedDescription; status = "Could not open video."
+                // The alert explains the failure; a clip that is still loaded keeps its summary.
+                self.error = error.localizedDescription
+                status = info.map(Self.summary) ?? "Could not open video."
             }
             if importID == id { loading = false }
         }
