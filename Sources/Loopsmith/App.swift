@@ -10,7 +10,7 @@ struct LoopsmithApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = Editor()
     var body: some Scene {
-        Window("Loopsmith", id: "editor") {
+        Window("Loopsmith", id: EditorWindow.id) {
             EditorWindow(model: model, appDelegate: appDelegate)
                 .frame(minWidth: 1080, minHeight: 620)
         }
@@ -39,6 +39,7 @@ struct LoopsmithApp: App {
 }
 
 private struct EditorWindow: View {
+    static let id = "editor"
     @ObservedObject var model: Editor
     let appDelegate: AppDelegate
     @Environment(\.openWindow) private var openWindow
@@ -48,10 +49,11 @@ private struct EditorWindow: View {
             .onAppear {
                 AppDelegate.applyIdentity()
                 appDelegate.editor = model
-                // Stored so a finished export can open its preview even after this window closed.
-                model.openPreview = { openWindow(id: ExportPreviewWindow.id) }
+                // Stored so a finished export can open its preview, or bring this window back for its
+                // error alert, even after this window closed.
+                model.openWindow = { openWindow(id: $0) }
                 // Keep the scene action available after the last window closes.
-                appDelegate.showEditor = { openWindow(id: "editor") }
+                appDelegate.showEditor = { openWindow(id: EditorWindow.id) }
             }
     }
 }
@@ -82,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Bring the editor back when it is closed or minimized, even if the Export Preview window is
     /// showing; leave a visible editor alone so activation does not dismiss an open menu.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        let editorVisible = sender.windows.contains { $0.identifier?.rawValue.hasPrefix("editor") == true && $0.isVisible }
+        let editorVisible = sender.windows.contains { $0.identifier?.rawValue.hasPrefix(EditorWindow.id) == true && $0.isVisible }
         if editorVisible { return true }
         showEditor?()
         return false
@@ -147,8 +149,8 @@ final class Editor: ObservableObject {
     /// Increments after each successful export, giving the preview a fresh view (even when the same
     /// path is exported again).
     @Published var exportSerial = 0
-    /// Opens the Export Preview window; set by the editor window, called when an export finishes.
-    var openPreview: (() -> Void)?
+    /// Opens a window by scene id; set by the editor window, used when an export finishes.
+    var openWindow: ((String) -> Void)?
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
     @Published var optimizePalette = true
@@ -387,9 +389,12 @@ final class Editor: ObservableObject {
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 exportStatus = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
                 exportSerial += 1
-                openPreview?()
+                openWindow?(ExportPreviewWindow.id)
             } catch is CancellationError { exportStatus = "Export cancelled." }
-            catch { self.error = error.localizedDescription; exportStatus = "Export failed." }
+            catch {
+                openWindow?(EditorWindow.id) // the alert lives on the editor, which may be closed or minimized
+                self.error = error.localizedDescription; exportStatus = "Export failed."
+            }
             exporting = false; exportTask = nil
         }
     }
