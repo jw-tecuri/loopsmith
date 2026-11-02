@@ -7,6 +7,7 @@ import LoopsmithCore
 
 struct ContentView: View {
     @ObservedObject var model: Editor
+    @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -70,7 +71,7 @@ struct ContentView: View {
                     Button("Cancel") { model.exportTask?.cancel() }
                 } else {
                     if let url = model.exported {
-                        Button("Preview \(model.exportedFormat.rawValue)") { model.showPreview = true }
+                        Button("Preview \(model.exportedFormat.rawValue)") { openWindow(id: ExportPreviewWindow.id) }
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                     Button("Export \(model.format.rawValue)…", systemImage: "square.and.arrow.up") { model.export() }
@@ -92,13 +93,7 @@ struct ContentView: View {
         .alert("Loopsmith", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
-        .sheet(isPresented: $model.showPreview) {
-            VStack {
-                if let url = model.exported { AnimationPreview(url: url).frame(minWidth: 500, minHeight: 400) }
-                Text("Exported \(model.exportedFormat.rawValue)").font(.system(size: 12)).foregroundStyle(.secondary)
-                Button("Done") { model.showPreview = false }.keyboardShortcut(.defaultAction)
-            }.padding(20)
-        }
+        .onChange(of: model.exportSerial) { _, _ in openWindow(id: ExportPreviewWindow.id) }
     }
     @ViewBuilder var preview: some View {
         if let info = model.info {
@@ -436,6 +431,39 @@ final class FocusDismissalView: NSView {
         }
     }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+}
+
+/// The latest export, animated, in its own window.
+struct ExportPreviewWindow: View {
+    static let id = "preview"
+    @ObservedObject var model: Editor
+    @Environment(\.dismissWindow) private var dismissWindow
+    var body: some View {
+        VStack {
+            if let url = model.exported {
+                // A new view per export, so re-exporting to the same path shows the new file.
+                AnimationPreview(url: url).id(model.exportSerial).frame(minWidth: 500, minHeight: 400)
+                Text("Exported \(model.exportedFormat.rawValue)").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Button("Done") { dismissWindow(id: Self.id) }.keyboardShortcut(.defaultAction)
+        }.padding(20)
+        // Never linger without an export: not restored at launch, and closed when a new video loads.
+        .background(NonRestorableWindow())
+        .onAppear { if model.exported == nil { DispatchQueue.main.async { dismissWindow(id: Self.id) } } }
+        .onChange(of: model.exported) { _, url in if url == nil { dismissWindow(id: Self.id) } }
+    }
+}
+
+/// Excludes the hosting window from state restoration.
+struct NonRestorableWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { WindowHook() }
+    func updateNSView(_ view: NSView, context: Context) {}
+    final class WindowHook: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.isRestorable = false
+        }
+    }
 }
 
 struct AnimationPreview: NSViewRepresentable {

@@ -220,6 +220,26 @@ struct FormatTests {
         }
     }
 
+    @Test func videoStartingAfterZeroExportsFromItsFirstFrame() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The session starts at 0 but the first frame at 0.1 s, so the track begins with an empty edit.
+        let info = try await VideoInfo.load(helper.fixture(in: folder) { CMTime(value: Int64($0) + 1, timescale: 10) })
+        #expect(abs(info.firstFrameTime - 0.1) < 0.001)
+        let settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp, webpLossless: true)
+        let url = folder.appendingPathComponent("late.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let first = try await generator.image(at: CMTime(value: 1, timescale: 10)).image
+        let expected = try rgbaBytes(FrameProcessor.render(first, crop: Crop(), width: 80, height: 48))
+        let data = try Data(contentsOf: url)
+        var decoded = [UInt8](repeating: 0, count: expected.count)
+        #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, 0, out.baseAddress, out.count) } } == 1)
+        #expect(decoded == expected)
+    }
+
     @Test func denseManualSamplesStayInsideTheSelection() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

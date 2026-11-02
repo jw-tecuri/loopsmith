@@ -47,7 +47,7 @@ struct TimingTests {
         #expect(ExportSettings(start: 0, end: 62.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Times land on the track's own ticks, even from slightly low values.
         func info(_ timescale: CMTimeScale) -> VideoInfo {
-            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale)
+            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale, firstFrameTime: 0)
         }
         #expect(info(15360).time(65.0 / 15).value == 66560) // CMTime(seconds:) truncates this to the previous tick
         #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
@@ -57,6 +57,9 @@ struct TimingTests {
         #expect(info(1000).frameTime(0.0997).value == 102)
         #expect(info(1000).frameTime(9.997).value == 9998)
         #expect(info(1000).frameTime(9.9995).value == 9999 && info(1000).frameTime(10).value == 9999)
+        // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
+        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: 90000, firstFrameTime: 0.0232)
+        #expect(late.frameTime(0).value == 2088 && late.frameTime(1).value == 90180)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
         #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)
         // Output sizes keep their proportions at the dimension limit.

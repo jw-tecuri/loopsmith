@@ -22,6 +22,9 @@ public struct VideoInfo: Sendable {
     public let fps: Double
     /// The video track's own clock (ticks per second).
     public let timescale: CMTimeScale
+    /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
+    /// starts after the audio, as ffmpeg writes when remuxing many transport streams).
+    public let firstFrameTime: Double
 
     /// Frame times arrive rounded: to the container's ticks (as coarse as 1 ms), by edit-list offsets,
     /// and to nanoseconds by AVPlayer. Times within this many seconds of a frame boundary count as on it.
@@ -40,7 +43,8 @@ public struct VideoInfo: Sendable {
         let upper = min(duration, limit ?? duration)
         let request = time(min(seconds + Self.timeTolerance, max(seconds, upper - Self.timeTolerance)))
         let lastTick = Int64((duration * Double(timescale)).rounded(.up)) - 1
-        return CMTime(value: max(0, min(request.value, lastTick)), timescale: timescale)
+        let firstTick = Int64((firstFrameTime * Double(timescale)).rounded(.up))
+        return CMTime(value: max(firstTick, min(request.value, lastTick)), timescale: timescale)
     }
 
     public static func load(_ url: URL) async throws -> VideoInfo {
@@ -60,9 +64,12 @@ public struct VideoInfo: Sendable {
         let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
         let fps = abs(exact - nominal) <= nominal * 1e-5 ? exact : nominal
         let timescale = try await track.load(.naturalTimeScale)
+        let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
+        let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps, timescale: timescale > 0 ? timescale : 600)
+                         height: Int(abs(rect.height).rounded()), fps: fps, timescale: timescale > 0 ? timescale : 600,
+                         firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
     }
 }
 

@@ -29,6 +29,12 @@ struct LoopsmithApp: App {
                 }.keyboardShortcut("o").disabled(model.busy)
             }
         }
+        // A separate window rather than a sheet: AppKit refuses to quit (⌘Q, Dock, logout) while a
+        // window has a sheet attached, and a preview should never block that.
+        Window("Export Preview", id: ExportPreviewWindow.id) {
+            ExportPreviewWindow(model: model)
+        }
+        .defaultSize(width: 560, height: 480)
     }
 }
 
@@ -133,7 +139,9 @@ final class Editor: ObservableObject {
     @Published var error: String?
     @Published var exported: URL?
     @Published var exportedFormat: OutputFormat = .gif
-    @Published var showPreview = false
+    /// Increments after each successful export; opens the preview window and reloads it (even when
+    /// the same path is exported again).
+    @Published var exportSerial = 0
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
     @Published var optimizePalette = true
@@ -216,8 +224,10 @@ final class Editor: ObservableObject {
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
-    var videoFrameCount: Int { max(1, Int(ceil(((info?.duration ?? 0) - VideoInfo.timeTolerance) * sourceFPS))) }
-    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor((playhead + VideoInfo.timeTolerance) * sourceFPS)) + 1)) }
+    /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
+    private var firstFrameTime: Double { info?.firstFrameTime ?? 0 }
+    var videoFrameCount: Int { max(1, Int(ceil(((info?.duration ?? 0) - firstFrameTime - VideoInfo.timeTolerance) * sourceFPS))) }
+    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor((playhead - firstFrameTime + VideoInfo.timeTolerance) * sourceFPS)) + 1)) }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
@@ -367,7 +377,7 @@ final class Editor: ObservableObject {
                 exported = url; exportedFormat = config.format
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 exportStatus = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
-                showPreview = true
+                exportSerial += 1
             } catch is CancellationError { exportStatus = "Export cancelled." }
             catch { self.error = error.localizedDescription; exportStatus = "Export failed." }
             exporting = false; exportTask = nil
