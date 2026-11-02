@@ -20,19 +20,25 @@ public struct VideoInfo: Sendable {
     public let height: Int
     /// Frames per second: the exact rate for constant-rate tracks, otherwise the nominal rate.
     public let fps: Double
-    /// The video track's own clock (ticks per second); every frame time is a whole number of ticks.
+    /// The video track's own clock (ticks per second).
     public let timescale: CMTimeScale
 
-    /// Containers round frame times (to the track's ticks, AVPlayer to nanoseconds), so times within
-    /// this fraction of a frame of a boundary count as on it.
-    public static let frameBoundaryTolerance = 0.05
+    /// Frame times arrive rounded: to the container's ticks (as coarse as 1 ms), by edit-list offsets,
+    /// and to nanoseconds by AVPlayer. Times within this many seconds of a frame boundary count as on it.
+    public static let timeTolerance = 0.002
     /// `fps`, or 30 when the container reports no rate.
     public var frameRate: Double { fps > 0 ? fps : 30 }
-    /// A media time on the track's own clock, rounded to the nearest tick. Times computed in seconds
-    /// (sample offsets, nanosecond-rounded player times) then land exactly on the frame they mean;
-    /// `CMTime(seconds:preferredTimescale:)` truncates and can select the previous frame instead.
+    /// A media time on the track's own clock, rounded to the nearest tick.
     public func time(_ seconds: Double) -> CMTime {
         CMTime(value: Int64((seconds * Double(timescale)).rounded()), timescale: timescale)
+    }
+    /// The time to request (zero tolerance) for the frame on screen at `seconds`. Aiming `timeTolerance`
+    /// later means a time a rounding error below a frame boundary still selects that frame instead of the
+    /// previous one; near the end of the clip the request stays inside the last frame.
+    public func frameTime(_ seconds: Double) -> CMTime {
+        let request = time(min(seconds + Self.timeTolerance, max(seconds, duration - Self.timeTolerance)))
+        let lastTick = Int64((duration * Double(timescale)).rounded(.up)) - 1
+        return CMTime(value: max(0, min(request.value, lastTick)), timescale: timescale)
     }
 
     public static func load(_ url: URL) async throws -> VideoInfo {

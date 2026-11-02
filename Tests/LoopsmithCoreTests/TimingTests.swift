@@ -43,6 +43,8 @@ struct TimingTests {
         // An overshoot under 5% of an output frame adds no sample; a real one does.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
         #expect(ExportSettings(start: 1, end: 1.28, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
+        // At low output rates the tolerance is still only 2 ms: a 2.033 s selection at 1 fps keeps its third frame.
+        #expect(ExportSettings(start: 0, end: 62.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Times land on the track's own ticks, even from slightly low values.
         func info(_ timescale: CMTimeScale) -> VideoInfo {
             VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale)
@@ -51,6 +53,10 @@ struct TimingTests {
         #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
         #expect(info(1000).time(2.0 / 30).value == 67)       // frame 2 of a 30 fps clip with millisecond frame times
         #expect(info(30000).time(0.333333333).value == 10000)
+        // Frame requests aim 2 ms late so a rounded-down time still selects its frame, but stay inside the clip.
+        #expect(info(1000).frameTime(0.0997).value == 102)
+        #expect(info(1000).frameTime(9.997).value == 9998)
+        #expect(info(1000).frameTime(9.9995).value == 9999 && info(1000).frameTime(10).value == 9999)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))

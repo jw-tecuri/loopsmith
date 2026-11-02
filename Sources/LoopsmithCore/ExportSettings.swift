@@ -91,8 +91,8 @@ public struct ExportSettings: Sendable {
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
         // An End copied from a rounded frame time can sit just past an output frame boundary; a final
-        // sample that short would only add a near-zero-delay frame.
-        let count = ceil((end-start)*Double(fps) - VideoInfo.frameBoundaryTolerance)
+        // sample within that rounding would only add a near-zero-delay frame.
+        let count = ceil((end-start - VideoInfo.timeTolerance)*Double(fps))
         return count.isFinite ? Int(min(1e9, max(1, count))) : 1
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects

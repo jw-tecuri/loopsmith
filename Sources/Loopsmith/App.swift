@@ -97,6 +97,9 @@ final class Editor: ObservableObject {
     private var timeObserver: Any?
     private var boundaryObserver: Any?
     private var seekID = UUID()
+    /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
+    /// rather than the slightly later time the player is asked for.
+    private var seeking = false
     private var loopingBack = false
     private var endNotification: NSObjectProtocol?
     @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
@@ -147,7 +150,7 @@ final class Editor: ObservableObject {
         // selection end, and the end-of-item notification. Any one of them restarts playback.
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self, !self.loopingBack, time.seconds.isFinite else { return }
+                guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite else { return }
                 self.playhead = time.seconds
                 if self.playing && time.seconds >= self.end - 0.005 { self.restartSelection() }
             }
@@ -171,7 +174,7 @@ final class Editor: ObservableObject {
         guard !loopingBack, let info else { return }
         loopingBack = true
         let target = min(max(0, start), info.duration)
-        player.seek(to: info.time(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: info.frameTime(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.loopingBack = false
@@ -191,11 +194,12 @@ final class Editor: ObservableObject {
         pause()
         let target = min(info.duration, max(0, seconds))
         playhead = target
-        let id = UUID(); seekID = id
-        player.seek(to: info.time(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        let id = UUID(); seekID = id; seeking = true
+        player.seek(to: info.frameTime(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
-                guard let self, finished, self.seekID == id else { return }
-                self.playhead = target
+                guard let self, self.seekID == id else { return }
+                self.seeking = false
+                if finished { self.playhead = target }
             }
         }
     }
@@ -208,11 +212,12 @@ final class Editor: ObservableObject {
         }
         guard !busy, let item = player.currentItem else { return }
         pause()
+        seekID = UUID(); seeking = false // a step supersedes a pending seek; the observer tracks it
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
-    var videoFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * sourceFPS - VideoInfo.frameBoundaryTolerance))) }
-    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor(playhead * sourceFPS + VideoInfo.frameBoundaryTolerance)) + 1)) }
+    var videoFrameCount: Int { max(1, Int(ceil(((info?.duration ?? 0) - VideoInfo.timeTolerance) * sourceFPS))) }
+    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor((playhead + VideoInfo.timeTolerance) * sourceFPS)) + 1)) }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)

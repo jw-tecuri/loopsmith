@@ -189,7 +189,10 @@ struct FormatTests {
     /// Exports every source frame of clips whose frame times are rounded to the track clock (milliseconds,
     /// or 23.976 fps on 90 kHz) and checks each decoded frame against the exact source frame.
     // rateTolerance separates AVFoundation's nominal rate from the faster shortest-frame rate (30.30 / 23.981).
-    @Test(arguments: [(CMTimeScale(1000), 30.0, 0.0, 0.1), (CMTimeScale(90000), 24000.0 / 1001, 0.041711112, 0.002)])
+    // Starts: 0, frame 1 of a millisecond clock as AVPlayer reports it (0.033, rounded down), and frame 1 of
+    // 23.976 fps on 90 kHz as AVPlayer reports it.
+    @Test(arguments: [(CMTimeScale(1000), 30.0, 0.0, 0.1), (CMTimeScale(1000), 30.0, 0.033, 0.1),
+                      (CMTimeScale(90000), 24000.0 / 1001, 0.041711112, 0.002)])
     func exportFollowsRoundedFrameTimes(timescale: CMTimeScale, rate: Double, start: Double, rateTolerance: Double) async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
