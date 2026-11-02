@@ -2,9 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache
-APP="$PWD/dist/Loopsmith.app"
-# Start from an empty bundle so files removed from the build cannot linger.
+FINAL="$PWD/dist/Loopsmith.app"
+# Assemble and sign a fresh bundle beside the previous one, which is replaced only once the new one
+# verifies, so a failed step never leaves a broken or half-built app. A fresh bundle also keeps files
+# removed from the build from lingering.
+APP="$PWD/dist/.Loopsmith.app.building"
 rm -rf "$APP"
+trap 'rm -rf "$APP"' EXIT
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bash scripts/build-icon.sh
 cp .build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -30,4 +34,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP"
-printf 'Built %s\n' "$APP"
+codesign --verify --strict "$APP"
+rm -rf "$FINAL"
+mv "$APP" "$FINAL"
+printf 'Built %s\n' "$FINAL"
