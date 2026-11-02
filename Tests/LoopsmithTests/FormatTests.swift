@@ -237,6 +237,27 @@ struct FormatTests {
         #expect(decoded == expected)
     }
 
+    @Test func explicitStartJustBeforeAFrameBoundaryExportsTheFrameContainingIt() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // 0.099 s lies in frame 0 (0–0.1 s) of the 10 fps fixture. A fixed 2 ms aim exported frames 1, 2, 3.
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let settings = ExportSettings(start: 0.099, end: 0.399, fps: 10, width: 80, height: 48, crop: Crop(),
+                                      format: .webp, webpLossless: true)
+        let url = folder.appendingPathComponent("early.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
+        let data = try Data(contentsOf: url)
+        #expect(settings.frameCount == 3)
+        for frame in 0..<3 {
+            let original = try await generator.image(at: info.time(Double(frame) / 10 + 0.05)).image
+            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
+            var decoded = [UInt8](repeating: 0, count: expected.count)
+            #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(frame), out.baseAddress, out.count) } } == 1)
+            #expect(decoded == expected, "output \(frame) should be source frame \(frame)")
+        }
+    }
+
     @Test func framesPresentedBetweenTrackTicksAreFoundAndExported() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

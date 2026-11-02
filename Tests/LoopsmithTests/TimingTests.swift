@@ -108,23 +108,29 @@ struct TimingTests {
         #expect(clip.time(65.0 / 15).value == 4_333_333_333) // CMTime(seconds:) truncates this to the previous tick
         #expect(clip.time(0.041711112).value == 41_711_112)  // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
         #expect(clip.frameCount == 300 && clip.frameIndex(at: 0.333333333) == 10)
-        // Frame requests aim 2 ms late so a rounded-down time still selects its frame, but stay inside the clip.
+        // A time is requested as given (plus rounding slack); export samples aim later (`samplingAim`), less
+        // near the limit, and every request stays inside the clip.
         func seconds(_ time: CMTime) -> Double { time.seconds }
-        #expect(abs(seconds(clip.frameTime(0.0997)) - 0.1017) < 1e-9)
-        #expect(abs(seconds(clip.frameTime(9.997)) - 9.998) < 1e-9)
-        #expect(abs(seconds(clip.frameTime(9.9995)) - 9.9995) < 1e-9)
-        #expect(seconds(clip.frameTime(10)) < 10 - VideoInfo.roundingSlack + 1e-9 && seconds(clip.frameTime(10)) > 9.999)
+        let aim = VideoInfo.timeTolerance
+        #expect(abs(seconds(clip.frameTime(0.0997)) - 0.0997) < 2e-6)
+        #expect(abs(seconds(clip.frameTime(0.0997, aim: aim)) - 0.0997 - aim) < 2e-6)
+        #expect(abs(seconds(clip.frameTime(9.997, aim: aim)) - 9.998) < 2e-6)
+        #expect(abs(seconds(clip.frameTime(9.9995, aim: aim)) - 9.9995) < 2e-6)
+        #expect(seconds(clip.frameTime(10, aim: aim)) < 10 - VideoInfo.roundingSlack + 1e-9 && seconds(clip.frameTime(10)) > 9.999)
+        // The aim tops up Start's position in its frame to the tolerance, and is zero beyond it.
+        #expect(VideoInfo.samplingAim(phase: 0) == aim && abs(VideoInfo.samplingAim(phase: 0.0005) - 0.0015) < 1e-12)
+        #expect(VideoInfo.samplingAim(phase: 0.099) == 0 && VideoInfo.samplingAim(phase: -1e-9) == aim)
         // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
         let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0.0232)
-        #expect(abs(seconds(late.frameTime(0)) - 0.0232) < 1e-8 && abs(seconds(late.frameTime(1)) - 1.002) < 1e-8)
+        #expect(abs(seconds(late.frameTime(0)) - 0.0232) < 1e-8 && abs(seconds(late.frameTime(1, aim: aim)) - 1.002) < 2e-6)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
-        #expect(seconds(clip.frameTime(1 - 1.0 / 600, before: 1)) < 1)
+        #expect(seconds(clip.frameTime(1 - 1.0 / 600, before: 1, aim: aim)) < 1)
         // Samples a third of a millisecond apart just before End stay before it, also when End is reported a
         // nanosecond off a frame boundary.
         let dense = ExportSettings(start: 0.099, end: 0.1, fps: 15, width: 1, height: 1, crop: Crop(),
                                    manualFrameCount: 3, manualFrameDelayMS: 100)
-        #expect((0..<3).allSatisfy { seconds(clip.frameTime(dense.start + dense.sourceOffset($0), before: dense.end)) < 0.1 - VideoInfo.roundingSlack / 2 })
-        #expect(seconds(clip.frameTime(0.0999, before: 0.1 + 1e-9)) < 0.1 && seconds(clip.frameTime(0.0999, before: 0.1 - 1e-9)) < 0.1)
+        #expect((0..<3).allSatisfy { seconds(clip.frameTime(dense.start + dense.sourceOffset($0), before: dense.end, aim: aim)) < 0.1 - VideoInfo.roundingSlack / 2 })
+        #expect(seconds(clip.frameTime(0.0999, before: 0.1 + 1e-9, aim: aim)) < 0.1 && seconds(clip.frameTime(0.0999, before: 0.1 - 1e-9, aim: aim)) < 0.1)
         // ImageIO drops the GIF loop extension above 32,767 plays, so Automatic GIF rejects those totals.
         var looping = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: Crop(), colorMode: .automatic,
                                      loopCount: ExportSettings.maximumAutomaticGIFLoopCount)

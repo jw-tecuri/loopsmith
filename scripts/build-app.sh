@@ -9,10 +9,13 @@ FINAL="$PWD/dist/Loopsmith.app"
 mkdir -p dist
 STAGE="$(mktemp -d "$PWD/dist/.building.XXXXXX")"
 APP="$STAGE/Loopsmith.app"
+LOCK="$PWD/dist/.handoff.lock"
+LOCKED=0
 cleanup() {
   # A failed or interrupted handoff puts the previous app back before the staging folder is removed.
   if [[ ! -e "$FINAL" && -e "$STAGE/previous.app" ]]; then mv "$STAGE/previous.app" "$FINAL"; fi
   rm -rf "$STAGE"
+  if (( LOCKED )); then rmdir "$LOCK"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -42,8 +45,20 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
-# Both moves are renames within dist/. The previous app waits in the staging folder until the new one
-# is in place, and is deleted with that folder only then.
+# The handoff runs under a lock (mkdir is atomic), so concurrent builds take turns: otherwise one could
+# move its app into the other's freshly installed bundle. Both moves are renames within dist/. The
+# previous app waits in the staging folder until the new one is in place, and is deleted with that
+# folder only then.
+for (( attempt = 0; ; attempt++ )); do
+  if mkdir "$LOCK" 2>/dev/null; then LOCKED=1; break; fi
+  if (( attempt >= 600 )); then
+    printf 'Another build has held %s for a minute; remove it if no build is running.\n' "$LOCK" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
 if [[ -e "$FINAL" ]]; then mv "$FINAL" "$STAGE/previous.app"; fi
+# mv would move the app into an existing directory instead of replacing it.
+if [[ -e "$FINAL" ]]; then printf '%s reappeared during the handoff.\n' "$FINAL" >&2; exit 1; fi
 mv "$APP" "$FINAL"
 printf 'Built %s\n' "$FINAL"

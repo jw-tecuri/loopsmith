@@ -6,7 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (41 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
+| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (42 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
@@ -244,3 +244,8 @@ Fixed the findings of an outside review. Each fix has a test and all 40 tests pa
 - **App handoff:** `build-app.sh` builds in a unique staging folder and swaps the app in with two renames, putting the previous app back if the move fails or the build is interrupted. Both cases were forced, and the previous app was intact each time.
 - **QA wording:** the automated tests cancel while frames are being added, not during ImageIO's finalization, and the coverage above now says so.
 - **CI:** the first CI run failed on both runners because older compilers could not type-check one test expression in time. It and the slowest similar expressions now have explicit types, and the next run passed on both runners: 41 tests and the release build on macOS 14.8.9 (Swift 6.0.3) and 26.6.2 (Swift 6.3.3).
+
+## Fourth review — 2026-11-02
+
+- **Explicit Start just before a frame:** every frame request used to aim 2 ms past the requested time, so an export from 0.099 s on a 10 fps clip exported frames 1, 2, 3 instead of 0, 1, 2 (the preview's seek aimed the same way and hid it). Seeks, Set Start/End lookups and the Start itself are now requested as given. Export samples aim only as far as needed to sit 2 ms into a frame of the grid that starts at Start's frame (`VideoInfo.samplingAim`): the full 2 ms from a frame-exact Start, for millisecond clocks whose frames sit up to 0.5 ms after the nominal grid, and nothing from 0.099 s. A new test decodes the 0.099–0.399 s export. It fails with a fixed 2 ms aim, and the millisecond and 90 kHz tests fail with no aim. In the app, typing Start 0.066 s on `landscape.mp4` and pressing Go to Start shows the picture's frame 1 (0.033 s), the frame containing that time. The nominal frame readout next to the timeline still allows 2 ms and reads one frame high there, as it already did after pausing within 2 ms of a boundary.
+- **Concurrent builds:** `build-app.sh` takes turns at the handoff under an atomic `mkdir` lock and refuses to move into an existing app. With a 2 s pause injected between the two moves, two concurrent builds without the lock produced `Loopsmith.app/Loopsmith.app`. With the lock, both finished one after the other, leaving one verified bundle and no lock or staging folder.

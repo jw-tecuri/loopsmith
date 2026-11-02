@@ -110,7 +110,7 @@ final class Editor: ObservableObject {
     private var boundaryObserver: Any?
     private var seekID = UUID()
     /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
-    /// rather than the slightly later time the player is asked for.
+    /// rather than the player's reports on the way there.
     private var seeking = false
     /// The time the last `seek(_:)` asked the player for. While paused, a report of exactly that time is
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
@@ -265,10 +265,8 @@ final class Editor: ObservableObject {
             selectionLookups[edge] = nil; pendingLookups.remove(edge)
         }
     }
-    /// The time of the frame on screen. After a seek the playhead keeps the requested time while the
-    /// player shows the frame at the slightly later aim, so this is the aim while a seek is pending and
-    /// the player's own time otherwise; a seek to the clip end stays the clip end (End then includes the
-    /// last frame).
+    /// The time of the frame on screen: the time a pending seek asked the player for, otherwise the
+    /// player's own time; a seek to the clip end stays the clip end (End then includes the last frame).
     private var shownTime: Double {
         guard let info, playhead < info.duration else { return playhead }
         if seeking, let aimedTime { return aimedTime.seconds }
