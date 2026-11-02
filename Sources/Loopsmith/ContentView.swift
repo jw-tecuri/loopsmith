@@ -192,18 +192,20 @@ struct ContentView: View {
     func cropField(_ label: String, field: CropPixelField) -> some View {
         HStack(spacing: 4) {
             Text(label).font(.system(size: 12)).frame(width: 12)
-            TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { model.setPixelCrop(field, $0) }), format: .number.grouping(.never))
+            TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { if $0 != model.pixelCrop(field) { model.setPixelCrop(field, $0) } }), format: .number.grouping(.never))
                 .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
         }
     }
+    // Numeric TextFields also call their setter with the unchanged value when focus moves; the
+    // crop and output setters ignore that so focusing a field never counts as an edit.
     var sizeControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
                 HStack(spacing: 6) {
-                    TextField("Output width", value: Binding(get: { model.width }, set: { model.width = $0; model.updateWidth() }), format: .number.grouping(.never)).frame(width: 57)
+                    TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: 57)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
-                    TextField("Output height", value: Binding(get: { model.height }, set: { model.height = $0; model.updateHeight() }), format: .number.grouping(.never)).frame(width: 57)
+                    TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: 57)
                 }
             }.frame(height: 22)
             HStack(spacing: 6) {
