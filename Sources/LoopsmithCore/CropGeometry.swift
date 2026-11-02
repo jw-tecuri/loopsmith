@@ -159,10 +159,9 @@ public extension Crop {
     /// Pixel inputs are integer source coordinates. Linked dimensions round to the nearest pixel.
     func settingPixels(_ field: CropPixelField, value: Int, sourceWidth: Int, sourceHeight: Int, lockedAspect: Double?) -> Crop {
         let sw = max(1, sourceWidth), sh = max(1, sourceHeight)
-        var w = min(sw, max(1, Int((width * Double(sw)).rounded())))
-        var h = min(sh, max(1, Int((height * Double(sh)).rounded())))
-        var px = min(sw - w, max(0, Int((x * Double(sw)).rounded())))
-        var py = min(sh - h, max(0, Int((y * Double(sh)).rounded())))
+        // Start from the exact pixels the export uses, so untouched fields keep their values.
+        let current = pixelRect(width: sw, height: sh)
+        var w = Int(current.width), h = Int(current.height), px = Int(current.minX), py = Int(current.minY)
         switch field {
         case .x: px = min(sw - w, max(0, value))
         case .y: py = min(sh - h, max(0, value))

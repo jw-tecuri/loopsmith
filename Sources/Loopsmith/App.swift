@@ -51,10 +51,14 @@ private struct EditorWindow: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var showEditor: (() -> Void)?
     weak var editor: Editor?
+    private var terminationPending = false
 
     /// Cancel a running export first so its temporary file is removed before the app exits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let task = editor?.exportTask else { return .terminateNow }
+        // A repeated Quit while waiting must not register a second reply.
+        guard !terminationPending else { return .terminateLater }
+        terminationPending = true
         task.cancel()
         Task { @MainActor in
             await task.value
@@ -216,13 +220,15 @@ final class Editor: ObservableObject {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
     }
+    /// Crop in source pixels, exactly as the export will cut it.
     func pixelCrop(_ field: CropPixelField) -> Int {
         guard let info else { return 0 }
+        let rect = crop.pixelRect(width: info.width, height: info.height)
         switch field {
-        case .x: return Int((crop.x * Double(info.width)).rounded())
-        case .y: return Int((crop.y * Double(info.height)).rounded())
-        case .width: return Int((crop.width * Double(info.width)).rounded())
-        case .height: return Int((crop.height * Double(info.height)).rounded())
+        case .x: return Int(rect.minX)
+        case .y: return Int(rect.minY)
+        case .width: return Int(rect.width)
+        case .height: return Int(rect.height)
         }
     }
     func setPixelCrop(_ field: CropPixelField, _ value: Int) {
@@ -300,7 +306,7 @@ final class Editor: ObservableObject {
                 }
                 start = 0; end = loaded.duration; playhead = 0
                 width = min(640, loaded.width)
-                height = min(4096, max(1, Int((Double(width) / cropPixelAspect).rounded())))
+                height = min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded())))
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
                 exported = nil
                 status = "\(loaded.width) × \(loaded.height) · \(String(format: "%.2f", loaded.duration)) seconds"
@@ -314,17 +320,17 @@ final class Editor: ObservableObject {
         }
     }
     func updateWidth() {
-        width = min(4096, max(1, width))
-        if linked { height = min(4096, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
+        width = min(ExportSettings.maximumDimension, max(1, width))
+        if linked { height = min(ExportSettings.maximumDimension, max(1, Int((Double(width) / cropPixelAspect).rounded()))) }
     }
     func updateHeight() {
-        height = min(4096, max(1, height))
-        if linked { width = min(4096, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
+        height = min(ExportSettings.maximumDimension, max(1, height))
+        if linked { width = min(ExportSettings.maximumDimension, max(1, Int((Double(height) * cropPixelAspect).rounded()))) }
     }
     func useCropSizeForOutput() {
         guard info != nil else { return }
-        let cropWidth = max(1, pixelCrop(.width)), cropHeight = max(1, pixelCrop(.height))
-        let scale = min(1, 4096.0 / Double(max(cropWidth, cropHeight)))
+        let cropWidth = pixelCrop(.width), cropHeight = pixelCrop(.height)
+        let scale = min(1, Double(ExportSettings.maximumDimension) / Double(max(cropWidth, cropHeight)))
         width = max(1, Int((Double(cropWidth) * scale).rounded()))
         height = max(1, Int((Double(cropHeight) * scale).rounded()))
     }

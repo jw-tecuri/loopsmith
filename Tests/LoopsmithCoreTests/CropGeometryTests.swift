@@ -52,6 +52,11 @@ struct CropGeometryTests {
             }
         }
         #expect(Crop(x: 0.5, y: 0.5, width: 1e-6, height: 1e-6).pixelRect(width: 10, height: 10) == CGRect(x: 5, y: 5, width: 1, height: 1))
+        // A dragged, fractional crop: editing Y keeps the width the export actually uses.
+        let dragged = Crop(x: 10.4 / 960, y: 0, width: 20.2 / 960, height: 0.5)
+        #expect(dragged.pixelRect(width: 960, height: 540).width == 21)
+        #expect(dragged.settingPixels(.y, value: 3, sourceWidth: 960, sourceHeight: 540, lockedAspect: nil)
+            .pixelRect(width: 960, height: 540) == CGRect(x: 10, y: 3, width: 21, height: 270))
     }
 
     @Test func movingKeepsDimensionsAndClampsToFrame() {

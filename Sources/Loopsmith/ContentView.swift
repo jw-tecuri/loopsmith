@@ -126,7 +126,7 @@ struct ContentView: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
-            seconds(value, label: "Selection \(name.lowercased())")
+            seconds(value, in: 0...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
             Button { value.wrappedValue = model.playhead } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
@@ -179,7 +179,7 @@ struct ContentView: View {
                 cropField("W", field: .width)
                 cropField("H", field: .height)
                 Button { model.useCropSizeForOutput() } label: { Image(systemName: "arrow.right") }
-                    .accessibilityLabel("Use crop size for output").help("Set output dimensions to the crop’s pixel size (up to 4096 pixels per side)")
+                    .accessibilityLabel("Use crop size for output").help("Set output dimensions to the crop’s pixel size (up to \(ExportSettings.maximumDimension) pixels per side)")
             }.frame(height: 22)
         }.textFieldStyle(.roundedBorder)
     }
@@ -240,11 +240,12 @@ struct ContentView: View {
                         TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
                                   format: .number.precision(.fractionLength(0...2)).grouping(.never))
                             .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
-                        Stepper("Frames per second", value: $model.fps, in: 1...50).labelsHidden().fixedSize()
+                        // Disabled stepper keeps this row aligned with the other timing rows.
+                        Stepper("Frames per second", value: .constant(model.fps), in: 1...50).labelsHidden().fixedSize()
                     }.disabled(true)
                         .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
                 }
-                integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.sourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...ExportSettings.maximumFrameCount)
+                integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.requestedSourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...ExportSettings.maximumFrameCount)
                     .disabled(model.automaticTiming)
                     .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
                 integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: 1...60000)
@@ -274,7 +275,7 @@ struct ContentView: View {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
                 } else if model.info != nil {
-                    Text("Check timing, dimensions, and frame count (up to 15,000 output frames).")
+                    Text("Check timing, dimensions, and frame count (up to 15,000 output frames; APNG frames up to 65.5 s each).")
                         .font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Divider()
@@ -343,8 +344,9 @@ struct ContentView: View {
             Stepper(label, value: value, in: range).labelsHidden().fixedSize()
         }
     }
-    func seconds(_ value: Binding<Double>, label: String) -> some View {
-        TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
+    func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
+        let value = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
+        return TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
             .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
     }
 }

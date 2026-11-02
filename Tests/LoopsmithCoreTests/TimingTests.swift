@@ -24,6 +24,17 @@ struct TimingTests {
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
         settings.manualFrameCount = 4; settings.loopDelayMS = -1
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
+        // APNG's 16-bit millisecond delay field caps each frame at 65.535 s.
+        settings.format = .apng; settings.speedPercent = 100; settings.manualFrameDelayMS = 6000; settings.loopDelayMS = 59_535
+        #expect(abs(settings.longestOutputDelay - 65.535) < 1e-9)
+        try settings.validate(duration: 10)
+        settings.loopDelayMS = 59_536
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
+        settings.format = .gif
+        try settings.validate(duration: 10)
+        settings.manualFrameCount = nil; settings.manualFrameDelayMS = nil; settings.fps = 30; settings.end = 600; settings.start = 0
+        #expect(settings.requestedSourceFrameCount == 18_000)
+        #expect(settings.sourceFrameCount == ExportSettings.maximumFrameCount + 1)
     }
 
     @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {

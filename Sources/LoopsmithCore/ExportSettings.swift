@@ -17,6 +17,10 @@ public enum LoopType: String, CaseIterable, Sendable {
 public struct ExportSettings: Sendable {
     /// Hard limit on encoded frames, after Reverse or Palindrome is applied.
     public static let maximumFrameCount = 15_000
+    /// Largest output width or height in pixels.
+    public static let maximumDimension = 4096
+    /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
+    public static let maximumAPNGFrameDelay = 65.535
     public var start: Double
     public var end: Double
     public var fps: Int
@@ -55,14 +59,16 @@ public struct ExportSettings: Sendable {
         self.reduceAPNGColors = reduceAPNGColors
     }
     public var usesPalette: Bool { (format == .gif && colorMode == .custom) || (format == .apng && reduceAPNGColors) }
-    /// Number of source samples, before reversing or adding a palindrome return path.
-    /// Clamped to one past the frame limit so validation rejects oversized exports cheaply.
-    public var sourceFrameCount: Int {
-        let limit = Self.maximumFrameCount + 1
-        if let manualFrameCount { return min(limit, max(1, manualFrameCount)) }
+    /// Requested number of source samples, before reversing or adding a palindrome return path.
+    /// May exceed the frame limit; use it for display.
+    public var requestedSourceFrameCount: Int {
+        if let manualFrameCount { return max(1, manualFrameCount) }
         let count = ceil((end-start)*Double(fps)-1e-9)
-        return count.isFinite ? Int(min(Double(limit), max(1, count))) : 1
+        return count.isFinite ? Int(min(1e9, max(1, count))) : 1
     }
+    /// Source samples to export, clamped to one past the frame limit so validation rejects
+    /// oversized exports without building huge index arrays.
+    public var sourceFrameCount: Int { min(Self.maximumFrameCount + 1, requestedSourceFrameCount) }
     /// Requested frame rate at 100% speed, before format-specific timing rounding.
     public var requestedFrameRate: Double {
         if let delay = manualFrameDelayMS { return delay > 0 ? 1000 / Double(delay) : 0 }
@@ -102,13 +108,17 @@ public struct ExportSettings: Sendable {
     }
     public func validate(duration: Double) throws {
         guard start.isFinite, end.isFinite, start >= 0, end > start, end <= duration + 0.001,
-              (1...50).contains(fps), (1...4096).contains(width), (1...4096).contains(height),
+              (1...50).contains(fps), (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height),
               crop.isValid, (manualFrameCount ?? 1) >= 1,
               (manualFrameDelayMS.map { (1...60000).contains($0) } ?? true),
               (manualFrameCount == nil) == (manualFrameDelayMS == nil),
               (0...65535).contains(loopCount), (0...60000).contains(loopDelayMS), (25...400).contains(speedPercent),
               frameCount <= Self.maximumFrameCount, [16,32,64,128,256].contains(colors),
               webpQuality.isFinite, (0...100).contains(webpQuality),
-              (format != .webp || outputDuration <= Double(Int32.max)/1000) else { throw LoopsmithError.invalidSettings }
+              (format != .webp || outputDuration <= Double(Int32.max)/1000),
+              (format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay) else { throw LoopsmithError.invalidSettings }
+    }
+    public var longestOutputDelay: Double {
+        frameIndices.enumerated().reduce(0) { max($0, outputDelay(outputIndex: $1.offset, sourceIndex: $1.element)) }
     }
 }
