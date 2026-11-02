@@ -267,6 +267,21 @@ struct FormatTests {
         #expect(abs(await dropped.selectionTime(at: 0.21, forEnd: false) - 0.2) < 1e-9)        // frame 5 starts at 120/600
     }
 
+    @Test func losslessWebPDoesNotDependOnTheHiddenQualitySlider() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        var outputs = [Data]()
+        for quality in [0.0, 100.0] {
+            let url = folder.appendingPathComponent("lossless-\(Int(quality)).webp")
+            let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp,
+                                          webpLossless: true, webpQuality: quality)
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            outputs.append(try Data(contentsOf: url))
+        }
+        #expect(outputs[0] == outputs[1])
+    }
+
     @Test func denseManualSamplesStayInsideTheSelection() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

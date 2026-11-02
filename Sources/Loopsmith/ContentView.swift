@@ -279,7 +279,7 @@ struct ContentView: View {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
                 } else if model.info != nil {
-                    Text("Check timing, dimensions, loop count, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
+                    Text("Check the trim range (End after Start), timing, dimensions, loop count, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
                         .font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Divider()

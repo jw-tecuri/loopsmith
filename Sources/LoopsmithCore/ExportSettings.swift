@@ -45,6 +45,11 @@ public struct ExportSettings: Sendable {
     public static let speedPercentRange = 25...400
     public static let colorChoices = [16, 32, 64, 128, 256]
     public static let webpQualityRange = 0.0...100.0
+    /// libwebp reads `quality` as compression effort for lossless; the hidden Quality slider must not
+    /// change lossless output, so lossless uses libwebp's default effort.
+    public static let webpLosslessEffort = 75.0
+    /// The value passed to libwebp as `quality`: the slider for lossy, a fixed effort for lossless.
+    public var webpEncoderQuality: Double { webpLossless ? Self.webpLosslessEffort : webpQuality }
     /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
     public static let maximumAPNGFrameDelay = 65.535
     public var start: Double

@@ -70,7 +70,7 @@ public actor AnimationExporter {
         }
         var webp: OpaquePointer?
         if settings.format == .webp {
-            webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount), settings.webpLossless ? 1 : 0, Float(settings.webpQuality))
+            webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount), settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality))
             guard webp != nil else { throw LoopsmithError.encoding }
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
