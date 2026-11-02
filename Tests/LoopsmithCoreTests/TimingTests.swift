@@ -40,7 +40,7 @@ struct TimingTests {
         let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
-        // An overshoot within the 2 ms timeTolerance adds no sample; a real one does.
+        // A remainder that would play under 20 ms (minimumFinalFrame) adds no sample; a longer one does.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
         #expect(ExportSettings(start: 1, end: 1.30, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
         // A remainder under 20 ms joins the previous frame: 300 frames of 29.97 fps (10.01 s) at 15 fps WebP gives
@@ -48,11 +48,17 @@ struct TimingTests {
         let ntsc = ExportSettings(start: 0, end: 300 * 1001 / 30000.0, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
         #expect(ntsc.sourceFrameCount == 150)
         #expect(abs(ntsc.frameDelay(sourceIndex: 149) - 0.077) < 0.0011 && abs(ntsc.outputDuration - 10.01) < 0.0011)
-        // At low output rates the tolerance is still only 2 ms: a 2.033 s selection at 1 fps keeps its third frame.
+        // A full final interval is kept: 1 s at 50 fps is 50 frames of 20 ms.
+        let fifty = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(fifty.sourceFrameCount == 50 && abs(fifty.frameDelay(sourceIndex: 49) - 0.02) < 0.0011)
+        // The threshold is in output time: at 400% a 30 ms source remainder would play for 7.5 ms, so it merges.
+        let fast = ExportSettings(start: 0, end: 10.03, fps: 10, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 400)
+        #expect(fast.sourceFrameCount == 100 && fast.frameDelay(sourceIndex: 99) >= 0.0249)
+        // At low output rates the threshold is still only 20 ms: a 2.033 s selection at 1 fps keeps its third frame.
         #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Times land on the track's own ticks, even from slightly low values.
         func info(_ timescale: CMTimeScale) -> VideoInfo {
-            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale, firstFrameTime: 0)
+            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, isConstantFrameRate: true, timescale: timescale, firstFrameTime: 0)
         }
         #expect(info(15360).time(65.0 / 15).value == 66560) // CMTime(seconds:) truncates this to the previous tick
         #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
@@ -64,12 +70,15 @@ struct TimingTests {
         #expect(abs(clip.selectionTime(at: 0.35) - 10.0 / 30) < 1e-12)
         #expect(abs(clip.selectionTime(at: 0.366666667) - 11.0 / 30) < 1e-12)
         #expect(clip.selectionTime(at: 9.999) == 10 && clip.selectionTime(at: 10) == 10)
+        // Variable frame rate: no grid to snap to, so the time itself is used.
+        let vfr = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, isConstantFrameRate: false, timescale: 600, firstFrameTime: 0)
+        #expect(vfr.selectionTime(at: 1.0833) == 1.0833)
         // Frame requests aim 2 ms late so a rounded-down time still selects its frame, but stay inside the clip.
         #expect(info(1000).frameTime(0.0997).value == 102)
         #expect(info(1000).frameTime(9.997).value == 9998)
         #expect(info(1000).frameTime(9.9995).value == 9999 && info(1000).frameTime(10).value == 9999)
         // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
-        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: 90000, firstFrameTime: 0.0232)
+        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, isConstantFrameRate: true, timescale: 90000, firstFrameTime: 0.0232)
         #expect(late.frameTime(0).value == 2088 && late.frameTime(1).value == 90180)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
         #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)

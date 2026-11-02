@@ -99,9 +99,12 @@ public struct ExportSettings: Sendable {
     /// May exceed the frame limit; use it for display.
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
-        // A remainder shorter than minimumFinalFrame after the last full output interval (rounded frame
-        // times, or NTSC sources drifting against the output grid) is merged into the previous frame.
-        let count = ceil((end-start - Self.minimumFinalFrame)*Double(fps))
+        // A remainder that would play shorter than minimumFinalFrame (in output time, so after Speed) after
+        // the last full output interval is merged into the previous frame: rounded frame times, or NTSC
+        // sources drifting against the output grid. A full 20 ms interval (50 fps) is kept.
+        let speed = Double(max(1, speedPercent)) / 100
+        let shortest = max(VideoInfo.timeTolerance, Self.minimumFinalFrame * speed - VideoInfo.timeTolerance)
+        let count = ceil((end-start - shortest)*Double(fps))
         return count.isFinite ? Int(min(1e9, max(1, count))) : 1
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects

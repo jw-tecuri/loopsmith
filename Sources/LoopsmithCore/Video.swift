@@ -20,6 +20,8 @@ public struct VideoInfo: Sendable {
     public let height: Int
     /// Frames per second: the exact rate for constant-rate tracks, otherwise the nominal rate.
     public let fps: Double
+    /// True when `fps` is the track's exact frame duration, so frame starts lie on a regular grid.
+    public let isConstantFrameRate: Bool
     /// The video track's own clock (ticks per second).
     public let timescale: CMTimeScale
     /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
@@ -37,11 +39,13 @@ public struct VideoInfo: Sendable {
     public func frameIndex(at seconds: Double) -> Int {
         min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.timeTolerance) * frameRate))))
     }
-    /// The selection time for the frame on screen at `seconds`: that frame's start, so Start includes it
-    /// and End excludes it wherever in the frame the playhead is; at the clip end, the clip end, so a
-    /// selection can include the last frame.
+    /// The selection time for the frame on screen at `seconds`. For constant-rate video, that frame's
+    /// start, so Start includes it and End excludes it wherever in the frame the playhead is. For
+    /// variable-rate video frame starts are not on a grid, so the time itself (limited to the clip) is
+    /// used. At the clip end, the clip end, so a selection can include the last frame.
     public func selectionTime(at seconds: Double) -> Double {
         if seconds >= duration - Self.timeTolerance { return duration }
+        guard isConstantFrameRate else { return min(duration, max(firstFrameTime, seconds)) }
         return firstFrameTime + Double(frameIndex(at: seconds)) / frameRate
     }
     /// A media time on the track's own clock, rounded to the nearest tick.
@@ -81,7 +85,8 @@ public struct VideoInfo: Sendable {
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps, timescale: timescale > 0 ? timescale : 600,
+                         height: Int(abs(rect.height).rounded()), fps: fps, isConstantFrameRate: fps == exact && exact > 0,
+                         timescale: timescale > 0 ? timescale : 600,
                          firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
     }
 }
