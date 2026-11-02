@@ -196,8 +196,8 @@ struct ContentView: View {
                 .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
         }
     }
-    // Numeric TextFields also call their setter with the unchanged value when focus moves; the
-    // crop and output setters ignore that so focusing a field never counts as an edit.
+    // Numeric TextFields also call their setter with the unchanged (displayed) value when focus
+    // moves; the crop, output, and Start/End setters ignore that so focusing never counts as an edit.
     var sizeControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -348,7 +348,12 @@ struct ContentView: View {
         }
     }
     func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
-        let value = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
+        // Focus changes send back the displayed millisecond value; ignoring display-equal values keeps
+        // frame-exact times from Set Start / Set End intact.
+        let value = Binding(get: { value.wrappedValue }, set: { new in
+            guard (new * 1000).rounded() != (value.wrappedValue * 1000).rounded() else { return }
+            value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
+        })
         return TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
             .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
     }
