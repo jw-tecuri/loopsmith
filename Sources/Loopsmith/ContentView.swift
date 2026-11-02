@@ -347,14 +347,16 @@ struct ContentView: View {
             Stepper(label, value: value, in: range).labelsHidden().fixedSize()
         }
     }
+    static let secondsStyle = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3)).grouping(.never)
     func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
-        // Focus changes send back the displayed millisecond value; ignoring display-equal values keeps
-        // frame-exact times from Set Start / Set End intact.
+        // Focus changes send back the displayed value; ignoring exactly that value (same style, so the
+        // same tie rounding) keeps frame-exact times from Set Start / Set End intact.
+        let style = Self.secondsStyle
         let value = Binding(get: { value.wrappedValue }, set: { new in
-            guard (new * 1000).rounded() != (value.wrappedValue * 1000).rounded() else { return }
+            guard new != (try? style.parseStrategy.parse(style.format(value.wrappedValue))) else { return }
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
         })
-        return TextField(label, value: value, format: .number.precision(.fractionLength(0...3)).grouping(.never))
+        return TextField(label, value: value, format: style)
             .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
     }
 }
