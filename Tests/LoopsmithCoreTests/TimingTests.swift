@@ -40,12 +40,17 @@ struct TimingTests {
         let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
-        #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
-        // Frame requests land exactly on frame boundaries, even from slightly low times.
-        #expect(CMTime(frameAccurateSeconds: 65.0 / 15).value == 65 * 8000)
-        #expect(CMTime(frameAccurateSeconds: 0.333333333).value == 40_000)
-        #expect((0..<2000).allSatisfy { CMTime(frameAccurateSeconds: Double($0) * 1001 / 24000).value == Int64($0) * 5005 })
-        #expect((0..<2000).allSatisfy { CMTime(frameAccurateSeconds: Double($0) * 1001 / 30000).value == Int64($0) * 4004 })
+        // An overshoot under 5% of an output frame adds no sample; a real one does.
+        #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
+        #expect(ExportSettings(start: 1, end: 1.28, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
+        // Times land on the track's own ticks, even from slightly low values.
+        func info(_ timescale: CMTimeScale) -> VideoInfo {
+            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale)
+        }
+        #expect(info(15360).time(65.0 / 15).value == 66560) // CMTime(seconds:) truncates this to the previous tick
+        #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
+        #expect(info(1000).time(2.0 / 30).value == 67)       // frame 2 of a 30 fps clip with millisecond frame times
+        #expect(info(30000).time(0.333333333).value == 10000)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))
@@ -116,7 +121,7 @@ struct TimingTests {
                 let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
-                let original = try await generator.image(at: CMTime(frameAccurateSeconds: 1.125)).image
+                let original = try await generator.image(at: info.time(1.125)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
                 var decoded = [UInt8](repeating:0,count:expected.count)
                 #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)

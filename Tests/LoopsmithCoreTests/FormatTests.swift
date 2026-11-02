@@ -113,7 +113,7 @@ struct FormatTests {
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
-                let original = try await generator.image(at: CMTime(frameAccurateSeconds: settings.start)).image
+                let original = try await generator.image(at: info.time(settings.start)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))
                 try Data("existing".utf8).write(to: url)
                 try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
@@ -183,6 +183,37 @@ struct FormatTests {
             var decoded = [UInt8](repeating: 0, count: expected.count)
             #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(output), out.baseAddress, out.count) } } == 1)
             #expect(decoded == expected, "output \(output) should be source frame \(sourceFrame)")
+        }
+    }
+
+    /// Exports every source frame of clips whose frame times are rounded to the track clock (milliseconds,
+    /// or 23.976 fps on 90 kHz) and checks each decoded frame against the exact source frame.
+    // rateTolerance separates AVFoundation's nominal rate from the faster shortest-frame rate (30.30 / 23.981).
+    @Test(arguments: [(CMTimeScale(1000), 30.0, 0.0, 0.1), (CMTimeScale(90000), 24000.0 / 1001, 0.041711112, 0.002)])
+    func exportFollowsRoundedFrameTimes(timescale: CMTimeScale, rate: Double, start: Double, rateTolerance: Double) async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func ticks(_ frame: Int) -> CMTime { CMTime(value: Int64((Double(frame) / rate * Double(timescale)).rounded()), timescale: timescale) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: timescale, frameTime: ticks))
+        #expect(info.timescale == timescale)
+        #expect(abs(info.fps - rate) < rateTolerance, "fps \(info.fps)")
+        // `start` is a player-reported (nanosecond-rounded) frame time, so the export starts on that frame.
+        let first = Int((start * rate).rounded())
+        // Manual timing samples exactly one source frame apart, so output i should be source frame first + i.
+        let settings = ExportSettings(start: start, end: start + 12 / rate, fps: 10, width: 80, height: 48, crop: Crop(),
+                                      format: .webp, webpLossless: true, manualFrameCount: 12, manualFrameDelayMS: 42)
+        let url = folder.appendingPathComponent("rounded.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let data = try Data(contentsOf: url)
+        for output in 0..<settings.frameCount {
+            let original = try await generator.image(at: ticks(first + output)).image
+            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
+            var decoded = [UInt8](repeating: 0, count: expected.count)
+            #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(output), out.baseAddress, out.count) } } == 1)
+            #expect(decoded == expected, "timescale \(timescale): output \(output) should be source frame \(first + output)")
         }
     }
 

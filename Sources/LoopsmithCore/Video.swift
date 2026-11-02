@@ -1,16 +1,6 @@
 import Foundation
 import AVFoundation
 
-public extension CMTime {
-    /// Media time rounded to the nearest 1/120000 s. `CMTime(seconds:preferredTimescale:)` truncates,
-    /// so a time a hair below a frame boundary (double arithmetic, nanosecond-rounded player times)
-    /// would select the previous frame. Every common frame duration (24, 25, 30, 48, 50, 60, 120 fps
-    /// and their 1000/1001 NTSC variants) is a whole number of 1/120000 s ticks.
-    init(frameAccurateSeconds seconds: Double) {
-        self.init(value: Int64((seconds * 120_000).rounded()), timescale: 120_000)
-    }
-}
-
 public enum LoopsmithError: LocalizedError {
     case invalidVideo, invalidSettings, imageProcessing, encoding
     public var errorDescription: String? {
@@ -28,7 +18,22 @@ public struct VideoInfo: Sendable {
     public let duration: Double
     public let width: Int
     public let height: Int
+    /// Frames per second: the exact rate for constant-rate tracks, otherwise the nominal rate.
     public let fps: Double
+    /// The video track's own clock (ticks per second); every frame time is a whole number of ticks.
+    public let timescale: CMTimeScale
+
+    /// Containers round frame times (to the track's ticks, AVPlayer to nanoseconds), so times within
+    /// this fraction of a frame of a boundary count as on it.
+    public static let frameBoundaryTolerance = 0.05
+    /// `fps`, or 30 when the container reports no rate.
+    public var frameRate: Double { fps > 0 ? fps : 30 }
+    /// A media time on the track's own clock, rounded to the nearest tick. Times computed in seconds
+    /// (sample offsets, nanosecond-rounded player times) then land exactly on the frame they mean;
+    /// `CMTime(seconds:preferredTimescale:)` truncates and can select the previous frame instead.
+    public func time(_ seconds: Double) -> CMTime {
+        CMTime(value: Int64((seconds * Double(timescale)).rounded()), timescale: timescale)
+    }
 
     public static func load(_ url: URL) async throws -> VideoInfo {
         let asset = AVURLAsset(url: url)
@@ -39,15 +44,17 @@ public struct VideoInfo: Sendable {
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: size).applying(transform)
-        // nominalFrameRate is a Float (23.976 fps reads as 23.976025), which drifts frame numbers on long
-        // clips; prefer the exact frame duration when it agrees with the nominal rate (constant frame rate).
+        // nominalFrameRate is a Float (23.976 fps reads as 23.976025). Use the exact frame duration only
+        // when it matches to Float precision: alternating durations (23.976 fps on a 90 kHz clock) make the
+        // shortest frame a little faster than the real rate.
         let nominal = Double(try await track.load(.nominalFrameRate))
         let minimumDuration = try await track.load(.minFrameDuration)
         let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
-        let fps = abs(exact - nominal) <= nominal * 0.001 ? exact : nominal
+        let fps = abs(exact - nominal) <= nominal * 1e-5 ? exact : nominal
+        let timescale = try await track.load(.naturalTimeScale)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps)
+                         height: Int(abs(rect.height).rounded()), fps: fps, timescale: timescale > 0 ? timescale : 600)
     }
 }
 

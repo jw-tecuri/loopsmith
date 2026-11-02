@@ -4,13 +4,17 @@ import ImageIO
 @testable import LoopsmithCore
 
 struct ExportTests {
-    func fixture(in folder: URL, rotated: Bool = false) async throws -> URL {
+    /// 20 distinct 80 × 48 frames. `frameTime` and `timescale` set each frame's presentation time and the
+    /// track's clock (default: 10 fps, timescale chosen by AVFoundation).
+    func fixture(in folder: URL, rotated: Bool = false, timescale: CMTimeScale? = nil,
+                 frameTime: (Int) -> CMTime = { CMTime(value: Int64($0), timescale: 10) }) async throws -> URL {
         let url = folder.appendingPathComponent(UUID().uuidString + ".mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 80, AVVideoHeightKey: 48
         ])
         if rotated { input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 48, ty: 0) }
+        if let timescale { input.mediaTimeScale = timescale }
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
             kCVPixelBufferWidthKey as String: 80, kCVPixelBufferHeightKey as String: 48,
@@ -40,9 +44,10 @@ struct ExportTests {
             ctx.setFillColor(CGColor(gray: CGFloat(index) / 20, alpha: 1))
             ctx.fill(CGRect(x: index * 3, y: 20, width: 4, height: 8))
             CVPixelBufferUnlockBaseAddress(pixel, [])
-            check(adaptor.append(pixel, withPresentationTime: CMTime(value: Int64(index), timescale: 10)), "\(String(describing: writer.error))")
+            check(adaptor.append(pixel, withPresentationTime: frameTime(index)), "\(String(describing: writer.error))")
         }
         input.markAsFinished()
+        writer.endSession(atSourceTime: frameTime(20)) // gives the last frame its full duration
         await writer.finishWriting()
         equal(writer.status, .completed, "\(String(describing: writer.error))")
         return url

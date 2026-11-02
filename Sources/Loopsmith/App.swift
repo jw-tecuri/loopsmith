@@ -168,10 +168,10 @@ final class Editor: ObservableObject {
         else { player.play() }
     }
     private func restartSelection() {
-        guard !loopingBack else { return }
+        guard !loopingBack, let info else { return }
         loopingBack = true
-        let target = min(max(0, start), info?.duration ?? 0)
-        player.seek(to: CMTime(frameAccurateSeconds: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        let target = min(max(0, start), info.duration)
+        player.seek(to: info.time(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.loopingBack = false
@@ -181,8 +181,8 @@ final class Editor: ObservableObject {
     }
     private func updatePlaybackBoundary() {
         if let boundaryObserver { player.removeTimeObserver(boundaryObserver); self.boundaryObserver = nil }
-        guard end.isFinite, end > start, end > 0 else { pause(); return }
-        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(frameAccurateSeconds: end))], queue: .main) { [weak self] in
+        guard let info, end.isFinite, end > start, end > 0 else { pause(); return }
+        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: info.time(end))], queue: .main) { [weak self] in
             Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
         }
     }
@@ -192,7 +192,7 @@ final class Editor: ObservableObject {
         let target = min(info.duration, max(0, seconds))
         playhead = target
         let id = UUID(); seekID = id
-        player.seek(to: CMTime(frameAccurateSeconds: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: info.time(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, finished, self.seekID == id else { return }
                 self.playhead = target
@@ -210,13 +210,9 @@ final class Editor: ObservableObject {
         pause()
         item.step(byCount: direction < 0 ? -1 : 1)
     }
-    /// Nominal source rate; 30 fps when the container reports none.
-    private var sourceFPS: Double {
-        guard let fps = info?.fps, fps > 0 else { return 30 }
-        return fps
-    }
-    var videoFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * sourceFPS - 1e-6))) }
-    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor(playhead * sourceFPS + 1e-4)) + 1)) }
+    private var sourceFPS: Double { info?.frameRate ?? 30 }
+    var videoFrameCount: Int { max(1, Int(ceil((info?.duration ?? 0) * sourceFPS - VideoInfo.frameBoundaryTolerance))) }
+    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor(playhead * sourceFPS + VideoInfo.frameBoundaryTolerance)) + 1)) }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
