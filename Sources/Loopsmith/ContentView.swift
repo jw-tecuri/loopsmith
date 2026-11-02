@@ -123,7 +123,7 @@ struct ContentView: View {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
             seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
-            Button { value.wrappedValue = model.selectablePlayhead } label: {
+            Button { Task { value.wrappedValue = await model.selectionTimeAtPlayhead() } } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
@@ -250,7 +250,7 @@ struct ContentView: View {
                     .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
                 integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: ExportSettings.frameDelayRangeMS)
                     .disabled(model.automaticTiming)
-                    .help("Delay per frame at 100% speed. Every format has a 20 ms minimum; GIF delays round to 10 ms; automatic timing distributes rounding across frames.")
+                    .help("Delay per frame at 100% speed. Every format has a \(Int(ExportSettings.minimumFrameDelay * 1000)) ms minimum; GIF delays round to 10 ms; automatic timing distributes rounding across frames.")
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -271,7 +271,7 @@ struct ContentView: View {
                     }
                     SpeedSlider(speed: $model.speedPercent).frame(height: 25)
                 }
-                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
+                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported, except that a final partial frame that would play under \(Int(ExportSettings.minimumFrameDelay * 1000)) ms joins the previous one. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
                 if model.settingsAreValid {
                     note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
                     if model.loopType != .normal {

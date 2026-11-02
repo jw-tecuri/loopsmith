@@ -199,7 +199,6 @@ struct FormatTests {
         func ticks(_ frame: Int) -> CMTime { CMTime(value: Int64((Double(frame) / rate * Double(timescale)).rounded()), timescale: timescale) }
         let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: timescale, frameTime: ticks))
         #expect(info.timescale == timescale)
-        #expect(info.isConstantFrameRate) // one-tick duration jitter is still a constant rate
         #expect(abs(info.fps - rate) < rateTolerance, "fps \(info.fps)")
         // `start` is a player-reported (nanosecond-rounded) frame time, so the export starts on that frame.
         let first = Int((start * rate).rounded())
@@ -246,15 +245,24 @@ struct FormatTests {
         #expect(decoded == expected)
     }
 
-    @Test func variableFrameRateIsNotSnapped() async throws {
+    @Test func selectionTimeIsTheStartOfTheFrameShown() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        // 10 frames at 30 fps, then 10 at 60 fps: frame starts are not on a regular grid.
-        let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
+        // Constant 10 fps: anywhere inside frame 3 gives its start; the clip end gives the clip end.
+        let constant = try await VideoInfo.load(helper.fixture(in: folder))
+        #expect(abs(await constant.selectionTime(at: 0.35) - 0.3) < 1e-9)
+        #expect(await constant.selectionTime(at: constant.duration) == constant.duration)
+        // 10 frames at 30 fps, then 10 at 60 fps: no regular grid, but the real frame start is found.
+        let variable = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 10 ? index * 20 : 200 + (index - 10) * 10), timescale: 600)
         })
-        #expect(!info.isConstantFrameRate)
-        #expect(info.selectionTime(at: 0.41) == 0.41) // the playhead time, not a nominal-grid frame start
+        #expect(abs(await variable.selectionTime(at: 0.41) - 0.4) < 1e-9) // frame 14 starts at 240/600
+        // A dropped frame (one frame lasting 2 intervals) does not shift later frame starts.
+        let dropped = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
+            CMTime(value: Int64(index < 5 ? index * 20 : (index + 1) * 20), timescale: 600)
+        })
+        #expect(abs(await dropped.selectionTime(at: 0.18) - 80.0 / 600) < 1e-9) // inside the long frame 4
+        #expect(abs(await dropped.selectionTime(at: 0.21) - 0.2) < 1e-9)        // frame 5 starts at 120/600
     }
 
     @Test func denseManualSamplesStayInsideTheSelection() async throws {

@@ -243,7 +243,10 @@ final class Editor: ObservableObject {
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
     /// Set Start / Set End: the start of the frame on screen, or the clip end at the end (`VideoInfo.selectionTime`).
-    var selectablePlayhead: Double { info?.selectionTime(at: playhead) ?? playhead }
+    func selectionTimeAtPlayhead() async -> Double {
+        guard let info else { return playhead }
+        return await info.selectionTime(at: playhead)
+    }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
     var currentFrame: Int { (info?.frameIndex(at: playhead) ?? 0) + 1 }

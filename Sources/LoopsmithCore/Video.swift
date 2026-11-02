@@ -18,10 +18,9 @@ public struct VideoInfo: Sendable {
     public let duration: Double
     public let width: Int
     public let height: Int
-    /// Frames per second: the exact rate for constant-rate tracks, otherwise the nominal rate.
+    /// Frames per second: the exact frame-duration rate when it matches the nominal rate to Float
+    /// precision, otherwise the nominal rate.
     public let fps: Double
-    /// True when frame starts lie on a regular `fps` grid (within the container's rounding).
-    public let isConstantFrameRate: Bool
     /// The video track's own clock (ticks per second).
     public let timescale: CMTimeScale
     /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
@@ -39,14 +38,18 @@ public struct VideoInfo: Sendable {
     public func frameIndex(at seconds: Double) -> Int {
         min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.timeTolerance) * frameRate))))
     }
-    /// The selection time for the frame on screen at `seconds`. For constant-rate video, that frame's
-    /// start, so Start includes it and End excludes it wherever in the frame the playhead is. For
-    /// variable-rate video frame starts are not on a grid, so the time itself (limited to the clip) is
-    /// used. At the clip end, the clip end, so a selection can include the last frame.
-    public func selectionTime(at seconds: Double) -> Double {
+    /// The selection time for the frame on screen at `seconds`: that frame's actual presentation time,
+    /// looked up in the file (no frame-rate grid is assumed, so variable-rate footage and dropped frames
+    /// work too). Start then includes that frame and End excludes it. At the clip end, the clip end, so a
+    /// selection can include the last frame.
+    public func selectionTime(at seconds: Double) async -> Double {
         if seconds >= duration - Self.timeTolerance { return duration }
-        guard isConstantFrameRate else { return min(duration, max(firstFrameTime, seconds)) }
-        return firstFrameTime + Double(frameIndex(at: seconds)) / frameRate
+        let fallback = min(duration, max(firstFrameTime, seconds))
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        guard let actual = try? await generator.image(at: frameTime(seconds)).actualTime, actual.isNumeric else { return fallback }
+        return min(duration, max(firstFrameTime, actual.seconds))
     }
     /// A media time on the track's own clock, rounded to the nearest tick.
     public func time(_ seconds: Double) -> CMTime {
@@ -81,16 +84,11 @@ public struct VideoInfo: Sendable {
         let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
         let fps = abs(exact - nominal) <= nominal * 1e-5 ? exact : nominal
         let timescale = try await track.load(.naturalTimeScale)
-        // Frame starts lie on the nominal grid (within container rounding) when the shortest frame is within
-        // about a tick of the nominal duration: millisecond or 90 kHz clocks alternate durations by one
-        // tick, while variable-rate footage has much shorter frames.
-        let tick = timescale > 0 ? 1 / Double(timescale) : 0.001
-        let constantRate = nominal > 0 && minimumDuration.isNumeric && abs(minimumDuration.seconds - 1 / nominal) <= 1.5 * tick
         let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps, isConstantFrameRate: constantRate,
+                         height: Int(abs(rect.height).rounded()), fps: fps,
                          timescale: timescale > 0 ? timescale : 600,
                          firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
     }
