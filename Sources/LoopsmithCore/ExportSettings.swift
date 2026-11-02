@@ -19,6 +19,12 @@ public struct ExportSettings: Sendable {
     public static let maximumFrameCount = 15_000
     /// Largest output width or height in pixels.
     public static let maximumDimension = 4096
+    public static let fpsRange = 1...50
+    public static let frameDelayRangeMS = 1...60_000
+    public static let loopCountRange = 0...65_535
+    public static let loopDelayRangeMS = 0...60_000
+    public static let speedPercentRange = 25...400
+    public static let colorChoices = [16, 32, 64, 128, 256]
     /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
     public static let maximumAPNGFrameDelay = 65.535
     public var start: Double
@@ -108,12 +114,13 @@ public struct ExportSettings: Sendable {
     }
     public func validate(duration: Double) throws {
         guard start.isFinite, end.isFinite, start >= 0, end > start, end <= duration + 0.001,
-              (1...50).contains(fps), (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height),
+              Self.fpsRange.contains(fps), (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height),
               crop.isValid, (manualFrameCount ?? 1) >= 1,
-              (manualFrameDelayMS.map { (1...60000).contains($0) } ?? true),
+              (manualFrameDelayMS.map { Self.frameDelayRangeMS.contains($0) } ?? true),
               (manualFrameCount == nil) == (manualFrameDelayMS == nil),
-              (0...65535).contains(loopCount), (0...60000).contains(loopDelayMS), (25...400).contains(speedPercent),
-              frameCount <= Self.maximumFrameCount, [16,32,64,128,256].contains(colors),
+              Self.loopCountRange.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
+              Self.speedPercentRange.contains(speedPercent),
+              frameCount <= Self.maximumFrameCount, Self.colorChoices.contains(colors),
               webpQuality.isFinite, (0...100).contains(webpQuality),
               (format != .webp || outputDuration <= Double(Int32.max)/1000),
               (format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay) else { throw LoopsmithError.invalidSettings }

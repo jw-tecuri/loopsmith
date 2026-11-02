@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import WebKit
+import UniformTypeIdentifiers
 import LoopsmithCore
 
 struct ContentView: View {
@@ -232,7 +233,7 @@ struct ContentView: View {
                 Toggle("Calculate count & delay", isOn: Binding(get: { model.automaticTiming }, set: { model.setAutomaticTiming($0) }))
                     .help("Calculate frames and timing from FPS. Turn off to set the sample count and playback delay independently.")
                 if model.automaticTiming {
-                    integerControl("Frames per second", value: $model.fps, range: 1...50)
+                    integerControl("Frames per second", value: $model.fps, range: ExportSettings.fpsRange)
                 } else {
                     HStack(spacing: 4) {
                         Text("Frames per second").font(.system(size: 12)).fixedSize()
@@ -241,24 +242,24 @@ struct ContentView: View {
                                   format: .number.precision(.fractionLength(0...2)).grouping(.never))
                             .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
                         // Disabled stepper keeps this row aligned with the other timing rows.
-                        Stepper("Frames per second", value: .constant(model.fps), in: 1...50).labelsHidden().fixedSize()
+                        Stepper("Frames per second", value: .constant(model.fps), in: ExportSettings.fpsRange).labelsHidden().fixedSize()
                     }.disabled(true)
                         .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
                 }
                 integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.requestedSourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...ExportSettings.maximumFrameCount)
                     .disabled(model.automaticTiming)
                     .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
-                integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: 1...60000)
+                integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: ExportSettings.frameDelayRangeMS)
                     .disabled(model.automaticTiming)
                     .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                integerControl("Loop count", value: $model.loopCount, range: 0...65535)
+                integerControl("Loop count", value: $model.loopCount, range: ExportSettings.loopCountRange)
                     .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
                 note(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
-                integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: 0...60000)
+                integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: ExportSettings.loopDelayRangeMS)
                     .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
                 VStack(spacing: 4) {
                     HStack {
@@ -275,7 +276,7 @@ struct ContentView: View {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
                 } else if model.info != nil {
-                    Text("Check timing, dimensions, and frame count (up to 15,000 output frames; APNG frames up to 65.5 s each).")
+                    Text("Check timing, dimensions, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
                         .font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Divider()
@@ -315,7 +316,7 @@ struct ContentView: View {
     var paletteControls: some View {
         Group {
             Picker("Colors", selection: $model.colors) {
-                ForEach([16, 32, 64, 128, 256], id: \.self) { Text("\($0)").tag($0) }
+                ForEach(ExportSettings.colorChoices, id: \.self) { Text("\($0)").tag($0) }
             }
             Toggle("Optimize palette", isOn: $model.optimizePalette)
                 .help("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
@@ -351,13 +352,15 @@ struct ContentView: View {
     }
 }
 
+/// Logarithmic speed slider: 100% at the center, each tick a doubling.
 struct SpeedSlider: NSViewRepresentable {
     @Binding var speed: Int
+    private let range = ExportSettings.speedPercentRange
 
     func makeCoordinator() -> Coordinator { Coordinator(speed: $speed) }
 
     func makeNSView(context: Context) -> NSSlider {
-        let slider = NSSlider(value: 0, minValue: -2, maxValue: 2,
+        let slider = NSSlider(value: 0, minValue: log2(Double(range.lowerBound) / 100), maxValue: log2(Double(range.upperBound) / 100),
                               target: context.coordinator, action: #selector(Coordinator.changed(_:)))
         slider.numberOfTickMarks = 5
         slider.tickMarkPosition = .below
@@ -369,7 +372,7 @@ struct SpeedSlider: NSViewRepresentable {
 
     func updateNSView(_ slider: NSSlider, context: Context) {
         context.coordinator.speed = $speed
-        slider.doubleValue = log2(Double(max(25, min(400, speed))) / 100)
+        slider.doubleValue = log2(Double(min(range.upperBound, max(range.lowerBound, speed))) / 100)
         slider.isEnabled = context.environment.isEnabled
     }
 
@@ -377,7 +380,8 @@ struct SpeedSlider: NSViewRepresentable {
         var speed: Binding<Int>
         init(speed: Binding<Int>) { self.speed = speed }
         @objc func changed(_ slider: NSSlider) {
-            speed.wrappedValue = max(25, min(400, Int((100 * pow(2, slider.doubleValue)).rounded())))
+            let range = ExportSettings.speedPercentRange
+            speed.wrappedValue = min(range.upperBound, max(range.lowerBound, Int((100 * pow(2, slider.doubleValue)).rounded())))
         }
     }
 }
@@ -428,16 +432,32 @@ struct AnimationPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.setURLSchemeHandler(context.coordinator, forURLScheme: Coordinator.scheme)
         return WKWebView(frame: .zero, configuration: configuration)
     }
-    final class Coordinator { var loadedURL: URL? }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func updateNSView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loadedURL != url,
-              let source = url.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
-        context.coordinator.loadedURL = url
-        // WebKit reads the image from disk via the base URL; no full-file copy in memory. The
-        // wrapper centers it on a dark background, unlike WebKit's own image document.
-        view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src=\"\(source)\"></body></html>", baseURL: url.deletingLastPathComponent())
+        guard context.coordinator.fileURL != url else { return }
+        context.coordinator.fileURL = url
+        // A fresh path per load keeps WebKit from reusing a cached earlier export.
+        view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src='\(Coordinator.scheme):///\(UUID().uuidString)'></body></html>", baseURL: nil)
+    }
+
+    /// Serves the export from the app process (memory-mapped), so WebKit's sandboxed content
+    /// process needs no file access and file names need no HTML/URL escaping.
+    final class Coordinator: NSObject, WKURLSchemeHandler {
+        static let scheme = "loopsmith-preview"
+        var fileURL: URL?
+        func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+            guard let fileURL, let requestURL = task.request.url,
+                  let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else {
+                task.didFailWithError(URLError(.fileDoesNotExist)); return
+            }
+            let mime = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            task.didReceive(URLResponse(url: requestURL, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
+        }
+        func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
     }
 }

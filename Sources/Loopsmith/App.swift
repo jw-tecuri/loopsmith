@@ -251,10 +251,11 @@ final class Editor: ObservableObject {
         crop = crop.fitting(ratio: cropAspect / sourceAspect)
     }
     var busy: Bool { loading || exporting }
-    /// Width / height of the current crop in source pixels.
+    /// Width / height of the current crop in the source pixels the export uses.
     var cropPixelAspect: Double {
         guard let info else { return 16.0 / 9 }
-        return Double(info.width) * crop.width / (Double(info.height) * crop.height)
+        let rect = crop.pixelRect(width: info.width, height: info.height)
+        return rect.width / rect.height
     }
     var settings: ExportSettings {
         ExportSettings(start: start, end: end, fps: fps, width: width, height: height, crop: crop,
