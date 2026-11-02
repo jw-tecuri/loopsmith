@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import WebKit
-import UniformTypeIdentifiers
 import LoopsmithCore
 
 struct ContentView: View {
@@ -432,9 +431,11 @@ struct AnimationPreview: NSViewRepresentable {
     final class Coordinator { var loadedURL: URL? }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func updateNSView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loadedURL != url, let data = try? Data(contentsOf: url) else { return }
+        guard context.coordinator.loadedURL != url,
+              let source = url.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return }
         context.coordinator.loadedURL = url
-        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "image/png"
-        view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src='data:\(mime);base64,\(data.base64EncodedString())'></body></html>", baseURL: nil)
+        // WebKit reads the image from disk via the base URL; no full-file copy in memory. The
+        // wrapper centers it on a dark background, unlike WebKit's own image document.
+        view.loadHTMLString("<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:#181818;display:flex;align-items:center;justify-content:center;height:100vh'><img style='max-width:100%;max-height:100%;object-fit:contain' src=\"\(source)\"></body></html>", baseURL: url.deletingLastPathComponent())
     }
 }
