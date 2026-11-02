@@ -246,8 +246,7 @@ final class Editor: ObservableObject {
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
-    /// Set Start / Set End: the start of the frame on screen, or the clip end at the end (`VideoInfo.selectionTime`).
-    /// Set Start / Set End: looks up the frame shown, then stores its start. Only the latest lookup counts;
+    /// Set Start / Set End: looks up the frame shown, then stores its start (`VideoInfo.selectionTime`). Only the latest lookup counts;
     /// a new video or a manual Start/End edit cancels it, and Export waits for it (`canExport`).
     func setSelectionEdge(start isStart: Bool) {
         guard let info else { return }
