@@ -23,7 +23,7 @@ public actor AnimationExporter {
         defer { generator.cancelAllCGImageGeneration() }
         func image(_ index: Int) async throws -> CGImage {
             try Task.checkCancellation()
-            return try await generator.image(at: CMTime(seconds: settings.start + settings.sourceOffset(index), preferredTimescale: 60000)).image
+            return try await generator.image(at: CMTime(frameAccurateSeconds: settings.start + settings.sourceOffset(index))).image
         }
         var palette: IndexedPalette?
         if settings.usesPalette {

@@ -171,7 +171,7 @@ final class Editor: ObservableObject {
         guard !loopingBack else { return }
         loopingBack = true
         let target = min(max(0, start), info?.duration ?? 0)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: CMTime(frameAccurateSeconds: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.loopingBack = false
@@ -182,7 +182,7 @@ final class Editor: ObservableObject {
     private func updatePlaybackBoundary() {
         if let boundaryObserver { player.removeTimeObserver(boundaryObserver); self.boundaryObserver = nil }
         guard end.isFinite, end > start, end > 0 else { pause(); return }
-        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(seconds: end, preferredTimescale: 60000))], queue: .main) { [weak self] in
+        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(frameAccurateSeconds: end))], queue: .main) { [weak self] in
             Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
         }
     }
@@ -192,7 +192,7 @@ final class Editor: ObservableObject {
         let target = min(info.duration, max(0, seconds))
         playhead = target
         let id = UUID(); seekID = id
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        player.seek(to: CMTime(frameAccurateSeconds: target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, finished, self.seekID == id else { return }
                 self.playhead = target

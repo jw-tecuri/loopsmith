@@ -1,6 +1,16 @@
 import Foundation
 import AVFoundation
 
+public extension CMTime {
+    /// Media time rounded to the nearest 1/120000 s. `CMTime(seconds:preferredTimescale:)` truncates,
+    /// so a time a hair below a frame boundary (double arithmetic, nanosecond-rounded player times)
+    /// would select the previous frame. Every common frame duration (24, 25, 30, 48, 50, 60, 120 fps
+    /// and their 1000/1001 NTSC variants) is a whole number of 1/120000 s ticks.
+    init(frameAccurateSeconds seconds: Double) {
+        self.init(value: Int64((seconds * 120_000).rounded()), timescale: 120_000)
+    }
+}
+
 public enum LoopsmithError: LocalizedError {
     case invalidVideo, invalidSettings, imageProcessing, encoding
     public var errorDescription: String? {
@@ -29,10 +39,15 @@ public struct VideoInfo: Sendable {
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: size).applying(transform)
-        let fps = try await track.load(.nominalFrameRate)
+        // nominalFrameRate is a Float (23.976 fps reads as 23.976025), which drifts frame numbers on long
+        // clips; prefer the exact frame duration when it agrees with the nominal rate (constant frame rate).
+        let nominal = Double(try await track.load(.nominalFrameRate))
+        let minimumDuration = try await track.load(.minFrameDuration)
+        let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
+        let fps = abs(exact - nominal) <= nominal * 0.001 ? exact : nominal
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: Double(fps))
+                         height: Int(abs(rect.height).rounded()), fps: fps)
     }
 }
 

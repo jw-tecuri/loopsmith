@@ -41,6 +41,11 @@ struct TimingTests {
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
+        // Frame requests land exactly on frame boundaries, even from slightly low times.
+        #expect(CMTime(frameAccurateSeconds: 65.0 / 15).value == 65 * 8000)
+        #expect(CMTime(frameAccurateSeconds: 0.333333333).value == 40_000)
+        #expect((0..<2000).allSatisfy { CMTime(frameAccurateSeconds: Double($0) * 1001 / 24000).value == Int64($0) * 5005 })
+        #expect((0..<2000).allSatisfy { CMTime(frameAccurateSeconds: Double($0) * 1001 / 30000).value == Int64($0) * 4004 })
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))
@@ -111,7 +116,7 @@ struct TimingTests {
                 let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
-                let original = try await generator.image(at: CMTime(seconds: 1.125, preferredTimescale: 60000)).image
+                let original = try await generator.image(at: CMTime(frameAccurateSeconds: 1.125)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
                 var decoded = [UInt8](repeating:0,count:expected.count)
                 #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)

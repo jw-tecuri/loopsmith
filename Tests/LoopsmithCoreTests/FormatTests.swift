@@ -113,7 +113,7 @@ struct FormatTests {
                 generator.appliesPreferredTrackTransform = true
                 generator.requestedTimeToleranceBefore = .zero
                 generator.requestedTimeToleranceAfter = .zero
-                let original = try await generator.image(at: CMTime(seconds: settings.start, preferredTimescale: 60000)).image
+                let original = try await generator.image(at: CMTime(frameAccurateSeconds: settings.start)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))
                 try Data("existing".utf8).write(to: url)
                 try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
@@ -161,6 +161,28 @@ struct FormatTests {
                     #expect(abs(duration-settings.outputDuration) < 0.002)
                 }
             }
+        }
+    }
+
+    @Test func exportStartsOnTheIntendedFrameForSlightlyLowTimes() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        // A Start copied from the player can be a nanosecond below the frame boundary (frame 3 at 10 fps).
+        let settings = ExportSettings(start: 0.299999999, end: 0.8, fps: 10, width: 80, height: 48, crop: Crop(),
+                                      format: .webp, webpLossless: true)
+        let url = folder.appendingPathComponent("boundary.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+        let data = try Data(contentsOf: url)
+        for (output, sourceFrame) in [(0, 3), (2, 5)] {
+            let original = try await generator.image(at: CMTime(value: Int64(sourceFrame), timescale: 10)).image
+            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
+            var decoded = [UInt8](repeating: 0, count: expected.count)
+            #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(output), out.baseAddress, out.count) } } == 1)
+            #expect(decoded == expected, "output \(output) should be source frame \(sourceFrame)")
         }
     }
 
