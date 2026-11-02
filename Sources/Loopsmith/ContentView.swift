@@ -93,7 +93,6 @@ struct ContentView: View {
         .alert("Loopsmith", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
-        .onChange(of: model.exportSerial) { _, _ in openWindow(id: ExportPreviewWindow.id) }
     }
     @ViewBuilder var preview: some View {
         if let info = model.info {

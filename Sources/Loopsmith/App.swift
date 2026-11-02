@@ -48,6 +48,8 @@ private struct EditorWindow: View {
             .onAppear {
                 AppDelegate.applyIdentity()
                 appDelegate.editor = model
+                // Stored so a finished export can open its preview even after this window closed.
+                model.openPreview = { openWindow(id: ExportPreviewWindow.id) }
                 // Keep the scene action available after the last window closes.
                 appDelegate.showEditor = { openWindow(id: "editor") }
             }
@@ -142,9 +144,11 @@ final class Editor: ObservableObject {
     @Published var error: String?
     @Published var exported: URL?
     @Published var exportedFormat: OutputFormat = .gif
-    /// Increments after each successful export; opens the preview window and reloads it (even when
-    /// the same path is exported again).
+    /// Increments after each successful export, giving the preview a fresh view (even when the same
+    /// path is exported again).
     @Published var exportSerial = 0
+    /// Opens the Export Preview window; set by the editor window, called when an export finishes.
+    var openPreview: (() -> Void)?
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
     @Published var optimizePalette = true
@@ -327,7 +331,8 @@ final class Editor: ObservableObject {
                     Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
                 }
                 // The selection starts at the first frame; an empty edit before it would export as a held frame.
-                start = loaded.firstFrameTime; end = loaded.duration; playhead = loaded.firstFrameTime
+                start = loaded.firstFrameTime; end = loaded.duration
+                seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
                 fps = min(15, max(1, Int(sourceFPS.rounded())))
@@ -382,6 +387,7 @@ final class Editor: ObservableObject {
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 exportStatus = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
                 exportSerial += 1
+                openPreview?()
             } catch is CancellationError { exportStatus = "Export cancelled." }
             catch { self.error = error.localizedDescription; exportStatus = "Export failed." }
             exporting = false; exportTask = nil
