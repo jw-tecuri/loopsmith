@@ -40,10 +40,10 @@ public struct VideoInfo: Sendable {
     }
     /// The selection time for the frame on screen at `seconds`: that frame's actual presentation time,
     /// looked up in the file (no frame-rate grid is assumed, so variable-rate footage and dropped frames
-    /// work too). Start then includes that frame and End excludes it. At the clip end, the clip end, so a
-    /// selection can include the last frame.
-    public func selectionTime(at seconds: Double) async -> Double {
-        if seconds >= duration - Self.timeTolerance { return duration }
+    /// work too). Start then includes that frame and End excludes it. For an End at the clip end, the clip
+    /// end, so a selection can include the last frame (a Start there gets the last frame's start).
+    public func selectionTime(at seconds: Double, forEnd: Bool) async -> Double {
+        if forEnd && seconds >= duration - Self.timeTolerance { return duration }
         let fallback = min(duration, max(firstFrameTime, seconds))
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.requestedTimeToleranceBefore = .zero

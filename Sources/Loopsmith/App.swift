@@ -163,6 +163,8 @@ final class Editor: ObservableObject {
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
     var exportTask: Task<Void, Never>?
+    private var selectionLookup: Task<Void, Never>?
+    @Published private(set) var lookingUpFrame = false
     private var importTask: Task<Void, Never>?
     private var importID = UUID()
     init() {
@@ -174,6 +176,11 @@ final class Editor: ObservableObject {
                 guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite,
                       self.playing || time != self.aimedTime else { return }
                 self.playhead = time.seconds
+                // The paused player never rests in an empty edit before the first frame (a backward step
+                // can land there); no frame-rate grid is needed to tell.
+                if !self.playing, let info = self.info, time.seconds < info.firstFrameTime - VideoInfo.timeTolerance {
+                    self.seek(info.firstFrameTime)
+                }
                 if self.playing && time.seconds >= self.end - 0.005 { self.restartSelection() }
             }
         }
@@ -233,19 +240,29 @@ final class Editor: ObservableObject {
             editor.interpretKeyEvents([event])
             return
         }
-        guard !busy, info != nil, let item = player.currentItem else { return }
-        // Nothing before the first frame is selectable. Stepping back anywhere inside frame 1 would snap
-        // into an empty edit before it (a blank picture), so the guard is on the frame, not the instant.
-        if direction < 0 && currentFrame <= 1 { return }
+        guard !busy, let item = player.currentItem else { return }
         pause()
         seekID = UUID(); seeking = false; aimedTime = nil // a step supersedes a pending seek; the observer tracks it
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
     /// Set Start / Set End: the start of the frame on screen, or the clip end at the end (`VideoInfo.selectionTime`).
-    func selectionTimeAtPlayhead() async -> Double {
-        guard let info else { return playhead }
-        return await info.selectionTime(at: playhead)
+    /// Set Start / Set End: looks up the frame shown, then stores its start. Only the latest lookup counts;
+    /// a new video or a manual Start/End edit cancels it, and Export waits for it (`canExport`).
+    func setSelectionEdge(start isStart: Bool) {
+        guard let info else { return }
+        cancelSelectionLookup()
+        let time = playhead, id = importID
+        lookingUpFrame = true
+        selectionLookup = Task { [self] in
+            let value = await info.selectionTime(at: time, forEnd: !isStart)
+            guard !Task.isCancelled, importID == id else { return }
+            if isStart { start = value } else { end = value }
+            lookingUpFrame = false
+        }
+    }
+    func cancelSelectionLookup() {
+        selectionLookup?.cancel(); selectionLookup = nil; lookingUpFrame = false
     }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
@@ -319,7 +336,7 @@ final class Editor: ObservableObject {
         guard let info else { return false }
         return (try? settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)) != nil
     }
-    var canExport: Bool { settingsAreValid && !busy }
+    var canExport: Bool { settingsAreValid && !busy && !lookingUpFrame }
     func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
@@ -332,7 +349,7 @@ final class Editor: ObservableObject {
     }
     func load(_ url: URL) {
         guard !exporting else { return }
-        pause(); loading = true; status = "Reading video…"
+        pause(); cancelSelectionLookup(); loading = true; status = "Reading video…"
         importTask?.cancel()
         let id = UUID(); importID = id
         importTask = Task { [self] in

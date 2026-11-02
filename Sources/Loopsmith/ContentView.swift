@@ -123,7 +123,7 @@ struct ContentView: View {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
             seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
-            Button { Task { value.wrappedValue = await model.selectionTimeAtPlayhead() } } label: {
+            Button { model.setSelectionEdge(start: name == "Start") } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
@@ -354,6 +354,7 @@ struct ContentView: View {
         let style = Self.secondsStyle
         let value = Binding(get: { value.wrappedValue }, set: { new in
             guard new != (try? style.parseStrategy.parse(style.format(value.wrappedValue))) else { return }
+            model.cancelSelectionLookup() // a typed time wins over a pending Set Start / Set End
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
         })
         return TextField(label, value: value, format: style)
