@@ -34,6 +34,12 @@ struct TimingTests {
         let reason = try #require(reversed.problem(duration: 10))
         #expect(reason.hasPrefix("Set End after Start"))
         #expect(throws: LoopsmithError.invalidSettings(reason)) { try reversed.validate(duration: 10) }
+        // A negative Start is rejected even within the rounding tolerance; it would time the export from
+        // before the first frame while its requests are clamped to it.
+        var negative = reversed; negative.start = -0.001
+        #expect(negative.problem(duration: 10)?.hasPrefix("Set End after Start") == true)
+        negative.start = 0
+        #expect(negative.problem(duration: 10) == nil)
         var tooMany = reversed; tooMany.start = 0; tooMany.fps = 50; tooMany.loopType = .palindrome
         tooMany.end = 200
         #expect(tooMany.problem(duration: 200)?.contains("output frames") == true)
@@ -97,31 +103,28 @@ struct TimingTests {
         #expect(fast.sourceFrameCount == 100 && fast.frameDelay(sourceIndex: 99) >= 0.0249)
         // At low output rates the threshold is still only 20 ms: a 2.033 s selection at 1 fps keeps its third frame.
         #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
-        // Times land on the track's own ticks, even from slightly low values.
-        func info(_ timescale: CMTimeScale) -> VideoInfo {
-            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: timescale, firstFrameTime: 0)
-        }
-        #expect(info(15360).time(65.0 / 15).value == 66560) // CMTime(seconds:) truncates this to the previous tick
-        #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
-        #expect(info(1000).time(2.0 / 30).value == 67)       // frame 2 of a 30 fps clip with millisecond frame times
-        #expect(info(30000).time(0.333333333).value == 10000)
-        let clip = info(30000)
+        // Requests use a nanosecond clock and round to the nearest nanosecond, even from slightly low values.
+        let clip = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0)
+        #expect(clip.time(65.0 / 15).value == 4_333_333_333) // CMTime(seconds:) truncates this to the previous tick
+        #expect(clip.time(0.041711112).value == 41_711_112)  // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
         #expect(clip.frameCount == 300 && clip.frameIndex(at: 0.333333333) == 10)
         // Frame requests aim 2 ms late so a rounded-down time still selects its frame, but stay inside the clip.
-        #expect(info(1000).frameTime(0.0997).value == 102)
-        #expect(info(1000).frameTime(9.997).value == 9998)
-        #expect(info(1000).frameTime(9.9995).value == 9999 && info(1000).frameTime(10).value == 9999)
+        func seconds(_ time: CMTime) -> Double { time.seconds }
+        #expect(abs(seconds(clip.frameTime(0.0997)) - 0.1017) < 1e-9)
+        #expect(abs(seconds(clip.frameTime(9.997)) - 9.998) < 1e-9)
+        #expect(abs(seconds(clip.frameTime(9.9995)) - 9.9995) < 1e-9)
+        #expect(seconds(clip.frameTime(10)) < 10 - VideoInfo.roundingSlack + 1e-9 && seconds(clip.frameTime(10)) > 9.999)
         // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
-        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, timescale: 90000, firstFrameTime: 0.0232)
-        #expect(late.frameTime(0).value == 2088 && late.frameTime(1).value == 90180)
+        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0.0232)
+        #expect(abs(seconds(late.frameTime(0)) - 0.0232) < 1e-8 && abs(seconds(late.frameTime(1)) - 1.002) < 1e-8)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
-        #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)
-        // Samples closer than one tick: 0.09967 s rounds to tick 100, the frame at End, so the bound is applied
-        // after rounding. A limit a nanosecond off a tick is still treated as that tick.
-        let subTick = ExportSettings(start: 0.099, end: 0.1, fps: 15, width: 1, height: 1, crop: Crop(),
-                                     manualFrameCount: 3, manualFrameDelayMS: 100)
-        #expect((0..<3).map { info(1000).frameTime(subTick.start + subTick.sourceOffset($0), before: subTick.end).value } == [99, 99, 99])
-        #expect(info(1000).frameTime(0.0999, before: 0.1 + 1e-9).value == 99 && info(1000).frameTime(0.0999, before: 0.1 - 1e-9).value == 99)
+        #expect(seconds(clip.frameTime(1 - 1.0 / 600, before: 1)) < 1)
+        // Samples a third of a millisecond apart just before End stay before it, also when End is reported a
+        // nanosecond off a frame boundary.
+        let dense = ExportSettings(start: 0.099, end: 0.1, fps: 15, width: 1, height: 1, crop: Crop(),
+                                   manualFrameCount: 3, manualFrameDelayMS: 100)
+        #expect((0..<3).allSatisfy { seconds(clip.frameTime(dense.start + dense.sourceOffset($0), before: dense.end)) < 0.1 - VideoInfo.roundingSlack / 2 })
+        #expect(seconds(clip.frameTime(0.0999, before: 0.1 + 1e-9)) < 0.1 && seconds(clip.frameTime(0.0999, before: 0.1 - 1e-9)) < 0.1)
         // ImageIO drops the GIF loop extension above 32,767 plays, so Automatic GIF rejects those totals.
         var looping = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: Crop(), colorMode: .automatic,
                                      loopCount: ExportSettings.maximumAutomaticGIFLoopCount)

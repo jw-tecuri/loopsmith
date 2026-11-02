@@ -33,7 +33,8 @@ struct FormatTests {
     @Test func orderedDitherOffsetsAreZeroMeanAndSymmetric() {
         let offsets = IndexedPalette.orderedOffsets
         #expect(offsets.count == 64)
-        #expect(offsets.reduce(0, +) == 0)
+        let total: Int = offsets.reduce(0, +)
+        #expect(total == 0)
         #expect(offsets.min() == -16 && offsets.max() == 16)
         #expect(Set(offsets.map(abs)).count == 17) // 0...16
     }
@@ -56,7 +57,8 @@ struct FormatTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let width = 320, height = 160
         for colors in [16,32,64,128,256] {
-            let palette = (0..<colors).flatMap { [UInt8($0), UInt8(255-$0), UInt8($0/2)] }
+            // Explicit types: older compilers (Swift 6.0 on macOS 14) time out inferring this closure.
+            let palette: [UInt8] = (0..<colors).flatMap { (color: Int) -> [UInt8] in [UInt8(color), UInt8(255 - color), UInt8(color / 2)] }
             var state: UInt32 = 42
             let indices: [UInt8] = (0..<(width*height)).map { _ in
                 state = state &* 1664525 &+ 1013904223
@@ -193,7 +195,6 @@ struct FormatTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         func ticks(_ frame: Int) -> CMTime { CMTime(value: Int64((Double(frame) / rate * Double(timescale)).rounded()), timescale: timescale) }
         let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: timescale, frameTime: ticks))
-        #expect(info.timescale == timescale)
         #expect(abs(info.fps - rate) < rateTolerance, "fps \(info.fps)")
         // `start` is a player-reported (nanosecond-rounded) frame time, so the export starts on that frame.
         let first = Int((start * rate).rounded())
@@ -234,6 +235,46 @@ struct FormatTests {
         var decoded = [UInt8](repeating: 0, count: expected.count)
         #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, 0, out.baseAddress, out.count) } } == 1)
         #expect(decoded == expected)
+    }
+
+    @Test func framesPresentedBetweenTrackTicksAreFoundAndExported() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A 1,000 Hz track in a 600 Hz movie behind a 1/600 s empty edit: frame k is presented at
+        // k/10 + 1/600 s, between two track ticks, so requests rounded to track ticks found frame k - 1.
+        let movie = AVMutableMovie(url: try await helper.fixture(in: folder, timescale: 1000))
+        movie.timescale = 600
+        let lead = CMTime(value: 1, timescale: 600)
+        try #require(movie.tracks(withMediaType: .video).first).insertEmptyTimeRange(CMTimeRange(start: .zero, duration: lead))
+        let url = folder.appendingPathComponent("offset.mov")
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+        let info = try await VideoInfo.load(url)
+        #expect(abs(info.firstFrameTime - lead.seconds) < 1e-9)
+        func frameStart(_ frame: Int) -> Double { Double(frame) / 10 + lead.seconds }
+        for frame in 1...5 {
+            // Exactly as stored, and a nanosecond low as AVPlayer can report it.
+            #expect(abs(await info.selectionTime(showing: frameStart(frame), forEnd: false) - frameStart(frame)) < 1e-6)
+            #expect(abs(await info.selectionTime(showing: frameStart(frame) - 4e-10, forEnd: false) - frameStart(frame)) < 1e-6)
+        }
+        // Export sampling: one sample inside frame 1 just before End, and a selection starting exactly at frame 2.
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
+        let cases = [(ExportSettings(start: 0.10175, end: 0.1018, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp,
+                                     webpLossless: true, manualFrameCount: 1, manualFrameDelayMS: 100), [1]),
+                     (ExportSettings(start: frameStart(2), end: frameStart(5), fps: 10, width: 80, height: 48, crop: Crop(),
+                                     format: .webp, webpLossless: true), [2, 3, 4])]
+        for (index, (settings, frames)) in cases.enumerated() {
+            let output = folder.appendingPathComponent("offset-\(index).webp")
+            try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
+            let data = try Data(contentsOf: output)
+            #expect(settings.frameCount == frames.count)
+            for (position, frame) in frames.enumerated() {
+                let original = try await generator.image(at: info.time(frameStart(frame) + 0.05)).image
+                let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
+                var decoded = [UInt8](repeating: 0, count: expected.count)
+                #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(position), out.baseAddress, out.count) } } == 1)
+                #expect(decoded == expected, "case \(index): output \(position) should be source frame \(frame)")
+            }
+        }
     }
 
     @Test func undecodableVideoIsRejectedAtImport() async throws {

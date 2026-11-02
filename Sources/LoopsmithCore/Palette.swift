@@ -112,10 +112,11 @@ struct IndexedPalette {
     }
     /// Bayer 8×8 threshold map (fixed in canvas space to avoid temporal shimmer) as signed offsets
     /// of about ±16 levels, centered on zero so Ordered dithering does not shift average brightness.
-    static let orderedOffsets: [Int] = [
+    static let orderedOffsets: [Int] = bayer.map { (level: Int) -> Int in Int(((Double(level) - 31.5) / 2).rounded()) }
+    private static let bayer: [Int] = [
         0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,
         2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21
-    ].map { Int(((Double($0) - 31.5) / 2).rounded()) }
+    ]
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)

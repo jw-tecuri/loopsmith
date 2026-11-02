@@ -6,7 +6,8 @@ import ImageIO
 struct IndexedAPNGTests {
     struct Chunk { let type: String; let payload: Data }
     func chunks(_ data: Data) throws -> [Chunk] {
-        #expect(Array(data.prefix(8)) == [137,80,78,71,13,10,26,10])
+        let pngSignature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
+        #expect(Array(data.prefix(8)) == pngSignature)
         var offset = 8, chunks = [Chunk]()
         while offset+12 <= data.count {
             let length = data[offset..<offset+4].reduce(0) { $0*256+Int($1) }

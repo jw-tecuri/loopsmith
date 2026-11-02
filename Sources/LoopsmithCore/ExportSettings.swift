@@ -178,7 +178,8 @@ public struct ExportSettings: Sendable {
     /// `firstFrameTime`: a Start before the video's first frame would export that frame, frozen, for the lead-in.
     public func problem(duration: Double, firstFrameTime: Double = 0, memoryLimit: Int = ExportSettings.imageIOMemoryLimit) -> String? {
         let first = max(0, firstFrameTime)
-        guard start.isFinite, end.isFinite, start >= first - VideoInfo.timeTolerance, end > start, end <= duration + 0.001 else {
+        // The tolerance admits a Start rounded just below a first frame after 0, never a negative one.
+        guard start.isFinite, end.isFinite, start >= max(0, first - VideoInfo.timeTolerance), end > start, end <= duration + 0.001 else {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
             return "Set End after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }

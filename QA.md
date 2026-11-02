@@ -6,14 +6,15 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (40 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
-| — | GitHub `macos-14` and `macos-latest` runners | 14 and current | newest installed Xcode | Automated tests and build through `.github/workflows/test.yml`; not run yet (the workflow has not been pushed) |
+| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (41 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
+| 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: the first run failed to compile one test expression (fixed since); not yet passing |
+| 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
-macOS 14 is the declared minimum, but nothing has run on it yet. ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
+macOS 14 is the declared minimum; until the CI workflow passes there, behavior on it is unverified. ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
 
 ## Automated
 
-`bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, lead-ins, sub-tick sample spacing, crop geometry, palettes and dithering, cancellation (including during ImageIO's finalization), validation reasons and the ImageIO memory limit, and the editor model without a window (import supersession, undecodable files, linked output size, Set Start/End lookups).
+`bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, frames presented between track ticks (a movie clock and edit-list offset independent of the track clock), lead-ins, sub-millisecond sample spacing, crop geometry, palettes and dithering, cancellation while frames are added (including after ImageIO has started writing its scratch file; cancelling during ImageIO's finalization is manual check 12), validation reasons and the ImageIO memory limit, and the editor model without a window (import supersession, undecodable files, linked output size, Set Start/End lookups).
 
 ## Manual checks
 
@@ -235,3 +236,11 @@ Fixed the findings of an outside review. Each fix has a test and all 40 tests pa
 - **Test fixtures:** the fixture writer fails fast, with a deadline and status checks, instead of possibly waiting forever.
 - **Build and CI:** `build-app.sh` builds into a staging bundle and replaces the app only after the signature verifies; a forced failure left the previous app intact. A CI workflow covers macOS 14 and the latest macOS.
 - **Docs:** the README documents the opaque 8-bit sRGB conversion behind "lossless" export, and this checklist replaces reading the history for current checks.
+
+## Third review — 2026-11-02
+
+- **Frames between track ticks:** frame requests and Set Start/End lookups now use a nanosecond clock instead of the track's own ticks. The movie timeline can offset frames by a fraction of a tick: with a 600 Hz movie clock, a 1,000 Hz track and a 1/600 s lead-in, every lookup found the previous frame, and a sample at 0.10175 s with End 0.1018 s was clamped to 0.101 s. A fixture built with `AVMutableMovie` covers lookups and export sampling, and fails on the previous code.
+- **Negative Start:** a Start below 0 is rejected again; the rounding tolerance applies only below a first frame after 0. This was a regression from the second review.
+- **App handoff:** `build-app.sh` builds in a unique staging folder and swaps the app in with two renames, putting the previous app back if the move fails or the build is interrupted. Both cases were forced, and the previous app was intact each time.
+- **QA wording:** the automated tests cancel while frames are being added, not during ImageIO's finalization, and the coverage above now says so.
+- **CI:** the first CI run failed on both runners because older compilers could not type-check one test expression in time; it now has explicit types.
