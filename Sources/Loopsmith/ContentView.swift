@@ -119,11 +119,12 @@ struct ContentView: View {
         }
     }
     func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
-        HStack(spacing: 5) {
+        let edge: Editor.SelectionEdge = name == "Start" ? .start : .end
+        return HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
-            seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
-            Button { model.setSelectionEdge(start: name == "Start") } label: {
+            seconds(value, edge: edge, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
+            Button { model.setSelectionEdge(edge) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
@@ -348,13 +349,13 @@ struct ContentView: View {
         }
     }
     static let secondsStyle = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3)).grouping(.never)
-    func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
+    func seconds(_ value: Binding<Double>, edge: Editor.SelectionEdge, in range: ClosedRange<Double>, label: String) -> some View {
         // Focus changes send back the displayed value; ignoring exactly that value (same style, so the
         // same tie rounding) keeps frame-exact times from Set Start / Set End intact.
         let style = Self.secondsStyle
         let value = Binding(get: { value.wrappedValue }, set: { new in
             guard new != (try? style.parseStrategy.parse(style.format(value.wrappedValue))) else { return }
-            model.cancelSelectionLookup() // a typed time wins over a pending Set Start / Set End
+            model.cancelSelectionLookup(edge) // a typed time wins over a pending Set Start / Set End for this edge
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
         })
         return TextField(label, value: value, format: style)

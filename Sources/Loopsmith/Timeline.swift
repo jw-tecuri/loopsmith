@@ -9,8 +9,8 @@ struct Timeline: NSViewRepresentable {
         view.firstFrameTime = model.info?.firstFrameTime ?? 0
         view.start = model.start; view.end = model.end; view.playhead = model.playhead
         view.onSeek = { model.seek($0) }
-        view.onStart = { model.pause(); model.cancelSelectionLookup(); model.start = $0 }
-        view.onEnd = { model.pause(); model.cancelSelectionLookup(); model.end = $0 }
+        view.onStart = { model.pause(); model.cancelSelectionLookup(.start); model.start = $0 }
+        view.onEnd = { model.pause(); model.cancelSelectionLookup(.end); model.end = $0 }
         view.enabled = context.environment.isEnabled
         view.setAccessibilityValue(String(format: "%.2f seconds; selection %.2f to %.2f", model.playhead, model.start, model.end))
         view.needsDisplay = true

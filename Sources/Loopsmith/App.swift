@@ -163,8 +163,8 @@ final class Editor: ObservableObject {
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
     var exportTask: Task<Void, Never>?
-    private var selectionLookup: Task<Void, Never>?
-    @Published private(set) var lookingUpFrame = false
+    private var selectionLookups: [SelectionEdge: Task<Void, Never>] = [:]
+    @Published private(set) var pendingLookups: Set<SelectionEdge> = []
     private var importTask: Task<Void, Never>?
     private var importID = UUID()
     init() {
@@ -246,22 +246,27 @@ final class Editor: ObservableObject {
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
-    /// Set Start / Set End: looks up the frame shown, then stores its start (`VideoInfo.selectionTime`). Only the latest lookup counts;
-    /// a new video or a manual Start/End edit cancels it, and Export waits for it (`canExport`).
-    func setSelectionEdge(start isStart: Bool) {
+    enum SelectionEdge { case start, end }
+    /// Set Start / Set End: looks up the frame shown, then stores its start (`VideoInfo.selectionTime`).
+    /// Each edge has its own lookup: a newer press, typed time or marker drag for that edge replaces it,
+    /// loading a video cancels both, and Export waits for both (`canExport`).
+    func setSelectionEdge(_ edge: SelectionEdge) {
         guard let info else { return }
-        cancelSelectionLookup()
-        let time = playhead, id = importID
-        lookingUpFrame = true
-        selectionLookup = Task { [self] in
-            let value = await info.selectionTime(at: time, forEnd: !isStart)
-            guard !Task.isCancelled, importID == id else { return }
-            if isStart { start = value } else { end = value }
-            lookingUpFrame = false
+        cancelSelectionLookup(edge)
+        let time = playhead
+        pendingLookups.insert(edge)
+        selectionLookups[edge] = Task { [self] in
+            let value = await info.selectionTime(at: time, forEnd: edge == .end)
+            guard !Task.isCancelled else { return }
+            if edge == .start { start = value } else { end = value }
+            selectionLookups[edge] = nil; pendingLookups.remove(edge)
         }
     }
-    func cancelSelectionLookup() {
-        selectionLookup?.cancel(); selectionLookup = nil; lookingUpFrame = false
+    /// Cancels the pending lookup for `edge`, or for both edges.
+    func cancelSelectionLookup(_ edge: SelectionEdge? = nil) {
+        for edge in edge.map({ [$0] }) ?? [.start, .end] {
+            selectionLookups[edge]?.cancel(); selectionLookups[edge] = nil; pendingLookups.remove(edge)
+        }
     }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
@@ -335,7 +340,7 @@ final class Editor: ObservableObject {
         guard let info else { return false }
         return (try? settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)) != nil
     }
-    var canExport: Bool { settingsAreValid && !busy && !lookingUpFrame }
+    var canExport: Bool { settingsAreValid && !busy && pendingLookups.isEmpty }
     func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
