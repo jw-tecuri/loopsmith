@@ -70,6 +70,12 @@ struct TimingTests {
         #expect(throws: LoopsmithError.self) { try looping.validate(duration: 1) }
         looping.colorMode = .custom
         try looping.validate(duration: 1)
+        #expect(looping.allowedLoopCounts == ExportSettings.loopCountRange)
+        // A Start inside an empty edit before the first frame is rejected; at the first frame it is fine.
+        looping.start = 0
+        #expect(throws: LoopsmithError.self) { try looping.validate(duration: 1, firstFrameTime: 0.1) }
+        looping.start = 0.1
+        try looping.validate(duration: 1, firstFrameTime: 0.1)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))

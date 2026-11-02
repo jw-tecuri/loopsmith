@@ -10,7 +10,7 @@ public actor AnimationExporter {
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
     public func export(info: VideoInfo, settings: ExportSettings, to url: URL,
                        progress: @Sendable (Double) async -> Void) async throws {
-        try settings.validate(duration: info.duration)
+        try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
         do { try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false) }
         catch { throw LoopsmithError.encoding }

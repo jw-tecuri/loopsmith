@@ -226,7 +226,12 @@ struct FormatTests {
         // The session starts at 0 but the first frame at 0.1 s, so the track begins with an empty edit.
         let info = try await VideoInfo.load(helper.fixture(in: folder) { CMTime(value: Int64($0) + 1, timescale: 10) })
         #expect(abs(info.firstFrameTime - 0.1) < 0.001)
-        let settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp, webpLossless: true)
+        // A Start inside the empty edit would export the first frame frozen, so it is rejected; the default
+        // selection starts at the first frame.
+        var inLeadIn = ExportSettings(start: 0, end: 0.6, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp, webpLossless: true)
+        #expect(throws: LoopsmithError.self) { try inLeadIn.validate(duration: info.duration, firstFrameTime: info.firstFrameTime) }
+        inLeadIn.start = info.firstFrameTime
+        let settings = inLeadIn
         let url = folder.appendingPathComponent("late.webp")
         try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))

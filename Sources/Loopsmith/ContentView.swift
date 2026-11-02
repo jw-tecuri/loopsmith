@@ -121,7 +121,7 @@ struct ContentView: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
-            seconds(value, in: 0...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
+            seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
             Button { value.wrappedValue = model.playhead } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
@@ -254,11 +254,10 @@ struct ContentView: View {
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                let automaticGIF = model.format == .gif && model.colorMode == .automatic
-                integerControl("Loop count", value: $model.loopCount,
-                               range: automaticGIF ? 0...ExportSettings.maximumAutomaticGIFLoopCount : ExportSettings.loopCountRange)
+                let loopCounts = model.settings.allowedLoopCounts
+                integerControl("Loop count", value: $model.loopCount, range: loopCounts)
                     .help("0 = forever; 1 = play once; 2 or more = total number of plays. Automatic GIF supports up to \(ExportSettings.maximumAutomaticGIFLoopCount.formatted()) plays.")
-                note(automaticGIF && model.loopCount > ExportSettings.maximumAutomaticGIFLoopCount
+                note(!loopCounts.contains(model.loopCount)
                      ? "Automatic GIF supports up to \(ExportSettings.maximumAutomaticGIFLoopCount.formatted()) plays"
                      : model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
                 integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: ExportSettings.loopDelayRangeMS)
@@ -278,7 +277,7 @@ struct ContentView: View {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
                 } else if model.info != nil {
-                    Text("Check timing, dimensions, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
+                    Text("Check timing, dimensions, loop count, and frame count (up to \(ExportSettings.maximumFrameCount.formatted()) output frames; APNG frames up to \(ExportSettings.maximumAPNGFrameDelay.formatted()) s each).")
                         .font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 Divider()

@@ -6,6 +6,7 @@ struct Timeline: NSViewRepresentable {
     func makeNSView(context: Context) -> TimelineView { TimelineView() }
     func updateNSView(_ view: TimelineView, context: Context) {
         view.duration = model.info?.duration ?? 1
+        view.firstFrameTime = model.info?.firstFrameTime ?? 0
         view.start = model.start; view.end = model.end; view.playhead = model.playhead
         view.onSeek = { model.seek($0) }
         view.onStart = { model.pause(); model.start = $0 }
@@ -19,6 +20,8 @@ struct Timeline: NSViewRepresentable {
 final class TimelineView: NSView {
     var enabled = true
     var duration = 1.0, start = 0.0, end = 1.0, playhead = 0.0
+    /// Start cannot precede the first frame (an empty edit before it would export as a held frame).
+    var firstFrameTime = 0.0
     var onSeek: (Double) -> Void = { _ in }
     var onStart: (Double) -> Void = { _ in }
     var onEnd: (Double) -> Void = { _ in }
@@ -68,7 +71,7 @@ final class TimelineView: NSView {
         let time = min(duration, max(0, (point.x - 10) / trackWidth * duration))
         let minimum = min(0.02, duration)
         switch drag {
-        case .start: onStart(min(max(0, end - minimum), time))
+        case .start: onStart(max(firstFrameTime, min(max(0, end - minimum), time)))
         case .end: onEnd(max(min(duration, start + minimum), time))
         case .playhead: onSeek(time)
         }

@@ -209,7 +209,7 @@ final class Editor: ObservableObject {
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
         pause()
-        let target = min(info.duration, max(0, seconds))
+        let target = min(info.duration, max(info.firstFrameTime, seconds))
         playhead = target
         let id = UUID(); seekID = id; seeking = true
         player.seek(to: info.frameTime(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
@@ -304,7 +304,7 @@ final class Editor: ObservableObject {
     }
     var settingsAreValid: Bool {
         guard let info else { return false }
-        return (try? settings.validate(duration: info.duration)) != nil
+        return (try? settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)) != nil
     }
     var canExport: Bool { settingsAreValid && !busy }
     func open() {

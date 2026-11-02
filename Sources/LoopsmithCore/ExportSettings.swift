@@ -138,14 +138,19 @@ public struct ExportSettings: Sendable {
     public var outputDuration: Double {
         frameIndices.enumerated().reduce(0) { $0 + outputDelay(outputIndex: $1.offset, sourceIndex: $1.element) }
     }
-    public func validate(duration: Double) throws {
-        guard start.isFinite, end.isFinite, start >= 0, end > start, end <= duration + 0.001,
+    /// Loop counts this format and mode can store; Automatic GIF is limited by ImageIO.
+    public var allowedLoopCounts: ClosedRange<Int> {
+        format == .gif && colorMode == .automatic ? 0...Self.maximumAutomaticGIFLoopCount : Self.loopCountRange
+    }
+    /// `firstFrameTime`: a Start before the video's first frame would export that frame, frozen, for the lead-in.
+    public func validate(duration: Double, firstFrameTime: Double = 0) throws {
+        guard start.isFinite, end.isFinite, start >= max(0, firstFrameTime - VideoInfo.timeTolerance), end > start,
+              end <= duration + 0.001,
               Self.fpsRange.contains(fps), (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height),
               crop.isValid, (manualFrameCount ?? 1) >= 1,
               (manualFrameDelayMS.map { Self.frameDelayRangeMS.contains($0) } ?? true),
               (manualFrameCount == nil) == (manualFrameDelayMS == nil),
-              Self.loopCountRange.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
-              (format != .gif || colorMode != .automatic || loopCount <= Self.maximumAutomaticGIFLoopCount),
+              allowedLoopCounts.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
               Self.speedPercentRange.contains(speedPercent),
               frameCount <= Self.maximumFrameCount, Self.colorChoices.contains(colors),
               webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality),
