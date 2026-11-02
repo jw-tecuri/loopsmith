@@ -110,16 +110,20 @@ struct IndexedPalette {
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw LoopsmithError.imageProcessing }
         return image
     }
+    /// Bayer 8×8 threshold map (fixed in canvas space to avoid temporal shimmer) as signed offsets
+    /// of about ±16 levels, centered on zero so Ordered dithering does not shift average brightness.
+    static let orderedOffsets: [Int] = [
+        0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,
+        2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21
+    ].map { Int(((Double($0) - 31.5) / 2).rounded()) }
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
-        // Bayer 8×8 threshold map; fixed in canvas space to avoid temporal shimmer.
-        let bayer = [0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,
-                     2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21]
+        let offsets = Self.orderedOffsets
         var result = [UInt8](repeating: 0, count: rgba.count/4)
         for pixel in result.indices {
-            let delta = dither == .ordered ? (bayer[((pixel/width)&7)*8 + ((pixel%width)&7)]-32)/2 : 0
+            let delta = dither == .ordered ? offsets[((pixel/width)&7)*8 + ((pixel%width)&7)] : 0
             let r = max(0,min(255,Int(rgba[pixel*4])+delta)) >> 3
             let g = max(0,min(255,Int(rgba[pixel*4+1])+delta)) >> 3
             let b = max(0,min(255,Int(rgba[pixel*4+2])+delta)) >> 3

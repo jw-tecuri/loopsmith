@@ -243,8 +243,9 @@ struct ContentView: View {
                         TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
                                   format: .number.precision(.fractionLength(0...2)).grouping(.never))
                             .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
-                        // Disabled stepper keeps this row aligned with the other timing rows.
+                        // Hidden stepper only reserves its width, keeping this row aligned with the other timing rows.
                         Stepper("Frames per second", value: .constant(model.fps), in: ExportSettings.fpsRange).labelsHidden().fixedSize()
+                            .hidden().accessibilityHidden(true)
                     }.disabled(true)
                         .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
                 }

@@ -77,6 +77,6 @@ struct IndexedAPNGTests {
         }
         do { try await task.value; Issue.record("Expected cancellation") } catch is CancellationError {}
         #expect(try Data(contentsOf:url) == original)
-        #expect(try !FileManager.default.contentsOfDirectory(atPath:folder.path).contains { $0.hasPrefix(".loopsmith-") })
+        #expect(try !FileManager.default.contentsOfDirectory(atPath:folder.path).contains { $0.contains("loopsmith") })
     }
 }

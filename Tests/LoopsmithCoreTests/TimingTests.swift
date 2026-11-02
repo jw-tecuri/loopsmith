@@ -1,7 +1,7 @@
 import Testing
 import AVFoundation
 import ImageIO
-import CWebP
+import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {

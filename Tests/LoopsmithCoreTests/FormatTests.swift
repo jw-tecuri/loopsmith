@@ -1,7 +1,7 @@
 import Testing
 import AVFoundation
 import ImageIO
-import CWebP
+import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct FormatTests {
@@ -28,6 +28,14 @@ struct FormatTests {
             }
         }
         #expect(outputs[0] != outputs[1])
+    }
+
+    @Test func orderedDitherOffsetsAreZeroMeanAndSymmetric() {
+        let offsets = IndexedPalette.orderedOffsets
+        #expect(offsets.count == 64)
+        #expect(offsets.reduce(0, +) == 0)
+        #expect(offsets.min() == -16 && offsets.max() == 16)
+        #expect(Set(offsets.map(abs)).count == 17) // 0...16
     }
 
     @Test func orderedDitherPatternIsCanvasAlignedForAnyWidth() {
@@ -160,18 +168,19 @@ struct FormatTests {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
-        for format in [OutputFormat.webp, .apng] {
+        // Cancel after ImageIO has started writing, too: its scratch files must not be left behind.
+        for (format, cancelAt) in [(OutputFormat.webp, 0.0), (.apng, 0.0), (.apng, 0.5), (.gif, 0.5)] {
             let url = folder.appendingPathComponent("keep.\(format.fileExtension)")
             let original = Data("keep me".utf8); try original.write(to: url)
             let task = Task {
-                try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
-                    width: 40, height: 24, crop: Crop(), format: format), to: url) { _ in
-                    withUnsafeCurrentTask { $0?.cancel() }
+                try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1.9, fps: 10,
+                    width: 40, height: 24, crop: Crop(), format: format, colorMode: .automatic), to: url) { progress in
+                    if progress > cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 }
             }
             do { try await task.value; Issue.record("Expected cancellation") } catch is CancellationError {}
             #expect(try Data(contentsOf: url) == original)
-            #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".loopsmith-") })
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("loopsmith") })
         }
     }
 }

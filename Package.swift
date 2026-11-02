@@ -10,10 +10,14 @@ let package = Package(
     products: [.executable(name: "Loopsmith", targets: ["Loopsmith"])],
     targets: [
         .target(name: "CWebP", publicHeadersPath: "include", linkerSettings: [
-            .unsafeFlags(["\(webpLibraries)/libwebpmux.a", "\(webpLibraries)/libwebpdemux.a", "\(webpLibraries)/libwebp.a", "\(webpLibraries)/libsharpyuv.a"])
+            .unsafeFlags(["\(webpLibraries)/libwebpmux.a", "\(webpLibraries)/libwebp.a", "\(webpLibraries)/libsharpyuv.a"])
+        ]),
+        // Test-only WebP decoding for verifying exports; the app never links it.
+        .target(name: "CWebPTestSupport", dependencies: ["CWebP"], path: "Tests/CWebPTestSupport", linkerSettings: [
+            .unsafeFlags(["\(webpLibraries)/libwebpdemux.a"])
         ]),
         .target(name: "LoopsmithCore", dependencies: ["CWebP"]),
         .executableTarget(name: "Loopsmith", dependencies: ["LoopsmithCore"]),
-        .testTarget(name: "LoopsmithCoreTests", dependencies: ["LoopsmithCore"])
+        .testTarget(name: "LoopsmithCoreTests", dependencies: ["LoopsmithCore", "CWebPTestSupport"])
     ]
 )

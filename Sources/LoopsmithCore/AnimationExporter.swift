@@ -6,12 +6,16 @@ import CWebP
 
 public actor AnimationExporter {
     public init() {}
-    /// Encodes into a hidden sibling file and replaces `url` only after encoding succeeds.
+    /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
+    /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
     public func export(info: VideoInfo, settings: ExportSettings, to url: URL,
                        progress: @Sendable (Double) async -> Void) async throws {
         try settings.validate(duration: info.duration)
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString).\(settings.format.fileExtension)")
-        defer { try? FileManager.default.removeItem(at: temporary) }
+        let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
+        do { try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false) }
+        catch { throw LoopsmithError.encoding }
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let temporary = workspace.appendingPathComponent("export.\(settings.format.fileExtension)")
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: info.url))
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
