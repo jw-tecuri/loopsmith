@@ -250,7 +250,7 @@ struct ContentView: View {
                     .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
                 integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: ExportSettings.frameDelayRangeMS)
                     .disabled(model.automaticTiming)
-                    .help("Delay per frame at 100% speed. GIF delays round to 10 ms and have a 20 ms minimum; automatic timing distributes rounding across frames.")
+                    .help("Delay per frame at 100% speed. Every format has a 20 ms minimum; GIF delays round to 10 ms; automatic timing distributes rounding across frames.")
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }

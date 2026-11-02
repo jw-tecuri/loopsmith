@@ -40,7 +40,7 @@ struct TimingTests {
         let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
-        // A remainder that would play under 20 ms (minimumFinalFrame) adds no sample; a longer one does.
+        // A final partial interval that would play under 20 ms (minimumFrameDelay) adds no sample; a longer one does.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
         #expect(ExportSettings(start: 1, end: 1.30, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
         // A remainder under 20 ms joins the previous frame: 300 frames of 29.97 fps (10.01 s) at 15 fps WebP gives
@@ -48,6 +48,14 @@ struct TimingTests {
         let ntsc = ExportSettings(start: 0, end: 300 * 1001 / 30000.0, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
         #expect(ntsc.sourceFrameCount == 150)
         #expect(abs(ntsc.frameDelay(sourceIndex: 149) - 0.077) < 0.0011 && abs(ntsc.outputDuration - 10.01) < 0.0011)
+        // A full final interval is never merged, even when frames play faster than 20 ms (held at the minimum).
+        let fiftyFast = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 110)
+        #expect(fiftyFast.sourceFrameCount == 50 && fiftyFast.frameDelay(sourceIndex: 0) == ExportSettings.minimumFrameDelay)
+        let fifteenFast = ExportSettings(start: 0, end: 2, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 400)
+        #expect(fifteenFast.sourceFrameCount == 30)
+        // Below 100 %, a partial interval playing under 20 ms still merges: 65/60 s at 50 fps, 25 %.
+        let slow = ExportSettings(start: 0, end: 65.0 / 60, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 25)
+        #expect(slow.sourceFrameCount == 54)
         // A full final interval is kept: 1 s at 50 fps is 50 frames of 20 ms.
         let fifty = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp)
         #expect(fifty.sourceFrameCount == 50 && abs(fifty.frameDelay(sourceIndex: 49) - 0.02) < 0.0011)

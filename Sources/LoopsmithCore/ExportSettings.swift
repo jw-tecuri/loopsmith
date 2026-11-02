@@ -28,9 +28,9 @@ public enum OutputSizeAnchor: Equatable, Sendable {
 }
 
 public struct ExportSettings: Sendable {
-    /// Shortest final frame automatic timing creates (GIF's minimum delay); viewers stretch shorter frames,
-    /// which would hitch every loop.
-    public static let minimumFinalFrame = 0.02
+    /// Shortest frame delay in every format (GIF's own minimum). Browsers stretch frames of 10 ms or less
+    /// to 100 ms, so shorter WebP/APNG frames would play far slower, not faster.
+    public static let minimumFrameDelay = 0.02
     /// Hard limit on encoded frames, after Reverse or Palindrome is applied.
     public static let maximumFrameCount = 15_000
     /// Largest output width or height in pixels.
@@ -99,13 +99,18 @@ public struct ExportSettings: Sendable {
     /// May exceed the frame limit; use it for display.
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
-        // A remainder that would play shorter than minimumFinalFrame (in output time, so after Speed) after
-        // the last full output interval is merged into the previous frame: rounded frame times, or NTSC
-        // sources drifting against the output grid. A full 20 ms interval (50 fps) is kept.
+        let duration = end - start, rate = Double(fps)
+        // One sample per output interval; an End within rounding of an interval boundary adds none.
+        let covering = ceil((duration - VideoInfo.timeTolerance) * rate)
+        guard covering.isFinite else { return 1 }
+        var count = min(1e9, max(1, covering))
+        // A final partial interval that would play shorter than minimumFrameDelay (after Speed) joins the
+        // previous frame instead of becoming a flash (NTSC sources drift against the output grid). A full
+        // interval is never merged.
+        let remainder = duration - (count - 1) / rate
         let speed = Double(max(1, speedPercent)) / 100
-        let shortest = max(VideoInfo.timeTolerance, Self.minimumFinalFrame * speed - VideoInfo.timeTolerance)
-        let count = ceil((end-start - shortest)*Double(fps))
-        return count.isFinite ? Int(min(1e9, max(1, count))) : 1
+        if count > 1, remainder < 1 / rate - VideoInfo.timeTolerance, remainder / speed < Self.minimumFrameDelay { count -= 1 }
+        return Int(count)
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects
     /// oversized exports without building huge index arrays.
@@ -138,7 +143,7 @@ public struct ExportSettings: Sendable {
         let next = (isLastAutomatic ? end-start : min(sourceOffset(sourceIndex+1),end-start))/speed
         let scale = format == .gif ? 100.0 : 1000.0
         let delay = manualFrameDelayMS.map { Double($0)/1000/speed }
-        return max(format == .gif ? 0.02 : 0.001,
+        return max(Self.minimumFrameDelay,
                    delay.map { round($0*scale)/scale } ?? (round(next*scale)-round(offset*scale))/scale)
     }
     public func outputDelay(outputIndex: Int, sourceIndex: Int) -> Double {

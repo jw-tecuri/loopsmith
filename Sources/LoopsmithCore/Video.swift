@@ -20,7 +20,7 @@ public struct VideoInfo: Sendable {
     public let height: Int
     /// Frames per second: the exact rate for constant-rate tracks, otherwise the nominal rate.
     public let fps: Double
-    /// True when `fps` is the track's exact frame duration, so frame starts lie on a regular grid.
+    /// True when frame starts lie on a regular `fps` grid (within the container's rounding).
     public let isConstantFrameRate: Bool
     /// The video track's own clock (ticks per second).
     public let timescale: CMTimeScale
@@ -81,11 +81,16 @@ public struct VideoInfo: Sendable {
         let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
         let fps = abs(exact - nominal) <= nominal * 1e-5 ? exact : nominal
         let timescale = try await track.load(.naturalTimeScale)
+        // Frame starts lie on the nominal grid (within container rounding) when the shortest frame is within
+        // about a tick of the nominal duration: millisecond or 90 kHz clocks alternate durations by one
+        // tick, while variable-rate footage has much shorter frames.
+        let tick = timescale > 0 ? 1 / Double(timescale) : 0.001
+        let constantRate = nominal > 0 && minimumDuration.isNumeric && abs(minimumDuration.seconds - 1 / nominal) <= 1.5 * tick
         let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         return VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                         height: Int(abs(rect.height).rounded()), fps: fps, isConstantFrameRate: fps == exact && exact > 0,
+                         height: Int(abs(rect.height).rounded()), fps: fps, isConstantFrameRate: constantRate,
                          timescale: timescale > 0 ? timescale : 600,
                          firstFrameTime: firstFrameTime.isFinite && firstFrameTime < duration ? firstFrameTime : 0)
     }
