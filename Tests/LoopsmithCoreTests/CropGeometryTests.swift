@@ -25,6 +25,35 @@ struct CropGeometryTests {
         #expect(original.fitting(ratio: .infinity) == original)
     }
 
+    @Test func lockedResizeAndDrawStayValidAtTopLeftEdge() {
+        var state: UInt64 = 7
+        func random() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 11) / Double(1 << 53) }
+        for _ in 0..<20_000 {
+            let w = 0.05 + random() * 0.9, h = 0.05 + random() * 0.9
+            let crop = Crop(x: random() * (1 - w), y: random() * (1 - h), width: w, height: h)
+            let ratio = 0.2 + random() * 4
+            for handle in [CropHandle.topLeft, .left, .top] {
+                let resized = crop.resized(handle, dx: -2, dy: -2, lockedRatio: ratio)
+                #expect(resized.isValid, "\(handle) \(crop) ratio \(ratio)")
+            }
+            let from = CGPoint(x: random(), y: random())
+            #expect(Crop.drawn(from: from, to: .zero, lockedRatio: ratio).isValid, "draw from \(from) ratio \(ratio)")
+        }
+    }
+
+    @Test func integerCropsMapToExactPixelRects() {
+        for (sourceWidth, sourceHeight) in [(960, 540), (1920, 1080), (1281, 721), (48, 80)] {
+            for value in stride(from: 1, through: sourceWidth - 1, by: 7) {
+                let crop = Crop().settingPixels(.width, value: value, sourceWidth: sourceWidth, sourceHeight: sourceHeight, lockedAspect: nil)
+                    .settingPixels(.x, value: value / 2, sourceWidth: sourceWidth, sourceHeight: sourceHeight, lockedAspect: nil)
+                let rect = crop.pixelRect(width: sourceWidth, height: sourceHeight)
+                #expect(rect == CGRect(x: min(value / 2, sourceWidth - value), y: 0, width: value, height: sourceHeight),
+                        "\(value) px on \(sourceWidth)")
+            }
+        }
+        #expect(Crop(x: 0.5, y: 0.5, width: 1e-6, height: 1e-6).pixelRect(width: 10, height: 10) == CGRect(x: 5, y: 5, width: 1, height: 1))
+    }
+
     @Test func movingKeepsDimensionsAndClampsToFrame() {
         let crop = Crop(x: 0.2, y: 0.3, width: 0.4, height: 0.5)
         let bottomRight = crop.moved(dx: 10, dy: 10)

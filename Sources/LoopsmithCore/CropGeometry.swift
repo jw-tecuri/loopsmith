@@ -141,8 +141,19 @@ public extension Crop {
         let maxH = horizontal ? 2 * min(anchorY, 1 - anchorY) : fromTop ? anchorY : 1 - anchorY
         let scale = min(1, maxW / w, maxH / h)
         w *= scale; h *= scale
-        return Crop(x: vertical ? anchorX - w / 2 : fromLeft ? anchorX - w : anchorX,
-                    y: horizontal ? anchorY - h / 2 : fromTop ? anchorY - h : anchorY, width: w, height: h)
+        // anchor - w can round to a tiny negative value at the frame edge.
+        return Crop(x: max(0, vertical ? anchorX - w / 2 : fromLeft ? anchorX - w : anchorX),
+                    y: max(0, horizontal ? anchorY - h / 2 : fromTop ? anchorY - h : anchorY), width: w, height: h)
+    }
+
+    /// Source-pixel rectangle, at least one pixel, with each edge rounded to the nearest pixel so
+    /// integer crops survive the normalized round trip exactly (CGRect.integral would round outward).
+    func pixelRect(width sourceWidth: Int, height sourceHeight: Int) -> CGRect {
+        let sw = Double(sourceWidth), sh = Double(sourceHeight)
+        let left = min(sw - 1, max(0, (x * sw).rounded())), top = min(sh - 1, max(0, (y * sh).rounded()))
+        let right = min(sw, max(left + 1, ((x + width) * sw).rounded()))
+        let bottom = min(sh, max(top + 1, ((y + height) * sh).rounded()))
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
     /// Pixel inputs are integer source coordinates. Linked dimensions round to the nearest pixel.
@@ -181,6 +192,6 @@ public extension Crop {
             let scale = min(1, maxW / w, maxH / h)
             w *= scale; h *= scale
         }
-        return Crop(x: x2 >= x1 ? x1 : x1 - w, y: y2 >= y1 ? y1 : y1 - h, width: w, height: h)
+        return Crop(x: max(0, x2 >= x1 ? x1 : x1 - w), y: max(0, y2 >= y1 ? y1 : y1 - h), width: w, height: h)
     }
 }

@@ -8,4 +8,5 @@ EXTRA_FLAGS=()
 if [[ -f "$TESTING_PLUGIN" ]]; then
   EXTRA_FLAGS=(-Xswiftc -load-plugin-library -Xswiftc "$TESTING_PLUGIN")
 fi
-swift test --scratch-path .build --cache-path .build/cache "${EXTRA_FLAGS[@]}"
+# The +-expansion keeps an empty array from tripping `set -u` in macOS's bash 3.2.
+swift test --scratch-path .build --cache-path .build/cache ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}

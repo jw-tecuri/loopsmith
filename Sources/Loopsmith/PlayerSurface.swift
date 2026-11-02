@@ -162,8 +162,9 @@ final class CropOverlay: NSView {
             let x1 = min(1, max(0, origin.x / bounds.width)), y1 = min(1, max(0, origin.y / bounds.height))
             let x2 = min(1, max(0, point.x / bounds.width)), y2 = min(1, max(0, point.y / bounds.height))
             guard abs(x2 - x1) >= 0.01, abs(y2 - y1) >= 0.01 else { return }
-            crop = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
-            guard crop.isValid else { return }
+            let drawn = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
+            guard drawn.isValid else { return }
+            crop = drawn
         }
         onChange(crop)
         needsDisplay = true

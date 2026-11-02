@@ -41,6 +41,7 @@ private struct EditorWindow: View {
         ContentView(model: model)
             .onAppear {
                 AppDelegate.applyIdentity()
+                appDelegate.editor = model
                 // Keep the scene action available after the last window closes.
                 appDelegate.showEditor = { openWindow(id: "editor") }
             }
@@ -49,6 +50,18 @@ private struct EditorWindow: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var showEditor: (() -> Void)?
+    weak var editor: Editor?
+
+    /// Cancel a running export first so its temporary file is removed before the app exits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let task = editor?.exportTask else { return .terminateNow }
+        task.cancel()
+        Task { @MainActor in
+            await task.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
@@ -100,8 +113,8 @@ final class Editor: ObservableObject {
     @Published var linked = true
     @Published var confirmingCropReset = false
     @Published var cropping = false
-    @Published var keepCropRatio = false
     @Published var cropAspectPreset: CropAspectPreset = .free
+    var keepCropRatio: Bool { cropAspectPreset != .free }
     @Published var cropAspect = 16.0 / 9
     @Published var playing = false
     @Published var loading = false
@@ -225,11 +238,10 @@ final class Editor: ObservableObject {
     func setCropAspect(_ preset: CropAspectPreset) {
         guard let info else { return }
         cropAspectPreset = preset
-        guard preset != .free else { keepCropRatio = false; return }
+        guard preset != .free else { return }
         pause(); cropping = true
         let sourceAspect = Double(info.width) / Double(info.height)
         cropAspect = preset == .original ? sourceAspect : preset.ratio ?? cropPixelAspect
-        keepCropRatio = true
         crop = crop.fitting(ratio: cropAspect / sourceAspect)
     }
     var busy: Bool { loading || exporting }

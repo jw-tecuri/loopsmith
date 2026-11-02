@@ -23,7 +23,9 @@ public struct VideoInfo: Sendable {
     public static func load(_ url: URL) async throws -> VideoInfo {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw LoopsmithError.invalidVideo }
-        let duration = try await asset.load(.duration).seconds
+        // Audio can outlast the video; frames only exist within the video track.
+        let range = try await track.load(.timeRange)
+        let duration = min(try await asset.load(.duration).seconds, range.end.seconds)
         let size = try await track.load(.naturalSize)
         let transform = try await track.load(.preferredTransform)
         let rect = CGRect(origin: .zero, size: size).applying(transform)
@@ -37,10 +39,8 @@ public struct VideoInfo: Sendable {
 public enum FrameProcessor {
     public static func render(_ image: CGImage, crop: Crop, width: Int, height: Int) throws -> CGImage {
         guard crop.isValid, width > 0, height > 0 else { throw LoopsmithError.invalidSettings }
-        let rect = CGRect(x: crop.x * Double(image.width), y: crop.y * Double(image.height),
-                          width: crop.width * Double(image.width), height: crop.height * Double(image.height))
-            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        guard let cropped = image.cropping(to: rect),
+        let rect = crop.pixelRect(width: image.width, height: image.height)
+        guard !rect.isEmpty, let cropped = image.cropping(to: rect),
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw LoopsmithError.imageProcessing }

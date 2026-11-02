@@ -334,7 +334,9 @@ struct ContentView: View {
         Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
     }
     func integerControl(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        HStack(spacing: 4) {
+        // Typed values are clamped like stepper values, so a field can never hold an out-of-range number.
+        let value = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
+        return HStack(spacing: 4) {
             Text(label).font(.system(size: 12)).fixedSize()
             Spacer(minLength: 0)
             TextField(label, value: value, format: .number.grouping(.never))
