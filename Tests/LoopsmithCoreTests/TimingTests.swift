@@ -62,6 +62,14 @@ struct TimingTests {
         #expect(late.frameTime(0).value == 2088 && late.frameTime(1).value == 90180)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
         #expect(info(1000).frameTime(1 - 1.0 / 600, before: 1).value == 998)
+        // ImageIO drops the GIF loop extension above 32,767 plays, so Automatic GIF rejects those totals.
+        var looping = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: Crop(), colorMode: .automatic,
+                                     loopCount: ExportSettings.maximumAutomaticGIFLoopCount)
+        try looping.validate(duration: 1)
+        looping.loopCount += 1
+        #expect(throws: LoopsmithError.self) { try looping.validate(duration: 1) }
+        looping.colorMode = .custom
+        try looping.validate(duration: 1)
         // Output sizes keep their proportions at the dimension limit.
         #expect(ExportSettings.fittedOutputSize(width: 2400, height: 2400 / 0.5625) == (2304, 4096))
         #expect(ExportSettings.fittedOutputSize(width: 320, height: 179.6) == (320, 180))

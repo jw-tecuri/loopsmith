@@ -191,7 +191,7 @@ struct ExportTests {
     }
 }
 
-// Small assertions allow these media integration checks to run with Command Line Tools alone.
+// Compact assertions for the media checks; each reports failures at the caller's line.
 private func check(_ condition: Bool, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
     #expect(condition, "\(message)", sourceLocation: sourceLocation)
 }
@@ -201,12 +201,24 @@ private func equal<T: Equatable>(_ a: T, _ b: T, _ message: String = "", sourceL
 private func equal(_ a: Double, _ b: Double, accuracy: Double, sourceLocation: SourceLocation = #_sourceLocation) {
     #expect(abs(a - b) <= accuracy, sourceLocation: sourceLocation)
 }
-private func unwrap<T>(_ value: T?) throws -> T { try #require(value) }
-private func greater<T: Comparable>(_ a: T, _ b: T) { #expect(a > b) }
-private func less<T: Comparable>(_ a: T, _ b: T) { #expect(a < b) }
-private func isNil<T>(_ value: T?) { #expect(value == nil) }
-private func isFalse(_ value: Bool) { #expect(!value) }
-private func fail(_ message: String) { Issue.record("\(message)") }
-private func throwsError(_ body: () throws -> Void) {
-    do { try body(); Issue.record("Expected an error") } catch {}
+private func unwrap<T>(_ value: T?, sourceLocation: SourceLocation = #_sourceLocation) throws -> T {
+    try #require(value, sourceLocation: sourceLocation)
+}
+private func greater<T: Comparable>(_ a: T, _ b: T, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(a > b, sourceLocation: sourceLocation)
+}
+private func less<T: Comparable>(_ a: T, _ b: T, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(a < b, sourceLocation: sourceLocation)
+}
+private func isNil<T>(_ value: T?, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(value == nil, sourceLocation: sourceLocation)
+}
+private func isFalse(_ value: Bool, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(!value, sourceLocation: sourceLocation)
+}
+private func fail(_ message: String, sourceLocation: SourceLocation = #_sourceLocation) {
+    Issue.record("\(message)", sourceLocation: sourceLocation)
+}
+private func throwsError(sourceLocation: SourceLocation = #_sourceLocation, _ body: () throws -> Void) {
+    do { try body(); Issue.record("Expected an error", sourceLocation: sourceLocation) } catch {}
 }

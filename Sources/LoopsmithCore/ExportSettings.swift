@@ -35,6 +35,9 @@ public struct ExportSettings: Sendable {
     public static let fpsRange = 1...50
     public static let frameDelayRangeMS = 1...60_000
     public static let loopCountRange = 0...65_535
+    /// ImageIO writes no GIF loop extension (the file plays once) for larger totals; Custom GIF writes
+    /// the extension itself and supports the full range.
+    public static let maximumAutomaticGIFLoopCount = 32_767
     public static let loopDelayRangeMS = 0...60_000
     public static let speedPercentRange = 25...400
     public static let colorChoices = [16, 32, 64, 128, 256]
@@ -142,6 +145,7 @@ public struct ExportSettings: Sendable {
               (manualFrameDelayMS.map { Self.frameDelayRangeMS.contains($0) } ?? true),
               (manualFrameCount == nil) == (manualFrameDelayMS == nil),
               Self.loopCountRange.contains(loopCount), Self.loopDelayRangeMS.contains(loopDelayMS),
+              (format != .gif || colorMode != .automatic || loopCount <= Self.maximumAutomaticGIFLoopCount),
               Self.speedPercentRange.contains(speedPercent),
               frameCount <= Self.maximumFrameCount, Self.colorChoices.contains(colors),
               webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality),

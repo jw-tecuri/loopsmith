@@ -7,7 +7,7 @@ A small native Apple Silicon macOS app for turning local videos into GIF, animat
 Build the app (see [Build and verify](#build-and-verify)), then open `dist/Loopsmith.app` in Finder. Requires an Apple Silicon Mac and macOS 14 or newer. The locally built app is ad-hoc signed, not notarized for public distribution.
 
 1. Choose **Open Video…** (⌘O) or drop a video into the window. Supported codecs are those readable by the installed AVFoundation/QuickTime stack.
-2. Scrub the timeline and set start/end times using the green **S** and red **E** markers, the time fields, or **Set Start / Set End**. The initial selection covers the full video.
+2. Scrub the timeline and set start/end times using the green **S** and red **E** markers, the time fields, or **Set Start / Set End**. The initial selection covers the full video. End is exclusive: the frame shown at End is the first one after the selection, so to include a frame, set End on the frame after it (a selection ending at the clip's end includes the last frame).
 3. Use the **Crop** controls below the timeline. Enter exact source-pixel **X, Y, W, H** values, or turn on the **Crop** toggle and draw a rectangle. Drag inside it to move it or drag any of its eight handles to resize. Drag outside (or Option-drag anywhere) to draw a new rectangle. Editing crop values or choosing a ratio turns the toggle on; turn it off to see the cropped output.
    - The ratio menu (lock icon) offers **Free**, **Lock current ratio**, **Original**, common ratios (1:1, 4:3, 3:2, 16:9 and their portrait forms), and an **iPad** submenu of device display ratios. Choosing a ratio fits the largest matching rectangle inside the current crop, keeps its center, and locks that ratio for numeric size edits and mouse resizing; linked pixel dimensions round to the nearest pixel. **Free** only unlocks.
    - **Reset** (circular arrow) asks for confirmation, then restores the full frame; a retained lock becomes **Original**.
@@ -21,7 +21,7 @@ Start and end controls are stacked below the timeline, beside crop and output si
 
 - **Calculate count & delay**: enabled by default; FPS determines source sampling and playback timing. Turn it off to set **Frame count** (source samples across the whole selection) and **Frame delay (ms)** (milliseconds per frame at 100% speed) independently. The disabled FPS field updates from the manual delay (80 ms = 12.5 FPS), before speed and format rounding; changing sample count changes duration rather than FPS. Palindrome can increase the final output frame count.
 - **Loop type**: Normal, Reverse, or Palindrome. Palindrome exports forward then backward with no duplicate turnaround frame. Repeating exports omit a duplicate first frame at the seam; a single play returns to the first frame.
-- **Loop count**: 0 means forever, 1 plays once, and larger values specify total plays. Loopsmith translates this into each format's loop metadata.
+- **Loop count**: 0 means forever, 1 plays once, and larger values specify total plays (up to 65,535). Loopsmith translates this into each format's loop metadata. Automatic GIF is limited to 32,767 plays, because ImageIO writes no loop metadata for larger totals.
 - **Loop delay**: milliseconds added to the final output frame, holding it before a restart (or before stopping on a single play).
 - **Speed**: 25–400% on a logarithmic slider with 100% at the center; adjusts frame timing without changing source samples. Loop delay is unaffected. GIF timing still rounds to 10 ms with a 20 ms minimum per frame; WebP/APNG use millisecond timing.
 

@@ -127,7 +127,8 @@ struct ContentView: View {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(width: 74)
-            }
+            }.help(name == "End" ? "Set the selection end to the playhead. End is exclusive: the frame shown there is not exported."
+                                 : "Set the selection start to the playhead. The frame shown there is the first exported frame.")
             Button { model.seek(value.wrappedValue) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: goIcon).frame(width: 16)
@@ -253,9 +254,13 @@ struct ContentView: View {
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                integerControl("Loop count", value: $model.loopCount, range: ExportSettings.loopCountRange)
-                    .help("0 = forever; 1 = play once; 2 or more = total number of plays.")
-                note(model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
+                let automaticGIF = model.format == .gif && model.colorMode == .automatic
+                integerControl("Loop count", value: $model.loopCount,
+                               range: automaticGIF ? 0...ExportSettings.maximumAutomaticGIFLoopCount : ExportSettings.loopCountRange)
+                    .help("0 = forever; 1 = play once; 2 or more = total number of plays. Automatic GIF supports up to \(ExportSettings.maximumAutomaticGIFLoopCount.formatted()) plays.")
+                note(automaticGIF && model.loopCount > ExportSettings.maximumAutomaticGIFLoopCount
+                     ? "Automatic GIF supports up to \(ExportSettings.maximumAutomaticGIFLoopCount.formatted()) plays"
+                     : model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
                 integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: ExportSettings.loopDelayRangeMS)
                     .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
                 VStack(spacing: 4) {
