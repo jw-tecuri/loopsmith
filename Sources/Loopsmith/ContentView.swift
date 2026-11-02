@@ -427,7 +427,9 @@ final class FocusDismissalView: NSView {
                 return nil
             }
             guard let content = window.contentView else { return event }
-            var hit = content.hitTest(content.convert(event.locationInWindow, from: nil))
+            // hitTest takes a point in the receiver's superview coordinates; the hosting view is flipped and
+            // its superview is not, so converting into the content view itself would mirror the point.
+            var hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)
             while let view = hit {
                 if view is NSTextField || view is NSTextView { return event }
                 hit = view.superview
