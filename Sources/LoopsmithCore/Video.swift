@@ -31,6 +31,19 @@ public struct VideoInfo: Sendable {
     public static let timeTolerance = 0.002
     /// `fps`, or 30 when the container reports no rate.
     public var frameRate: Double { fps > 0 ? fps : 30 }
+    /// Number of frames, from the nominal rate (an estimate for variable-frame-rate footage).
+    public var frameCount: Int { max(1, Int(ceil((duration - firstFrameTime - Self.timeTolerance) * frameRate))) }
+    /// 0-based index of the frame on screen at `seconds`, from the nominal rate.
+    public func frameIndex(at seconds: Double) -> Int {
+        min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.timeTolerance) * frameRate))))
+    }
+    /// The selection time for the frame on screen at `seconds`: that frame's start, so Start includes it
+    /// and End excludes it wherever in the frame the playhead is; at the clip end, the clip end, so a
+    /// selection can include the last frame.
+    public func selectionTime(at seconds: Double) -> Double {
+        if seconds >= duration - Self.timeTolerance { return duration }
+        return firstFrameTime + Double(frameIndex(at: seconds)) / frameRate
+    }
     /// A media time on the track's own clock, rounded to the nearest tick.
     public func time(_ seconds: Double) -> CMTime {
         CMTime(value: Int64((seconds * Double(timescale)).rounded()), timescale: timescale)

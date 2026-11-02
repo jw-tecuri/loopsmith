@@ -42,7 +42,12 @@ struct TimingTests {
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
         // An overshoot within the 2 ms timeTolerance adds no sample; a real one does.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
-        #expect(ExportSettings(start: 1, end: 1.28, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
+        #expect(ExportSettings(start: 1, end: 1.30, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
+        // A remainder under 20 ms joins the previous frame: 300 frames of 29.97 fps (10.01 s) at 15 fps WebP gives
+        // 150 frames ending on a 77 ms frame, not 151 ending on a 10 ms one.
+        let ntsc = ExportSettings(start: 0, end: 300 * 1001 / 30000.0, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(ntsc.sourceFrameCount == 150)
+        #expect(abs(ntsc.frameDelay(sourceIndex: 149) - 0.077) < 0.0011 && abs(ntsc.outputDuration - 10.01) < 0.0011)
         // At low output rates the tolerance is still only 2 ms: a 2.033 s selection at 1 fps keeps its third frame.
         #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Times land on the track's own ticks, even from slightly low values.
@@ -53,6 +58,12 @@ struct TimingTests {
         #expect(info(90000).time(0.041711112).value == 3754) // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
         #expect(info(1000).time(2.0 / 30).value == 67)       // frame 2 of a 30 fps clip with millisecond frame times
         #expect(info(30000).time(0.333333333).value == 10000)
+        // Set Start / Set End snap to the start of the frame on screen, or to the clip end.
+        let clip = info(30000)
+        #expect(clip.frameCount == 300 && clip.frameIndex(at: 0.333333333) == 10)
+        #expect(abs(clip.selectionTime(at: 0.35) - 10.0 / 30) < 1e-12)
+        #expect(abs(clip.selectionTime(at: 0.366666667) - 11.0 / 30) < 1e-12)
+        #expect(clip.selectionTime(at: 9.999) == 10 && clip.selectionTime(at: 10) == 10)
         // Frame requests aim 2 ms late so a rounded-down time still selects its frame, but stay inside the clip.
         #expect(info(1000).frameTime(0.0997).value == 102)
         #expect(info(1000).frameTime(9.997).value == 9998)

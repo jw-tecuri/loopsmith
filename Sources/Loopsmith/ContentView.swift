@@ -128,8 +128,8 @@ struct ContentView: View {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(width: 74)
-            }.help(name == "End" ? "Set the selection end to the playhead. End is exclusive: the frame shown there is not exported."
-                                 : "Set the selection start to the playhead. The frame shown there is the first exported frame.")
+            }.help(name == "End" ? "End the selection at the start of the frame shown; that frame is not exported. At the end of the clip, the last frame is included."
+                                 : "Start the selection at the start of the frame shown; it is the first exported frame.")
             Button { model.seek(value.wrappedValue) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: goIcon).frame(width: 16)

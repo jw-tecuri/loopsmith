@@ -242,15 +242,11 @@ final class Editor: ObservableObject {
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
-    /// The playhead limited to the selectable range (first frame through the end), for Set Start / Set End.
-    var selectablePlayhead: Double {
-        guard let info else { return playhead }
-        return min(info.duration, max(info.firstFrameTime, playhead))
-    }
+    /// Set Start / Set End: the start of the frame on screen, or the clip end at the end (`VideoInfo.selectionTime`).
+    var selectablePlayhead: Double { info?.selectionTime(at: playhead) ?? playhead }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
-    private var firstFrameTime: Double { info?.firstFrameTime ?? 0 }
-    var videoFrameCount: Int { max(1, Int(ceil(((info?.duration ?? 0) - firstFrameTime - VideoInfo.timeTolerance) * sourceFPS))) }
-    var currentFrame: Int { min(videoFrameCount, max(1, Int(floor((playhead - firstFrameTime + VideoInfo.timeTolerance) * sourceFPS)) + 1)) }
+    var videoFrameCount: Int { info?.frameCount ?? 1 }
+    var currentFrame: Int { (info?.frameIndex(at: playhead) ?? 0) + 1 }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)

@@ -28,6 +28,9 @@ public enum OutputSizeAnchor: Equatable, Sendable {
 }
 
 public struct ExportSettings: Sendable {
+    /// Shortest final frame automatic timing creates (GIF's minimum delay); viewers stretch shorter frames,
+    /// which would hitch every loop.
+    public static let minimumFinalFrame = 0.02
     /// Hard limit on encoded frames, after Reverse or Palindrome is applied.
     public static let maximumFrameCount = 15_000
     /// Largest output width or height in pixels.
@@ -96,9 +99,9 @@ public struct ExportSettings: Sendable {
     /// May exceed the frame limit; use it for display.
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
-        // An End copied from a rounded frame time can sit just past an output frame boundary; a final
-        // sample within that rounding would only add a near-zero-delay frame.
-        let count = ceil((end-start - VideoInfo.timeTolerance)*Double(fps))
+        // A remainder shorter than minimumFinalFrame after the last full output interval (rounded frame
+        // times, or NTSC sources drifting against the output grid) is merged into the previous frame.
+        let count = ceil((end-start - Self.minimumFinalFrame)*Double(fps))
         return count.isFinite ? Int(min(1e9, max(1, count))) : 1
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects
@@ -127,7 +130,9 @@ public struct ExportSettings: Sendable {
     public func frameDelay(sourceIndex: Int) -> Double {
         let speed = Double(max(1,speedPercent))/100
         let offset = sourceOffset(sourceIndex)/speed
-        let next = min(sourceOffset(sourceIndex+1),end-start)/speed
+        // The last automatic sample runs to End, absorbing any remainder too short for a frame of its own.
+        let isLastAutomatic = manualFrameCount == nil && sourceIndex == sourceFrameCount - 1
+        let next = (isLastAutomatic ? end-start : min(sourceOffset(sourceIndex+1),end-start))/speed
         let scale = format == .gif ? 100.0 : 1000.0
         let delay = manualFrameDelayMS.map { Double($0)/1000/speed }
         return max(format == .gif ? 0.02 : 0.001,
