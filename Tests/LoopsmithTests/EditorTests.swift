@@ -136,22 +136,34 @@ import LoopsmithCore
         #expect(info.nearestFrameStart(editor.playhead) == editor.playhead)
     }
 
-    @Test func frameStepSetsTheRateAndTheEndNoteSaysWhetherEndIsExported() async throws {
+    @Test func frameStepSetsTheRateAndTheNoteSaysHowTheExportMeetsTheSelection() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let editor = try await loaded(helper.fixture(in: folder))
         // The 10 fps fixture starts at a step of 1 (about 15 fps is the default target).
-        #expect(editor.frameStep == 1 && editor.outputFrameRate == 10)
+        #expect(editor.frameStep == 1 && editor.outputFrameRate == 10 && editor.maximumFrameStep == 10)
+        #expect(editor.selectionFitNote == "Loops evenly")
         editor.frameStep = 2
         #expect(editor.outputFrameRate == 5 && editor.settings.fps == 5)
-        // Frames 4–8 (0.3–0.7 s) at every 2nd frame: 0.3, 0.5, 0.7, so End is exported.
+        // Frames 4–8 (0.3–0.7 s, five frames) at every 2nd frame: samples 4, 6, 8.
         editor.setStart(0.3); editor.setLastFrame(0.7)
         #expect(editor.sampleTimes.count == 3 && abs(editor.sampleTimes[2] - 0.7) < 1e-9)
-        #expect(editor.exportEnd?.frame == 8 && editor.exportEnd?.beforeEnd == 0)
-        // One frame longer: the last sample is still frame 8, one before End's frame 9.
+        // Looping: five frames are not a whole number of 2-frame steps, so the step back to the start is 1.
+        #expect(editor.selectionFitNote == "Uneven loop: the step back to the start is 1 frame instead of 2; select a multiple of 2 frames (now 5) to loop evenly")
+        // A single play ends on End, a single reverse play starts on it, and a palindrome turns around on it.
+        editor.loopCount = 1
+        #expect(editor.selectionFitNote == "Ends on End (frame 8)")
+        editor.loopType = .reverse
+        #expect(editor.selectionFitNote == "Starts on End (frame 8)")
+        editor.loopType = .palindrome; editor.loopCount = 0
+        #expect(editor.selectionFitNote == "Turns around on End (frame 8)")
+        // Six frames (4–9): an even loop of three steps; the last sample is frame 8, one before End.
         editor.setLastFrame(0.8)
-        #expect(editor.exportEnd?.frame == 8 && editor.exportEnd?.beforeEnd == 1)
-        #expect(editor.maximumFrameStep == 10)
+        #expect(editor.selectionFitNote == "Turns around on frame 8, 1 before End")
+        editor.loopType = .normal
+        #expect(editor.selectionFitNote == "Loops evenly (3 steps of 2 frames)")
+        editor.loopCount = 1
+        #expect(editor.selectionFitNote == "Ends on frame 8, 1 before End")
     }
 
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {

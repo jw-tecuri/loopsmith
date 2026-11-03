@@ -351,13 +351,27 @@ final class Editor: ObservableObject {
         guard info != nil, settings.end > settings.start, settings.sourceFrameCount <= 2_000 else { return [] }
         return (0..<settings.sourceFrameCount).map { settings.start + settings.sourceOffset($0) }
     }
-    /// How the export ends relative to End: the raster frame its last sample shows (1-based), and how many
-    /// raster frames that is before the selection's last frame (0 when End is exported).
-    var exportEnd: (frame: Int, beforeEnd: Int)? {
+    /// How the exported frames meet the selection, for the summary. A looping Normal or Reverse export
+    /// loops evenly when the selection is a whole number of steps, so the step back to the start is a full
+    /// one. A single play shows End's frame (last for Normal, first for Reverse) when the steps reach it
+    /// exactly. A palindrome always loops evenly and turns around on its last sample, End's frame or not.
+    var selectionFitNote: String? {
         guard let info, settingsAreValid else { return nil }
-        let settings = settings
-        let frame = info.frameIndex(at: settings.start + settings.sourceOffset(settings.sourceFrameCount - 1))
-        return (frame + 1, info.frameIndex(at: lastFrame) - frame)
+        let first = info.frameIndex(at: start), last = info.frameIndex(at: lastFrame)
+        let frames = last - first + 1, step = frameStep
+        let lastSample = first + (frames - 1) / step * step, before = last - lastSample
+        func atEnd(_ verb: String) -> String {
+            before == 0 ? "\(verb) on End (frame \(last + 1))" : "\(verb) on frame \(lastSample + 1), \(before) before End"
+        }
+        switch (loopType, loopCount == 1) {
+        case (.palindrome, _): return atEnd("Turns around")
+        case (.normal, true): return atEnd("Ends")
+        case (.reverse, true): return atEnd("Starts")
+        case (_, false):
+            let seam = frames % step
+            if seam == 0 { return step == 1 ? "Loops evenly" : "Loops evenly (\(frames / step) steps of \(step) frames)" }
+            return "Uneven loop: the step back to the start is \(seam == 1 ? "1 frame" : "\(seam) frames") instead of \(step); select a multiple of \(step) frames (now \(frames)) to loop evenly"
+        }
     }
     /// Why the current settings cannot be exported, or nil (also nil with no video loaded).
     var settingsProblem: String? {

@@ -258,10 +258,7 @@ struct ContentView: View {
                     .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
                 if model.settingsAreValid {
                     note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
-                    if let end = model.exportEnd {
-                        note(end.beforeEnd == 0 ? "Ends on End (frame \(end.frame))"
-                             : "Ends on frame \(end.frame), \(end.beforeEnd) before End; move End to a tick on the timeline to include it")
-                    }
+                    if let fit = model.selectionFitNote { note(fit) }
                     if model.loopType != .normal {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
