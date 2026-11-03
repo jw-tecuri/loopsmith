@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor
 final class Editor: ObservableObject {
-    @Published var info: VideoInfo? { didSet { shownFrameStart = nil } }
+    @Published var info: VideoInfo?
     let player = AVPlayer()
     private var timeObserver: Any?
     private var boundaryObserver: Any?
@@ -121,10 +121,9 @@ final class Editor: ObservableObject {
     private var itemStatus: AnyCancellable?
     @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
     @Published var end = 1.0 { didSet { updatePlaybackBoundary() } }
-    @Published var playhead = 0.0 { didSet { if playhead != oldValue { refreshShownFrame() } } }
-    /// The actual start of the frame on screen while paused (`refreshShownFrame`); nil during playback.
-    @Published private(set) var shownFrameStart: Double?
-    private(set) var shownFrameLookup: Task<Void, Never>?
+    /// While paused, always a frame start or the clip end (`VideoInfo.nearestPosition`); during playback,
+    /// the player's time.
+    @Published var playhead = 0.0
     /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
     /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
@@ -169,8 +168,6 @@ final class Editor: ObservableObject {
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
     var exportTask: Task<Void, Never>?
-    private(set) var selectionLookups: [SelectionEdge: Task<Void, Never>] = [:]
-    @Published private(set) var pendingLookups: Set<SelectionEdge> = []
     private(set) var importTask: Task<Void, Never>?
     private var importID = UUID()
     init() {
@@ -181,7 +178,8 @@ final class Editor: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite,
                       self.playing || time != self.aimedTime else { return }
-                self.playhead = time.seconds
+                // A paused player shows one frame (after a step, at its start): the playhead names that start.
+                self.playhead = self.playing ? time.seconds : self.info?.frameStart(at: time.seconds) ?? time.seconds
                 // The paused player never rests in an empty edit before the first frame (a backward step
                 // can land there); no frame-rate grid is needed to tell.
                 if !self.playing, let info = self.info, time.seconds < info.firstFrameTime - VideoInfo.timeTolerance {
@@ -196,12 +194,18 @@ final class Editor: ObservableObject {
         if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
         if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
     }
-    func pause() { playing = false; player.pause(); refreshShownFrame() }
+    /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
+    /// position (the player already shows that frame).
+    func pause() {
+        let stopping = playing
+        playing = false; player.pause()
+        if stopping, let info { seek(info.frameStart(at: shownTime)) }
+    }
     func togglePlayback() {
         guard let info, !busy else { return }
         if playing { pause(); return }
         guard start >= 0, end > start, end <= info.duration + 0.001 else { return }
-        playing = true; refreshShownFrame()
+        playing = true
         if playhead < start || playhead >= end - 0.02 { restartSelection() }
         else { player.play() }
     }
@@ -227,11 +231,10 @@ final class Editor: ObservableObject {
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
         pause()
-        let target = min(info.duration, max(info.firstFrameTime, seconds))
+        let target = info.nearestPosition(seconds)
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target); aimedTime = aim
         playhead = target
-        refreshShownFrame() // the frame this seek shows; the file lookup need not wait for the player
         player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
@@ -248,27 +251,24 @@ final class Editor: ObservableObject {
             return
         }
         guard !busy, let item = player.currentItem else { return }
-        pause()
+        // Stop without pause()'s seek to the frame start: the step moves on from the frame on screen.
+        playing = false; player.pause()
         seekID = UUID(); seeking = false; aimedTime = nil // a step supersedes a pending seek; the observer tracks it
         item.step(byCount: direction < 0 ? -1 : 1)
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
     enum SelectionEdge { case start, end }
-    /// Set Start / Set End: looks up the frame shown, then stores its start (`VideoInfo.selectionTime`).
-    /// Each edge has its own lookup: a newer press, typed time or marker drag for that edge replaces it,
-    /// loading a video cancels both, and Export waits for both (`canExport`).
+    /// Set Start / Set End: the start of the frame on screen (`VideoInfo.selectionTime`), so Start includes
+    /// it and End excludes it; at the clip end, End includes the last frame.
     func setSelectionEdge(_ edge: SelectionEdge) {
         guard let info else { return }
-        cancelSelectionLookup(edge)
-        let shown = shownTime
-        pendingLookups.insert(edge)
-        selectionLookups[edge] = Task { [self] in
-            let value = await info.selectionTime(showing: shown, forEnd: edge == .end)
-            guard !Task.isCancelled else { return }
-            if edge == .start { start = value } else { end = value }
-            selectionLookups[edge] = nil; pendingLookups.remove(edge)
-        }
+        let value = info.selectionTime(showing: shownTime, forEnd: edge == .end)
+        if edge == .start { start = value } else { end = value }
     }
+    /// A typed or dragged Start moves to the nearest frame start.
+    func setStart(_ seconds: Double) { if let info, seconds.isFinite { start = info.nearestFrameStart(seconds) } }
+    /// A typed or dragged End moves to the nearest frame boundary after the first frame, or the clip end.
+    func setEnd(_ seconds: Double) { if let info, seconds.isFinite { end = info.nearestFrameEnd(seconds) } }
     /// The time of the frame on screen: the time a pending seek asked the player for, otherwise the
     /// player's own time; a seek to the clip end stays the clip end (End then includes the last frame).
     private var shownTime: Double {
@@ -277,34 +277,10 @@ final class Editor: ObservableObject {
         let time = player.currentTime().seconds
         return time.isFinite ? time : playhead
     }
-    /// Cancels the pending lookup for `edge`, or for both edges.
-    func cancelSelectionLookup(_ edge: SelectionEdge? = nil) {
-        for edge in edge.map({ [$0] }) ?? [.start, .end] {
-            selectionLookups[edge]?.cancel(); selectionLookups[edge] = nil; pendingLookups.remove(edge)
-        }
-    }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
-    /// 1-based number of the frame on screen. While paused it is the looked-up frame's own number, so it
-    /// always names the frame shown; during playback (and before the first lookup) it is estimated from
-    /// the playhead. For variable-rate footage both are estimates from the nominal rate.
-    var currentFrame: Int {
-        guard let info else { return 1 }
-        if let shownFrameStart { return info.frameIndex(ofFrameStartingAt: shownFrameStart) + 1 }
-        return info.frameIndex(at: playhead) + 1
-    }
-    /// Looks up the start of the frame on screen while paused, for `currentFrame`. Until a newer lookup
-    /// returns, the previous frame's number stays rather than an estimate that could name a neighbor.
-    private func refreshShownFrame() {
-        shownFrameLookup?.cancel(); shownFrameLookup = nil
-        guard let info, !playing else { shownFrameStart = nil; return }
-        let shown = shownTime
-        shownFrameLookup = Task { [self] in
-            let frameStart = await info.frameStart(showing: shown)
-            guard !Task.isCancelled else { return }
-            shownFrameStart = frameStart
-        }
-    }
+    /// 1-based number of the frame on screen, from the file's frame times.
+    var currentFrame: Int { (info?.frameIndex(at: playhead) ?? 0) + 1 }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
@@ -376,7 +352,7 @@ final class Editor: ObservableObject {
         return settings.problem(duration: info.duration, firstFrameTime: info.firstFrameTime)
     }
     var settingsAreValid: Bool { info != nil && settingsProblem == nil }
-    var canExport: Bool { settingsAreValid && !busy && pendingLookups.isEmpty }
+    var canExport: Bool { settingsAreValid && !busy }
     func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
@@ -389,7 +365,7 @@ final class Editor: ObservableObject {
     }
     func load(_ url: URL) {
         guard !exporting else { return }
-        pause(); cancelSelectionLookup(); loading = true; status = "Reading video…"
+        pause(); loading = true; status = "Reading video…"
         importTask?.cancel()
         let id = UUID(); importID = id
         importTask = Task { [self] in

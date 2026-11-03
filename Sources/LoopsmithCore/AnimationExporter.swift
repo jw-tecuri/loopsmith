@@ -24,11 +24,11 @@ public actor AnimationExporter {
         // Sample 0 is the frame containing Start, decoded once. Later samples take the frame containing their
         // time, aimed only by the file's own frame-time rounding, measured from Start's frame
         // (`VideoInfo.samplingAim`).
-        let startFrame = try await generator.image(at: info.frameTime(settings.start, before: settings.end))
-        let aim = info.samplingAim(phase: startFrame.actualTime.isNumeric ? settings.start - startFrame.actualTime.seconds : 0)
+        let startImage = try await generator.image(at: info.frameTime(settings.start, before: settings.end)).image
+        let aim = info.samplingAim(phase: settings.start - info.frameStart(at: settings.start))
         func image(_ index: Int) async throws -> CGImage {
             try Task.checkCancellation()
-            if index == 0 { return startFrame.image }
+            if index == 0 { return startImage }
             return try await generator.image(at: info.frameTime(settings.start + settings.sourceOffset(index), before: settings.end, aim: aim)).image
         }
         var palette: IndexedPalette?

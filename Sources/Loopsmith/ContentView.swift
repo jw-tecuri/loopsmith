@@ -25,17 +25,17 @@ struct ContentView: View {
                             Timeline(model: model).frame(height: 36)
                             Grid(horizontalSpacing: 5, verticalSpacing: 3) {
                                 GridRow {
-                                    Text(String(format: "%.2f", model.playhead)).gridColumnAlignment(.trailing)
+                                    Text("\(model.currentFrame)").gridColumnAlignment(.trailing)
                                     Text("/")
-                                    Text(String(format: "%.2f s", info.duration)).gridColumnAlignment(.leading)
+                                    Text("\(model.videoFrameCount) frames").gridColumnAlignment(.leading)
                                 }
                                 GridRow {
-                                    Text("\(model.currentFrame)")
+                                    Text(String(format: "%.2f", model.playhead))
                                     Text("/")
-                                    Text("\(model.videoFrameCount) frames")
+                                    Text(String(format: "%.2f s", info.duration))
                                 }.foregroundStyle(.secondary)
                             }.font(.system(size: 12, design: .monospaced)).frame(width: 165)
-                                .help("Source frame numbers; estimated for variable-frame-rate footage.")
+                                .help("Source frame on screen and its start time. Positions and the selection always land on frames.")
                         }
                     }
                     HStack(alignment: .top, spacing: 12) {
@@ -113,8 +113,8 @@ struct ContentView: View {
     }
     var trimControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            trimRow("Start", color: .green, value: $model.start, setIcon: "pin.fill", goIcon: "arrow.left.to.line")
-            trimRow("End", color: .red, value: $model.end, setIcon: "pin.fill", goIcon: "arrow.right.to.line")
+            trimRow("Start", color: .green, value: Binding(get: { model.start }, set: { model.setStart($0) }), setIcon: "pin.fill", goIcon: "arrow.left.to.line")
+            trimRow("End", color: .red, value: Binding(get: { model.end }, set: { model.setEnd($0) }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
         }
     }
     func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
@@ -122,7 +122,7 @@ struct ContentView: View {
         return HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
-            seconds(value, edge: edge, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
+            seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
             Button { model.setSelectionEdge(edge) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
@@ -345,13 +345,13 @@ struct ContentView: View {
         }
     }
     static let secondsStyle = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3)).grouping(.never)
-    func seconds(_ value: Binding<Double>, edge: Editor.SelectionEdge, in range: ClosedRange<Double>, label: String) -> some View {
+    /// A Start or End field. The binding moves a typed time to the nearest frame boundary.
+    func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
         // Focus changes send back the displayed value; ignoring exactly that value (same style, so the
         // same tie rounding) keeps frame-exact times from Set Start / Set End intact.
         let style = Self.secondsStyle
         let value = Binding(get: { value.wrappedValue }, set: { new in
             guard new != (try? style.parseStrategy.parse(style.format(value.wrappedValue))) else { return }
-            model.cancelSelectionLookup(edge) // a typed time wins over a pending Set Start / Set End for this edge
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
         })
         return TextField(label, value: value, format: style)

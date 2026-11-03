@@ -104,14 +104,19 @@ struct TimingTests {
         // At low output rates the threshold is still only 20 ms: a 2.033 s selection at 1 fps keeps its third frame.
         #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
         // Requests use a nanosecond clock and round to the nearest nanosecond, even from slightly low values.
-        let clip = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0)
+        let clip = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30,
+                             frameTimes: (0..<300).map { Double($0) / 30 })
         #expect(clip.time(65.0 / 15).value == 4_333_333_333) // CMTime(seconds:) truncates this to the previous tick
         #expect(clip.time(0.041711112).value == 41_711_112)  // AVPlayer's time for frame 1 of 23.976 fps at 90 kHz
         #expect(clip.frameCount == 300)
-        // The estimated frame number uses only rounding slack: a nanosecond below a boundary is on it, a
-        // millisecond below is still the earlier frame. A looked-up frame start rounds to its frame.
+        // The frame on screen comes from the frame times with only rounding slack: a nanosecond below a
+        // frame's start is on it, a millisecond below is still the earlier frame.
         #expect(clip.frameIndex(at: 0.333333333) == 10 && clip.frameIndex(at: 0.0323) == 0 && clip.frameIndex(at: 0.0334) == 1)
-        #expect(clip.frameIndex(ofFrameStartingAt: 0.033) == 1 && clip.frameIndex(ofFrameStartingAt: 0.067) == 2)
+        // Positions and edges land on the nearest frame boundary: Start on a frame start, End after the first
+        // frame or on the clip end, a position on either.
+        #expect(abs(clip.nearestFrameStart(0.049) - 1.0 / 30) < 1e-12 && clip.nearestFrameStart(10) == 299.0 / 30)
+        #expect(abs(clip.nearestFrameEnd(0) - 1.0 / 30) < 1e-12 && clip.nearestFrameEnd(9.99) == 10)
+        #expect(clip.nearestPosition(-1) == 0 && clip.nearestPosition(9.99) == 10 && abs(clip.nearestPosition(0.051) - 2.0 / 30) < 1e-12)
         // A time is requested as given, plus rounding slack, and every request stays inside the clip.
         func seconds(_ time: CMTime) -> Double { time.seconds }
         #expect(abs(seconds(clip.frameTime(0.0997)) - 0.0997) < 2e-6)
@@ -125,7 +130,8 @@ struct TimingTests {
         #expect(abs(rounded.samplingAim(phase: 0.0004) - 0.0006) < 3e-6 && rounded.samplingAim(phase: 0.001) == 0)
         #expect(abs(seconds(rounded.frameTime(0.0663, aim: rounded.samplingAim(phase: 0))) - 0.0673) < 3e-6)
         // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
-        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0.0232)
+        let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30,
+                             frameTimes: (0..<299).map { 0.0232 + Double($0) / 30 })
         #expect(abs(seconds(late.frameTime(0)) - 0.0232) < 1e-8 && abs(seconds(late.frameTime(1)) - 1) < 2e-6)
         // Dense manual samples (1.67 ms apart) must not reach past a frame-exact selection End at 1 s.
         #expect(seconds(clip.frameTime(1 - 1.0 / 600, before: 1)) < 1)
