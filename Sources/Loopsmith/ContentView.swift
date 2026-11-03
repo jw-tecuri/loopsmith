@@ -269,7 +269,7 @@ struct ContentView: View {
                     }
                     SpeedSlider(speed: $model.speedPercent).frame(height: 25)
                 }
-                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported, except that a final partial frame that would play under \(Int(ExportSettings.minimumFrameDelay * 1000)) ms joins the previous one. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
+                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
                 if model.settingsAreValid {
                     note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
                     if model.loopType != .normal {

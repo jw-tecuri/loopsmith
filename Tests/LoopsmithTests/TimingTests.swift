@@ -79,30 +79,34 @@ struct TimingTests {
         let stepped = ExportSettings(start: 1, end: 1.266666667, fps: 15, width: 40, height: 24, crop: Crop())
         #expect(stepped.sourceFrameCount == 4)
         #expect(abs(stepped.outputDuration - 0.27) < 0.001)
-        // A final partial interval that would play under 20 ms (minimumFrameDelay) adds no sample; a longer one does.
+        // Every frame lasts a whole output interval, the last included: a partial final interval rounds up to a
+        // whole frame instead of a short one.
         #expect(ExportSettings(start: 1, end: 1.267, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 4)
-        #expect(ExportSettings(start: 1, end: 1.30, fps: 15, width: 40, height: 24, crop: Crop()).sourceFrameCount == 5)
-        // A remainder under 20 ms joins the previous frame: 300 frames of 29.97 fps (10.01 s) at 15 fps WebP gives
-        // 150 frames ending on a 77 ms frame, not 151 ending on a 10 ms one.
+        let partial = ExportSettings(start: 1, end: 1.30, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(partial.sourceFrameCount == 5 && (0..<5).allSatisfy { abs(partial.frameDelay(sourceIndex: $0) - 1.0 / 15) < 0.0011 })
+        #expect(abs(partial.outputDuration - 5.0 / 15) < 0.0011)
+        // 17 frames of 30 fps at 15 fps: nine equal frames (0.6 s), not eight and a 33 ms one.
+        let odd = ExportSettings(start: 0, end: 17.0 / 30, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(odd.sourceFrameCount == 9 && abs(odd.frameDelay(sourceIndex: 8) - 0.067) < 0.0011 && abs(odd.outputDuration - 0.6) < 0.0011)
+        // 300 frames of 29.97 fps (10.01 s) at 15 fps: 151 frames of 67 ms, the last showing the final source frames.
         let ntsc = ExportSettings(start: 0, end: 300 * 1001 / 30000.0, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp)
-        #expect(ntsc.sourceFrameCount == 150)
-        #expect(abs(ntsc.frameDelay(sourceIndex: 149) - 0.077) < 0.0011 && abs(ntsc.outputDuration - 10.01) < 0.0011)
-        // A full final interval is never merged, even when frames play faster than 20 ms (held at the minimum).
+        #expect(ntsc.sourceFrameCount == 151 && abs(ntsc.frameDelay(sourceIndex: 150) - 0.067) < 0.0011)
+        // GIF's 10 ms steps alternate (70, 60, 70 ms for 15 fps) so the total stays on the grid.
+        let gif = ExportSettings(start: 0, end: 1, fps: 15, width: 40, height: 24, crop: Crop())
+        #expect((0..<3).map { gif.frameDelay(sourceIndex: $0) } == [0.07, 0.06, 0.07] && abs(gif.outputDuration - 1) < 1e-9)
+        // Frames faster than 20 ms are held at the minimum.
         let fiftyFast = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 110)
-        #expect(fiftyFast.sourceFrameCount == 50 && fiftyFast.frameDelay(sourceIndex: 0) == ExportSettings.minimumFrameDelay)
+        #expect(fiftyFast.sourceFrameCount == 50 && fiftyFast.frameDelay(sourceIndex: 49) == ExportSettings.minimumFrameDelay)
         let fifteenFast = ExportSettings(start: 0, end: 2, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 400)
         #expect(fifteenFast.sourceFrameCount == 30)
-        // Below 100 %, a partial interval playing under 20 ms still merges: 65/60 s at 50 fps, 25 %.
+        // Speed scales every interval alike: 65/60 s at 50 fps and 25 % is 55 frames of 80 ms.
         let slow = ExportSettings(start: 0, end: 65.0 / 60, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 25)
-        #expect(slow.sourceFrameCount == 54)
-        // A full final interval is kept: 1 s at 50 fps is 50 frames of 20 ms.
+        #expect(slow.sourceFrameCount == 55 && abs(slow.frameDelay(sourceIndex: 54) - 0.08) < 0.0011)
         let fifty = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp)
         #expect(fifty.sourceFrameCount == 50 && abs(fifty.frameDelay(sourceIndex: 49) - 0.02) < 0.0011)
-        // The threshold is in output time: at 400% a 30 ms source remainder would play for 7.5 ms, so it merges.
-        let fast = ExportSettings(start: 0, end: 10.03, fps: 10, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 400)
-        #expect(fast.sourceFrameCount == 100 && fast.frameDelay(sourceIndex: 99) >= 0.0249)
-        // At low output rates the threshold is still only 20 ms: a 2.033 s selection at 1 fps keeps its third frame.
-        #expect(ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop()).sourceFrameCount == 3)
+        // At 1 fps, a 2.033 s selection has three frames of one second.
+        let oneFPS = ExportSettings(start: 0, end: 61.0 / 30, fps: 1, width: 40, height: 24, crop: Crop())
+        #expect(oneFPS.sourceFrameCount == 3 && oneFPS.frameDelay(sourceIndex: 2) == 1)
         // Requests use a nanosecond clock and round to the nearest nanosecond, even from slightly low values.
         let clip = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30,
                              frameTimes: (0..<300).map { Double($0) / 30 })

@@ -107,17 +107,12 @@ public struct ExportSettings: Sendable {
     public var requestedSourceFrameCount: Int {
         if let manualFrameCount { return max(1, manualFrameCount) }
         let duration = end - start, rate = Double(fps)
-        // One sample per output interval; an End within rounding of an interval boundary adds none.
+        // One sample per output interval, each played for a whole interval: a selection that is not a whole
+        // number of intervals rounds up to the next (so its last frame is never cut short), and an End within
+        // rounding of an interval boundary adds none.
         let covering = ceil((duration - VideoInfo.timeTolerance) * rate)
         guard covering.isFinite else { return 1 }
-        var count = min(1e9, max(1, covering))
-        // A final partial interval that would play shorter than minimumFrameDelay (after Speed) joins the
-        // previous frame instead of becoming a flash (NTSC sources drift against the output grid). A full
-        // interval is never merged.
-        let remainder = duration - (count - 1) / rate
-        let speed = Double(max(1, speedPercent)) / 100
-        if count > 1, remainder < 1 / rate - VideoInfo.timeTolerance, remainder / speed < Self.minimumFrameDelay { count -= 1 }
-        return Int(count)
+        return Int(min(1e9, max(1, covering)))
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects
     /// oversized exports without building huge index arrays.
@@ -145,9 +140,9 @@ public struct ExportSettings: Sendable {
     public func frameDelay(sourceIndex: Int) -> Double {
         let speed = Double(max(1,speedPercent))/100
         let offset = sourceOffset(sourceIndex)/speed
-        // The last automatic sample runs to End, absorbing any remainder too short for a frame of its own.
-        let isLastAutomatic = manualFrameCount == nil && sourceIndex == sourceFrameCount - 1
-        let next = (isLastAutomatic ? end-start : min(sourceOffset(sourceIndex+1),end-start))/speed
+        // Calculated timing gives every frame, the last included, the same interval; rounding the running
+        // total (not each delay) keeps GIF's 10 ms steps from drifting.
+        let next = sourceOffset(sourceIndex+1)/speed
         let scale = format == .gif ? 100.0 : 1000.0
         let delay = manualFrameDelayMS.map { Double($0)/1000/speed }
         return max(Self.minimumFrameDelay,
