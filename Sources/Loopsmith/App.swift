@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor
 final class Editor: ObservableObject {
-    @Published var info: VideoInfo?
+    @Published var info: VideoInfo? { didSet { shownFrameStart = nil } }
     let player = AVPlayer()
     private var timeObserver: Any?
     private var boundaryObserver: Any?
@@ -121,7 +121,10 @@ final class Editor: ObservableObject {
     private var itemStatus: AnyCancellable?
     @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
     @Published var end = 1.0 { didSet { updatePlaybackBoundary() } }
-    @Published var playhead = 0.0
+    @Published var playhead = 0.0 { didSet { if playhead != oldValue { refreshShownFrame() } } }
+    /// The actual start of the frame on screen while paused (`refreshShownFrame`); nil during playback.
+    @Published private(set) var shownFrameStart: Double?
+    private(set) var shownFrameLookup: Task<Void, Never>?
     /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
     /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
@@ -193,12 +196,12 @@ final class Editor: ObservableObject {
         if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
         if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
     }
-    func pause() { playing = false; player.pause() }
+    func pause() { playing = false; player.pause(); refreshShownFrame() }
     func togglePlayback() {
         guard let info, !busy else { return }
         if playing { pause(); return }
         guard start >= 0, end > start, end <= info.duration + 0.001 else { return }
-        playing = true
+        playing = true; refreshShownFrame()
         if playhead < start || playhead >= end - 0.02 { restartSelection() }
         else { player.play() }
     }
@@ -225,9 +228,10 @@ final class Editor: ObservableObject {
         guard let info, seconds.isFinite else { return }
         pause()
         let target = min(info.duration, max(info.firstFrameTime, seconds))
-        playhead = target
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target); aimedTime = aim
+        playhead = target
+        refreshShownFrame() // the frame this seek shows; the file lookup need not wait for the player
         player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
@@ -281,7 +285,26 @@ final class Editor: ObservableObject {
     }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
-    var currentFrame: Int { (info?.frameIndex(at: playhead) ?? 0) + 1 }
+    /// 1-based number of the frame on screen. While paused it is the looked-up frame's own number, so it
+    /// always names the frame shown; during playback (and before the first lookup) it is estimated from
+    /// the playhead. For variable-rate footage both are estimates from the nominal rate.
+    var currentFrame: Int {
+        guard let info else { return 1 }
+        if let shownFrameStart { return info.frameIndex(ofFrameStartingAt: shownFrameStart) + 1 }
+        return info.frameIndex(at: playhead) + 1
+    }
+    /// Looks up the start of the frame on screen while paused, for `currentFrame`. Until a newer lookup
+    /// returns, the previous frame's number stays rather than an estimate that could name a neighbor.
+    private func refreshShownFrame() {
+        shownFrameLookup?.cancel(); shownFrameLookup = nil
+        guard let info, !playing else { shownFrameStart = nil; return }
+        let shown = shownTime
+        shownFrameLookup = Task { [self] in
+            let frameStart = await info.frameStart(showing: shown)
+            guard !Task.isCancelled else { return }
+            shownFrameStart = frameStart
+        }
+    }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)

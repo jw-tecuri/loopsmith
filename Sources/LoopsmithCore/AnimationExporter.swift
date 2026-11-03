@@ -21,12 +21,14 @@ public actor AnimationExporter {
         let temporary = workspace.appendingPathComponent("export.\(settings.format.fileExtension)")
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         defer { generator.cancelAllCGImageGeneration() }
-        // Where Start lies in its frame decides how far the samples aim (`VideoInfo.samplingAim`).
-        let startFrame = try await generator.image(at: info.frameTime(settings.start, before: settings.end)).actualTime
-        let aim = VideoInfo.samplingAim(phase: startFrame.isNumeric ? settings.start - startFrame.seconds : 0)
+        // Each sample is the frame whose presentation interval contains its time (`VideoInfo.frameTime`), so
+        // a source frame starting even slightly after a sample time is never taken early. Sample 0 is the
+        // frame containing Start, decoded once.
+        let startImage = try await generator.image(at: info.frameTime(settings.start, before: settings.end)).image
         func image(_ index: Int) async throws -> CGImage {
             try Task.checkCancellation()
-            return try await generator.image(at: info.frameTime(settings.start + settings.sourceOffset(index), before: settings.end, aim: aim)).image
+            if index == 0 { return startImage }
+            return try await generator.image(at: info.frameTime(settings.start + settings.sourceOffset(index), before: settings.end)).image
         }
         var palette: IndexedPalette?
         if settings.usesPalette {

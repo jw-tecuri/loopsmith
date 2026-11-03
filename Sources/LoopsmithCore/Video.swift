@@ -30,9 +30,9 @@ public struct VideoInfo: Sendable {
     /// starts after the audio, as ffmpeg writes when remuxing many transport streams).
     public let firstFrameTime: Double
 
-    /// Frame times can sit up to half a container tick (ticks as coarse as 1 ms) off the nominal frame grid.
-    /// Frame counts and frame numbers treat times within this many seconds of a nominal boundary as on it,
-    /// and export samples aim this far into their frames (`samplingAim`).
+    /// Durations and selection lengths within this many seconds of a whole number of frames count as that
+    /// number (container durations are rounded to their ticks, as coarse as 1 ms). Frame lookups never use
+    /// it: they select the frame whose presentation interval contains the time.
     public static let timeTolerance = 0.002
     /// Slack for a time that differs from a frame's own time only by AVPlayer's nanosecond rounding or a
     /// floating-point conversion: far shorter than any frame, so it never crosses one.
@@ -45,9 +45,23 @@ public struct VideoInfo: Sendable {
     public var frameRate: Double { fps > 0 ? fps : 30 }
     /// Number of frames, from the nominal rate (an estimate for variable-frame-rate footage).
     public var frameCount: Int { max(1, Int(ceil((duration - firstFrameTime - Self.timeTolerance) * frameRate))) }
-    /// 0-based index of the frame on screen at `seconds`, from the nominal rate.
+    /// 0-based index of the frame on screen at `seconds`, estimated from the frame rate (no lookup); exact
+    /// for constant-rate footage whose frame times lie on the rate's grid.
     public func frameIndex(at seconds: Double) -> Int {
-        min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.timeTolerance) * frameRate))))
+        min(frameCount - 1, max(0, Int(floor((seconds - firstFrameTime + Self.roundingSlack) * frameRate))))
+    }
+    /// 0-based index of the frame that starts at `frameStart` (an actual frame time, from `frameStart(showing:)`).
+    /// Rounding to the nearest frame absorbs frame times that a coarse container clock puts a little off the
+    /// rate's grid; for variable-rate footage the index stays an estimate.
+    public func frameIndex(ofFrameStartingAt frameStart: Double) -> Int {
+        min(frameCount - 1, max(0, Int(((frameStart - firstFrameTime) * frameRate).rounded())))
+    }
+    /// The start of the frame whose presentation interval contains `shown`, looked up in the file; nil if
+    /// no frame decodes there.
+    public func frameStart(showing shown: Double) async -> Double? {
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
+        guard let actual = try? await generator.image(at: frameTime(shown)).actualTime, actual.isNumeric else { return nil }
+        return min(duration, max(firstFrameTime, actual.seconds))
     }
     /// The selection time for the frame shown at `shown`, a time the player reports or was sent to: that
     /// frame's actual presentation time, looked up in the file (no frame-rate grid is assumed, so
@@ -55,10 +69,7 @@ public struct VideoInfo: Sendable {
     /// it. An End at the clip end stays there, so a selection can include the last frame.
     public func selectionTime(showing shown: Double, forEnd: Bool) async -> Double {
         if forEnd && shown >= duration - Self.roundingSlack { return duration }
-        let fallback = min(duration, max(firstFrameTime, shown))
-        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
-        guard let actual = try? await generator.image(at: frameTime(shown)).actualTime, actual.isNumeric else { return fallback }
-        return min(duration, max(firstFrameTime, actual.seconds))
+        return await frameStart(showing: shown) ?? min(duration, max(firstFrameTime, shown))
     }
     /// The one frame-generator configuration, shared by size measurement at load, Set Start/End lookups,
     /// the exporter and the tests, so all of them see exactly the same decoded frames.
@@ -74,22 +85,14 @@ public struct VideoInfo: Sendable {
     public func time(_ seconds: Double) -> CMTime {
         CMTime(value: Int64((seconds * Double(Self.requestTimescale)).rounded()), timescale: Self.requestTimescale)
     }
-    /// The time to request (zero tolerance) for the frame on screen at `seconds`: that time plus rounding
-    /// slack, so a time is used as given. Export samples pass `aim` (`samplingAim`) to aim later; near
-    /// `limit` (the selection end, or the clip end) the aim shrinks. The request stays inside the clip and
-    /// strictly before `limit`, so it never reaches the frame there.
-    public func frameTime(_ seconds: Double, before limit: Double? = nil, aim: Double = 0) -> CMTime {
-        let upper = min(duration, limit ?? duration)
-        let aimed = min(seconds + aim, max(seconds, upper - aim))
-        return clamped(Int64(((aimed + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)), before: upper)
+    /// The time to request (zero tolerance) for the frame whose presentation interval contains `seconds`:
+    /// that time plus rounding slack (for times converted from nanosecond or floating-point values), kept
+    /// inside the clip and strictly before `limit` (the selection end, or the clip end), so it never
+    /// reaches the frame there.
+    public func frameTime(_ seconds: Double, before limit: Double? = nil) -> CMTime {
+        clamped(Int64(((seconds + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)),
+                before: min(duration, limit ?? duration))
     }
-    /// How much later than their nominal times export samples are requested, from where Start lies in its
-    /// frame (`phase`, seconds after that frame's start): enough that every sample lands at least
-    /// `timeTolerance` into a frame of the grid starting at Start's frame. From a frame-exact Start, frame
-    /// times rounded by the container (as coarse as 1 ms, so up to 0.5 ms after the nominal grid) still
-    /// select their frame; a Start inside a frame gets no aim beyond that, so the export always begins
-    /// with the frame containing Start and never skips one.
-    public static func samplingAim(phase: Double) -> Double { max(0, timeTolerance - max(0, phase)) }
     /// `tick` on `requestTimescale`, kept between the first frame and `limit` (less the rounding slack, so
     /// a limit reported a nanosecond late still excludes the frame there). The bound applies after rounding.
     private func clamped(_ tick: Int64, before limit: Double) -> CMTime {

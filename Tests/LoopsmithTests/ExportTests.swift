@@ -65,6 +65,17 @@ struct ExportTests {
         return url
     }
 
+    /// The standard fixture on a 1,000 Hz track in a 600 Hz movie behind a 1/600 s empty edit: frame k is
+    /// presented at k/10 + 1/600 s, between two track ticks, after a lead-in.
+    func offsetFixture(in folder: URL) async throws -> URL {
+        let movie = AVMutableMovie(url: try await fixture(in: folder, timescale: 1000))
+        movie.timescale = 600
+        try #require(movie.tracks(withMediaType: .video).first).insertEmptyTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 600)))
+        let url = folder.appendingPathComponent(UUID().uuidString + "-offset.mov")
+        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
+        return url
+    }
+
     /// The standard fixture with its codec renamed in the sample description: all metadata still reads,
     /// but no frame decodes (as with a codec this Mac does not support).
     func undecodableFixture(in folder: URL) async throws -> URL {

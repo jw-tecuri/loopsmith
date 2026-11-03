@@ -183,35 +183,65 @@ struct FormatTests {
         }
     }
 
-    /// Exports every source frame of clips whose frame times are rounded to the track clock (milliseconds,
-    /// or 23.976 fps on 90 kHz) and checks each decoded frame against the exact source frame.
+    /// Exports `settings` (Normal loop) as full-color APNG, which keeps repeated frames, and checks every
+    /// decoded output frame against the source frame whose presentation interval contains its sample time.
+    /// `frameStarts` are the source frames' actual presentation times. Returns the source frame of each output.
+    @discardableResult
+    func checkSampling(_ info: VideoInfo, _ settings: ExportSettings, frameStarts: [Double], in folder: URL) async throws -> [Int] {
+        let url = folder.appendingPathComponent(UUID().uuidString + ".png")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        #expect(CGImageSourceGetCount(source) == settings.frameCount)
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
+        var chosen = [Int]()
+        for output in 0..<settings.frameCount {
+            let time = settings.start + settings.sourceOffset(output)
+            let frame = try #require(frameStarts.lastIndex { $0 <= time + VideoInfo.roundingSlack })
+            chosen.append(frame)
+            let original = try await generator.image(at: info.frameTime(frameStarts[frame])).image
+            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: settings.width, height: settings.height))
+            let decoded = try rgbaBytes(try #require(CGImageSourceCreateImageAtIndex(source, output, nil)))
+            #expect(decoded == expected, "output \(output) at \(time) s should be source frame \(frame)")
+        }
+        return chosen
+    }
+
+    /// Clips whose frame times are rounded to the track clock (milliseconds, or 23.976 fps on 90 kHz): each
+    /// sample takes the frame containing it, by the actual timestamps. On the millisecond clock, frames 2, 5,
+    /// 8 and 11 start a third of a millisecond after their nominal times, so the sample there still shows the
+    /// previous frame, as a player would.
     // rateTolerance separates AVFoundation's nominal rate from the faster shortest-frame rate (30.30 / 23.981).
-    // Starts: 0, frame 1 of a millisecond clock as AVPlayer reports it (0.033, rounded down), and frame 1 of
-    // 23.976 fps on 90 kHz as AVPlayer reports it.
+    // Starts: 0, frame 1 of the millisecond clock (0.033), and frame 1 of 23.976 fps on 90 kHz as AVPlayer
+    // reports it (rounded up to the nanosecond).
     @Test(arguments: [(CMTimeScale(1000), 30.0, 0.0, 0.1), (CMTimeScale(1000), 30.0, 0.033, 0.1),
                       (CMTimeScale(90000), 24000.0 / 1001, 0.041711112, 0.002)])
-    func exportFollowsRoundedFrameTimes(timescale: CMTimeScale, rate: Double, start: Double, rateTolerance: Double) async throws {
+    func samplesTakeTheFrameContainingThemOnRoundedClocks(timescale: CMTimeScale, rate: Double, start: Double, rateTolerance: Double) async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         func ticks(_ frame: Int) -> CMTime { CMTime(value: Int64((Double(frame) / rate * Double(timescale)).rounded()), timescale: timescale) }
         let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: timescale, frameTime: ticks))
         #expect(abs(info.fps - rate) < rateTolerance, "fps \(info.fps)")
-        // `start` is a player-reported (nanosecond-rounded) frame time, so the export starts on that frame.
-        let first = Int((start * rate).rounded())
-        // Manual timing samples exactly one source frame apart, so output i should be source frame first + i.
+        // Manual timing samples at the nominal rate: 12 samples, one nominal frame apart.
         let settings = ExportSettings(start: start, end: start + 12 / rate, fps: 10, width: 80, height: 48, crop: Crop(),
-                                      format: .webp, webpLossless: true, manualFrameCount: 12, manualFrameDelayMS: 42)
-        let url = folder.appendingPathComponent("rounded.webp")
-        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
-        let data = try Data(contentsOf: url)
-        for output in 0..<settings.frameCount {
-            let original = try await generator.image(at: ticks(first + output)).image
-            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
-            var decoded = [UInt8](repeating: 0, count: expected.count)
-            #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(output), out.baseAddress, out.count) } } == 1)
-            #expect(decoded == expected, "timescale \(timescale): output \(output) should be source frame \(first + output)")
-        }
+                                      format: .apng, manualFrameCount: 12, manualFrameDelayMS: 42)
+        let chosen = try await checkSampling(info, settings, frameStarts: (0..<20).map { ticks($0).seconds }, in: folder)
+        if timescale == 1000 && start == 0 { #expect(chosen == [0, 1, 1, 3, 4, 4, 6, 7, 7, 9, 10, 10]) }
+    }
+
+    @Test func samplesNeverTakeAFrameThatStartsAfterThem() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // 24 fps exported at 50 fps: the sample at 0.040 s lies in frame 0, which lasts until 0.0417 s.
+        let film = try await VideoInfo.load(helper.fixture(in: folder, timescale: 24000) { CMTime(value: Int64($0) * 1000, timescale: 24000) })
+        let fifty = ExportSettings(start: 0, end: 0.4, fps: 50, width: 80, height: 48, crop: Crop(), format: .apng)
+        let filmFrames = try await checkSampling(film, fifty, frameStarts: (0..<20).map { Double($0) / 24 }, in: folder)
+        #expect(filmFrames.prefix(5) == [0, 0, 0, 1, 1])
+        // Variable rate with a 1 ms first frame (frames at 0, 0.001, 0.101, 0.201, …): Start 0 is frame 0.
+        func vfr(_ frame: Int) -> CMTime { CMTime(value: frame == 0 ? 0 : Int64(1 + (frame - 1) * 100), timescale: 1000) }
+        let variable = try await VideoInfo.load(helper.fixture(in: folder, timescale: 1000, frameTime: vfr))
+        let tenths = ExportSettings(start: 0, end: 0.5, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
+        let variableFrames = try await checkSampling(variable, tenths, frameStarts: (0..<20).map { vfr($0).seconds }, in: folder)
+        #expect(variableFrames == [0, 1, 2, 3, 4])
     }
 
     @Test func videoStartingAfterZeroExportsFromItsFirstFrame() async throws {
@@ -242,34 +272,18 @@ struct FormatTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         // 0.099 s lies in frame 0 (0–0.1 s) of the 10 fps fixture. A fixed 2 ms aim exported frames 1, 2, 3.
         let info = try await VideoInfo.load(helper.fixture(in: folder))
-        let settings = ExportSettings(start: 0.099, end: 0.399, fps: 10, width: 80, height: 48, crop: Crop(),
-                                      format: .webp, webpLossless: true)
-        let url = folder.appendingPathComponent("early.webp")
-        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
-        let data = try Data(contentsOf: url)
-        #expect(settings.frameCount == 3)
-        for frame in 0..<3 {
-            let original = try await generator.image(at: info.time(Double(frame) / 10 + 0.05)).image
-            let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
-            var decoded = [UInt8](repeating: 0, count: expected.count)
-            #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(frame), out.baseAddress, out.count) } } == 1)
-            #expect(decoded == expected, "output \(frame) should be source frame \(frame)")
-        }
+        let settings = ExportSettings(start: 0.099, end: 0.399, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
+        let chosen = try await checkSampling(info, settings, frameStarts: (0..<20).map { Double($0) / 10 }, in: folder)
+        #expect(chosen == [0, 1, 2])
     }
 
     @Test func framesPresentedBetweenTrackTicksAreFoundAndExported() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        // A 1,000 Hz track in a 600 Hz movie behind a 1/600 s empty edit: frame k is presented at
-        // k/10 + 1/600 s, between two track ticks, so requests rounded to track ticks found frame k - 1.
-        let movie = AVMutableMovie(url: try await helper.fixture(in: folder, timescale: 1000))
-        movie.timescale = 600
+        // Frame k is presented at k/10 + 1/600 s, between two track ticks, so requests rounded to track
+        // ticks found frame k - 1.
         let lead = CMTime(value: 1, timescale: 600)
-        try #require(movie.tracks(withMediaType: .video).first).insertEmptyTimeRange(CMTimeRange(start: .zero, duration: lead))
-        let url = folder.appendingPathComponent("offset.mov")
-        try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
-        let info = try await VideoInfo.load(url)
+        let info = try await VideoInfo.load(helper.offsetFixture(in: folder))
         #expect(abs(info.firstFrameTime - lead.seconds) < 1e-9)
         func frameStart(_ frame: Int) -> Double { Double(frame) / 10 + lead.seconds }
         for frame in 1...5 {
@@ -278,24 +292,12 @@ struct FormatTests {
             #expect(abs(await info.selectionTime(showing: frameStart(frame) - 4e-10, forEnd: false) - frameStart(frame)) < 1e-6)
         }
         // Export sampling: one sample inside frame 1 just before End, and a selection starting exactly at frame 2.
-        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: url))
-        let cases = [(ExportSettings(start: 0.10175, end: 0.1018, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp,
-                                     webpLossless: true, manualFrameCount: 1, manualFrameDelayMS: 100), [1]),
-                     (ExportSettings(start: frameStart(2), end: frameStart(5), fps: 10, width: 80, height: 48, crop: Crop(),
-                                     format: .webp, webpLossless: true), [2, 3, 4])]
-        for (index, (settings, frames)) in cases.enumerated() {
-            let output = folder.appendingPathComponent("offset-\(index).webp")
-            try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
-            let data = try Data(contentsOf: output)
-            #expect(settings.frameCount == frames.count)
-            for (position, frame) in frames.enumerated() {
-                let original = try await generator.image(at: info.time(frameStart(frame) + 0.05)).image
-                let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(), width: 80, height: 48))
-                var decoded = [UInt8](repeating: 0, count: expected.count)
-                #expect(decoded.withUnsafeMutableBufferPointer { out in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to: UInt8.self).baseAddress, data.count, Int32(position), out.baseAddress, out.count) } } == 1)
-                #expect(decoded == expected, "case \(index): output \(position) should be source frame \(frame)")
-            }
-        }
+        let frameStarts = (0..<20).map(frameStart)
+        let nearEnd = ExportSettings(start: 0.10175, end: 0.1018, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng,
+                                     manualFrameCount: 1, manualFrameDelayMS: 100)
+        #expect(try await checkSampling(info, nearEnd, frameStarts: frameStarts, in: folder) == [1])
+        let fromFrame2 = ExportSettings(start: frameStart(2), end: frameStart(5), fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
+        #expect(try await checkSampling(info, fromFrame2, frameStarts: frameStarts, in: folder) == [2, 3, 4])
     }
 
     @Test func undecodableVideoIsRejectedAtImport() async throws {

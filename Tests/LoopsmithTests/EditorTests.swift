@@ -55,6 +55,31 @@ import LoopsmithCore
         #expect(editor.info?.url == second && !editor.loading)
     }
 
+    @Test func frameCounterNamesTheFrameShownAroundBoundaries() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A plain 10 fps clip, and the same frames behind a 1/600 s lead-in on a 600 Hz movie clock.
+        for (url, lead) in [(try await helper.fixture(in: folder), 0.0), (try await helper.offsetFixture(in: folder), 1.0 / 600)] {
+            let editor = try await loaded(url)
+            let info = try #require(editor.info)
+            try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
+            let frameStarts = (0..<20).map { Double($0) / 10 + lead }
+            for boundary in [1, 7] {
+                let edge = frameStarts[boundary]
+                // Just before, a nanosecond before (as AVPlayer reports a frame time), exactly at, just after.
+                for time in [edge - 0.001, edge - 4e-10, edge, edge + 0.001] {
+                    editor.seek(time)
+                    try await eventually("the seek to \(time) s") { editor.player.currentTime() == info.frameTime(time) }
+                    await editor.shownFrameLookup?.value
+                    let shownTime = editor.player.currentTime().seconds
+                    let shown = try #require(frameStarts.lastIndex { $0 <= shownTime + VideoInfo.roundingSlack })
+                    #expect(editor.currentFrame == shown + 1, "lead \(lead): at \(time) s the player shows frame \(shown + 1)")
+                    #expect(shown == (time < edge - 1e-6 ? boundary - 1 : boundary))
+                }
+            }
+        }
+    }
+
     @Test func setStartAndSetEndUseTheFrameShownAndBlockExportWhilePending() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
