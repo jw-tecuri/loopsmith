@@ -117,6 +117,13 @@ struct TimingTests {
         #expect(abs(seconds(clip.frameTime(0.0997)) - 0.0997) < 2e-6)
         #expect(abs(seconds(clip.frameTime(9.9995)) - 9.9995) < 2e-6)
         #expect(seconds(clip.frameTime(10)) < 10 - VideoInfo.roundingSlack + 1e-9 && seconds(clip.frameTime(10)) > 9.999)
+        // Sampling aim: none on a clock that stores frame times exactly; on a millisecond clock just under a
+        // tick from a frame-exact Start, less from a Start inside its frame, and none a tick or more in.
+        #expect(clip.samplingAim(phase: 0) == 0)
+        var rounded = clip; rounded.frameTimeRounding = 0.001
+        #expect(abs(rounded.samplingAim(phase: 0) - 0.001) < 3e-6 && rounded.samplingAim(phase: 0) < 0.001)
+        #expect(abs(rounded.samplingAim(phase: 0.0004) - 0.0006) < 3e-6 && rounded.samplingAim(phase: 0.001) == 0)
+        #expect(abs(seconds(rounded.frameTime(0.0663, aim: rounded.samplingAim(phase: 0))) - 0.0673) < 3e-6)
         // Requests never precede the first frame (here 23.2 ms, an empty edit before the video).
         let late = VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: 10, width: 1, height: 1, fps: 30, firstFrameTime: 0.0232)
         #expect(abs(seconds(late.frameTime(0)) - 0.0232) < 1e-8 && abs(seconds(late.frameTime(1)) - 1) < 2e-6)

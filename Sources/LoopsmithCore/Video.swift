@@ -29,6 +29,10 @@ public struct VideoInfo: Sendable {
     /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
     /// starts after the audio, as ffmpeg writes when remuxing many transport streams).
     public let firstFrameTime: Double
+    /// How far the file's own clock can put a stored frame time off the regular frame grid: one tick of the
+    /// track clock when a frame is not a whole number of ticks (30 fps on a 1,000 Hz clock stores 33, 67,
+    /// 100 ms), else 0 (30 fps on 600, 15,360 or 90,000 Hz). Export samples allow for it (`samplingAim`).
+    public var frameTimeRounding = 0.0
 
     /// Durations and selection lengths within this many seconds of a whole number of frames count as that
     /// number (container durations are rounded to their ticks, as coarse as 1 ms). Frame lookups never use
@@ -89,9 +93,19 @@ public struct VideoInfo: Sendable {
     /// that time plus rounding slack (for times converted from nanosecond or floating-point values), kept
     /// inside the clip and strictly before `limit` (the selection end, or the clip end), so it never
     /// reaches the frame there.
-    public func frameTime(_ seconds: Double, before limit: Double? = nil) -> CMTime {
-        clamped(Int64(((seconds + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)),
+    /// `aim` requests that much later (`samplingAim`).
+    public func frameTime(_ seconds: Double, before limit: Double? = nil, aim: Double = 0) -> CMTime {
+        clamped(Int64(((seconds + aim + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)),
                 before: min(duration, limit ?? duration))
+    }
+    /// How much later export samples after the first are requested, from where Start lies in its frame
+    /// (`phase`, seconds after that frame's actual start). On a clock that rounds frame times
+    /// (`frameTimeRounding`), a frame can start up to a tick after its place on the grid that begins at
+    /// Start's frame; aiming that grid just under a tick late takes every frame once at the source rate
+    /// instead of repeating one and skipping the next. A Start that is already a tick or more into its
+    /// frame needs no aim, and a frame starting a full tick or more after a sample is never taken.
+    public func samplingAim(phase: Double) -> Double {
+        max(0, frameTimeRounding - 2 * Self.roundingSlack - max(0, phase))
     }
     /// `tick` on `requestTimescale`, kept between the first frame and `limit` (less the rounding slack, so
     /// a limit reported a nanosecond late still excludes the frame there). The bound applies after rounding.
@@ -118,6 +132,9 @@ public struct VideoInfo: Sendable {
         let minimumDuration = try await track.load(.minFrameDuration)
         let exact = minimumDuration.isNumeric && minimumDuration.seconds > 0 ? 1 / minimumDuration.seconds : 0
         let fps = abs(exact - nominal) <= nominal * 1e-5 ? exact : nominal
+        let ticks = Double(try await track.load(.naturalTimeScale))
+        let ticksPerFrame = fps > 0 ? ticks / fps : 0
+        let frameTimeRounding = ticks > 0 && abs(ticksPerFrame - ticksPerFrame.rounded()) > 1e-3 ? 1 / ticks : 0
         let firstSegment = try await track.load(.segments).first { !$0.isEmpty }
         let firstFrameTime = max(0, firstSegment?.timeMapping.target.start.seconds ?? 0)
         guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
@@ -131,7 +148,7 @@ public struct VideoInfo: Sendable {
         let generator = VideoInfo.frameGenerator(for: asset)
         guard let frame = try? await generator.image(at: metadata.frameTime(metadata.firstFrameTime)).image else { throw LoopsmithError.undecodableVideo }
         return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
-                         firstFrameTime: metadata.firstFrameTime)
+                         firstFrameTime: metadata.firstFrameTime, frameTimeRounding: frameTimeRounding)
     }
 }
 
