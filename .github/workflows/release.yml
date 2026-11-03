@@ -1,0 +1,58 @@
+name: Release
+
+# Manually triggered: Actions → Release → Run workflow, with the version to publish. Tests, builds the
+# ad-hoc signed app, and publishes it as a GitHub release tagged v<version> on the selected branch's commit.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, like 0.7.0 (creates tag v0.7.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - name: Check the version
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$VERSION' is not of the form 1.2.3"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists"; exit 1
+          fi
+      - name: Select the newest installed Xcode (Swift Testing needs Swift 6)
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1)"
+      - name: Record OS and toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+      - name: Test
+        run: bash scripts/test.sh
+      - name: Build the app
+        run: LOOPSMITH_VERSION="$VERSION" bash scripts/build-app.sh
+      - name: Package
+        env:
+          RELEASE_SOURCE: "[this workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) of commit ${{ github.sha }}"
+        run: bash scripts/package-release.sh
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/Loopsmith.zip \
+            --title "Loopsmith $VERSION" --notes-file dist/release-notes.md --generate-notes --target "$GITHUB_SHA"
