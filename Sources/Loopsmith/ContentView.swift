@@ -114,7 +114,7 @@ struct ContentView: View {
     var trimControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             trimRow("Start", color: .green, value: Binding(get: { model.start }, set: { model.setStart($0) }), setIcon: "pin.fill", goIcon: "arrow.left.to.line")
-            trimRow("End", color: .red, value: Binding(get: { model.end }, set: { model.setEnd($0) }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
+            trimRow("End", color: .red, value: Binding(get: { model.lastFrame }, set: { model.setLastFrame($0) }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
         }
     }
     func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
@@ -128,8 +128,8 @@ struct ContentView: View {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(width: 74)
-            }.help(name == "End" ? "End the selection at the start of the frame shown; that frame is not exported. At the end of the clip, the last frame is included."
-                                 : "Start the selection at the start of the frame shown; it is the first exported frame.")
+            }.help(name == "End" ? "End the selection with the frame shown; it is the last exported frame."
+                                 : "Start the selection with the frame shown; it is the first exported frame.")
             Button { model.seek(value.wrappedValue) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: goIcon).frame(width: 16)

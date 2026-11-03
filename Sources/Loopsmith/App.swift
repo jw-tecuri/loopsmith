@@ -105,9 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
-    let player = AVPlayer()
+    let player = AVQueuePlayer()
+    /// Loops exactly the selection while playing (`loopSelection`). After a pause it stays, with looping
+    /// off, until the next play or load: releasing it would also remove the item on screen, which is then
+    /// free to seek and step anywhere in the clip.
+    private var looper: AVPlayerLooper?
+    private var looping = false
+    private var asset: AVURLAsset?
     private var timeObserver: Any?
-    private var boundaryObserver: Any?
     private var seekID = UUID()
     /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
     /// rather than the player's reports on the way there.
@@ -116,13 +121,12 @@ final class Editor: ObservableObject {
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
     /// new item loads) and must not replace the requested time.
     private var aimedTime: CMTime?
-    private var loopingBack = false
-    private var endNotification: NSObjectProtocol?
     private var itemStatus: AnyCancellable?
-    @Published var start = 0.0 { didSet { updatePlaybackBoundary() } }
-    @Published var end = 1.0 { didSet { updatePlaybackBoundary() } }
-    /// While paused, always a frame start or the clip end (`VideoInfo.nearestPosition`); during playback,
-    /// the player's time.
+    /// The selection: Start is its first frame's start; End is exclusive, the end of its last frame
+    /// (`lastFrame`), which is how the UI shows and edits it.
+    @Published var start = 0.0 { didSet { if start != oldValue { selectionChanged() } } }
+    @Published var end = 1.0 { didSet { if end != oldValue { selectionChanged() } } }
+    /// While paused, always a frame start (`VideoInfo.nearestFrameStart`); during playback, the player's time.
     @Published var playhead = 0.0
     /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
     /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
@@ -172,11 +176,9 @@ final class Editor: ObservableObject {
     private var importID = UUID()
     init() {
         player.isMuted = true
-        // Selection looping has three triggers: this periodic check, a boundary observer at the
-        // selection end, and the end-of-item notification. Any one of them restarts playback.
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self, !self.loopingBack, !self.seeking, time.seconds.isFinite,
+                guard let self, !self.seeking, time.seconds.isFinite,
                       self.playing || time != self.aimedTime else { return }
                 // A paused player shows one frame (after a step, at its start): the playhead names that start.
                 self.playhead = self.playing ? time.seconds : self.info?.frameStart(at: time.seconds) ?? time.seconds
@@ -185,20 +187,17 @@ final class Editor: ObservableObject {
                 if !self.playing, let info = self.info, time.seconds < info.firstFrameTime - VideoInfo.timeTolerance {
                     self.seek(info.firstFrameTime)
                 }
-                if self.playing && time.seconds >= self.end - 0.005 { self.restartSelection() }
             }
         }
     }
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
-        if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
-        if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
     }
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
     /// position (the player already shows that frame).
     func pause() {
         let stopping = playing
-        playing = false; player.pause()
+        playing = false; player.pause(); stopLooping()
         if stopping, let info { seek(info.frameStart(at: shownTime)) }
     }
     func togglePlayback() {
@@ -206,32 +205,39 @@ final class Editor: ObservableObject {
         if playing { pause(); return }
         guard start >= 0, end > start, end <= info.duration + 0.001 else { return }
         playing = true
-        if playhead < start || playhead >= end - 0.02 { restartSelection() }
-        else { player.play() }
+        loopSelection(resumingAt: playhead)
     }
-    private func restartSelection() {
-        guard !loopingBack, let info else { return }
-        loopingBack = true
-        let target = min(max(0, start), info.duration)
-        player.seek(to: info.frameTime(target), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.loopingBack = false
-                if finished && self.playing { self.player.play() }
-            }
+    /// Plays the selection as a seamless loop. AVPlayerLooper queues copies of the item limited to the
+    /// exported frames, from Start up to (not including) End, so playback wraps around without a seek and
+    /// never shows a frame outside them. Playback resumes at `time` when that lies inside the selection.
+    private func loopSelection(resumingAt time: Double? = nil) {
+        guard let info, let asset else { return }
+        let range = CMTimeRange(start: info.frameTime(start), end: info.frameTime(end, before: end))
+        looper?.disableLooping(); looper = nil
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
+        looping = true
+        if let time, time > start, time < end {
+            player.seek(to: info.frameTime(time, before: end), toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        player.play()
     }
-    private func updatePlaybackBoundary() {
-        if let boundaryObserver { player.removeTimeObserver(boundaryObserver); self.boundaryObserver = nil }
-        guard let info, end.isFinite, end > start, end > 0 else { pause(); return }
-        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: info.time(end))], queue: .main) { [weak self] in
-            Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
-        }
+    /// Ends the loop on the item on screen and frees that item to seek and step anywhere in the clip.
+    private func stopLooping() {
+        guard looping else { return }
+        looping = false; looper?.disableLooping()
+        for item in player.items() where item !== player.currentItem { player.remove(item) }
+        player.currentItem?.forwardPlaybackEndTime = .invalid
+        player.currentItem?.reversePlaybackEndTime = .invalid
+    }
+    /// A selection changed during playback loops the new one, or stops if it is no longer valid.
+    private func selectionChanged() {
+        guard playing else { return }
+        if end > start { loopSelection(resumingAt: player.currentTime().seconds) } else { pause() }
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
         pause()
-        let target = info.nearestPosition(seconds)
+        let target = info.nearestFrameStart(seconds)
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target); aimedTime = aim
         playhead = target
@@ -244,22 +250,21 @@ final class Editor: ObservableObject {
         }
     }
     func step(_ direction: Double) {
-        if let event = NSApp.currentEvent, event.type == .keyDown,
+        if let event = NSApp?.currentEvent, event.type == .keyDown,
            event.keyCode == 123 || event.keyCode == 124, // Left / Right arrow
            let editor = (event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder ?? NSApp.mainWindow?.firstResponder) as? NSTextView {
             editor.interpretKeyEvents([event])
             return
         }
-        guard !busy, let item = player.currentItem else { return }
-        // Stop without pause()'s seek to the frame start: the step moves on from the frame on screen.
-        playing = false; player.pause()
-        seekID = UUID(); seeking = false; aimedTime = nil // a step supersedes a pending seek; the observer tracks it
-        item.step(byCount: direction < 0 ? -1 : 1)
+        guard !busy, let info else { return }
+        // One frame from the frame on screen, by the file's own frame list (during a pending seek, from the
+        // frame it goes to, so held keys keep stepping).
+        let index = min(info.frameCount - 1, max(0, info.frameIndex(at: shownTime) + (direction < 0 ? -1 : 1)))
+        seek(info.frameTimes[index])
     }
     private var sourceFPS: Double { info?.frameRate ?? 30 }
     enum SelectionEdge { case start, end }
-    /// Set Start / Set End: the start of the frame on screen (`VideoInfo.selectionTime`), so Start includes
-    /// it and End excludes it; at the clip end, End includes the last frame.
+    /// Set Start / Set End: the selection starts or ends with the frame on screen (`VideoInfo.selectionTime`).
     func setSelectionEdge(_ edge: SelectionEdge) {
         guard let info else { return }
         let value = info.selectionTime(showing: shownTime, forEnd: edge == .end)
@@ -267,12 +272,15 @@ final class Editor: ObservableObject {
     }
     /// A typed or dragged Start moves to the nearest frame start.
     func setStart(_ seconds: Double) { if let info, seconds.isFinite { start = info.nearestFrameStart(seconds) } }
-    /// A typed or dragged End moves to the nearest frame boundary after the first frame, or the clip end.
-    func setEnd(_ seconds: Double) { if let info, seconds.isFinite { end = info.nearestFrameEnd(seconds) } }
+    /// The selection's last exported frame: the start of the frame that ends at End.
+    var lastFrame: Double { info.map { $0.frameStart(at: end - 2 * VideoInfo.roundingSlack) } ?? end }
+    /// A typed or dragged End names the last frame: the nearest frame start, and End becomes that frame's end.
+    func setLastFrame(_ seconds: Double) {
+        if let info, seconds.isFinite { end = info.frameEnd(at: info.nearestFrameStart(seconds)) }
+    }
     /// The time of the frame on screen: the time a pending seek asked the player for, otherwise the
-    /// player's own time; a seek to the clip end stays the clip end (End then includes the last frame).
+    /// player's own time.
     private var shownTime: Double {
-        guard let info, playhead < info.duration else { return playhead }
         if seeking, let aimedTime { return aimedTime.seconds }
         let time = player.currentTime().seconds
         return time.isFinite ? time : playhead
@@ -376,7 +384,8 @@ final class Editor: ObservableObject {
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
                 cropAspectPreset = keepCropRatio ? .original : .free
-                let item = AVPlayerItem(url: url)
+                let asset = AVURLAsset(url: url); self.asset = asset
+                let item = AVPlayerItem(asset: asset)
                 // Import decoded a frame, but playback can still fail (for example a damaged later part).
                 itemStatus = item.publisher(for: \.status).sink { [weak self] status in
                     guard status == .failed else { return }
@@ -385,11 +394,8 @@ final class Editor: ObservableObject {
                         self.error = "The video cannot be played: \(item.error?.localizedDescription ?? "unknown error")"
                     }
                 }
-                player.replaceCurrentItem(with: item)
-                if let endNotification { NotificationCenter.default.removeObserver(endNotification) }
-                endNotification = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) { [weak self] _ in
-                    Task { @MainActor [weak self] in if self?.playing == true { self?.restartSelection() } }
-                }
+                looping = false; looper?.disableLooping(); looper = nil
+                player.removeAllItems(); player.insert(item, after: nil)
                 // The selection starts at the first frame; an empty edit before it would export as a held frame.
                 start = loaded.firstFrameTime; end = loaded.duration
                 seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit

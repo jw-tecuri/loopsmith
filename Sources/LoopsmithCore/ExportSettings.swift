@@ -181,7 +181,7 @@ public struct ExportSettings: Sendable {
         // The tolerance admits a Start rounded just below a first frame after 0, never a negative one.
         guard start.isFinite, end.isFinite, start >= max(0, first - VideoInfo.timeTolerance), end > start, end <= duration + 0.001 else {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
-            return "Set End after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
+            return "Set End on or after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }
         guard Self.fpsRange.contains(fps) else { return "Set a frame rate of \(Self.fpsRange.lowerBound)–\(Self.fpsRange.upperBound) fps." }
         guard (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height) else {

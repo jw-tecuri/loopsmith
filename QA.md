@@ -6,7 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (44 pass); release build; manual checks 4, 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
+| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (45 pass); release build; manual checks 4, 6, 8, 9 and 13, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
@@ -28,8 +28,8 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 
 | # | Area | Clip | Steps | Expected |
 | --- | --- | --- | --- | --- |
-| 1 | Frame boundaries | landscape | Start 1 s. Step → to frame 39 of 180, then Set End. Focus End and click elsewhere without typing. | Summary 4 frames · 0.27 s, unchanged after the focus change. |
-| 2 | Frame shown | landscape | Play, pause mid-frame, Set Start, Go to Start. Click the timeline at 1.53 s, Set End, Go to End. Go to the clip end, Set End. | Go to Start shows the same picture frame as the pause. End 1.5 (Go to End shows frame 46, which is excluded). At the clip end, End 6 includes the last frame. |
+| 1 | Frame boundaries | landscape | Start 1 s. Step → to frame 39 of 180, then Set End. Focus End and click elsewhere without typing. | End 1.267 (frame 39 is the last exported frame); summary 5 frames · 0.30 s, unchanged after the focus change. |
+| 2 | Frame shown | landscape | Play, pause mid-frame, Set Start, Go to Start. Click the timeline at 1.53 s, Set End, Go to End. Go to the last frame, Set End. | Go to Start shows the same picture frame as the pause. Set End there gives End 1.533 (frame 47, the last exported frame), and Go to End shows it. On the last frame, Set End gives End 5.967. |
 | 3 | Lead-in | lead-in | Open. Press ← on the first frame. Type Start 0. | Opens at 1.52 s, frame 1 of 180, 90 frames · 6.00 s. ← stays on frame 1. Start clamps to 1.523. |
 | 4 | Frame snapping | landscape | Type Start 0.04 and End 0.99. Click the timeline between frames and drag the S and E markers. Pause playback mid-frame, then Set Start. Step ← and → a few times. | Start shows 0.033 and End 1. Markers, playhead and the paused position move in whole frames, and the frame number above the time always matches the picture's counter. Each step moves one frame. |
 | 5 | Focus | landscape | Focus Start, then click the upper and the lower video area. Focus crop W and output width, then click elsewhere without typing. | Every click releases the field, and → then steps a frame. No value changes. |
@@ -39,6 +39,7 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 9 | Unreadable file | a copy of `landscape.mp4` with every `avc1` replaced by `zzzz` | Open. | Alert "This video's frames cannot be decoded on this Mac…"; the previous clip stays loaded. |
 | 10 | Export and preview | landscape | Export GIF, WebP, and full-color APNG. Press ⌘Q with the preview open. | Each export opens an animated Export Preview. Quit exits. Relaunching shows only the editor. |
 | 11 | Closed-window export | landscape | Start a 300-frame APNG export (960 × 540, 50 fps, full clip), close the editor, and wait. Repeat into a folder made read-only during the export. | The preview opens when done. On failure the editor reopens with the permission error and "Export failed." |
+| 13 | Selection loop | landscape | Type Start 1 and End 1.5. Record the picture's counter (`screencapture -v -V 4 -R <counter>`) while playing for 3 s, then pause. | The recording shows counters 30 → 45 repeating (the app's frames 31–46), never 46, and no black frame. The pause rests on a frame start. |
 | 12 | Cancel while finishing | landscape | Start the same APNG export and wait for "Finishing APNG…". Press Cancel, then repeat with ⌘Q. | Cancel and Quit take effect once ImageIO is done. Neither an output nor a `.loopsmith-*` folder remains. |
 
 # Testing history
@@ -272,3 +273,12 @@ On the user's request, every position and selection edge is now a frame boundary
 - **Readout:** the frame number and frame count are the first row, with the time below in the secondary style.
 - **Tests:** editor tests cover nearest-frame landing just before, at and after boundaries (plain and behind a lead-in), the clip end, Start/End snapping, Set Start/End and pausing after playback.
 - **In the app** (manual check 4, `landscape.mp4`): the readout shows "1 / 180 frames" above "0.00 / 6.00 s"; typed Start 0.04 → 0.033 and End 0.99 → 1; a timeline click at 2.345 s → frame 71 at 2.333 s; pausing during playback → frame 17 at 0.533 s, and Set Start there → 0.533; → and ← moved one frame each; dragging the S marker to about 0.71 s → Start 0.7. The frame number matched the picture's own counter every time.
+
+## Inclusive End and exact selection loop — 2026-11-03
+
+On the user's request, End now names the last exported frame, and playback loops exactly the selected frames.
+
+- **End is inclusive:** the End field, the E marker and Go to End show the selection's last frame (`Editor.lastFrame`). A typed or dragged End lands on the nearest frame start and becomes that frame's end internally, so `ExportSettings.end` stays exclusive and the exporter is unchanged. Set End includes the frame on screen, which removes the clip-end special case: positions are always frame starts. The timeline highlights the selection to the end of its last frame. On a one-frame selection the S and E markers coincide, and the side of the pointer picks which one to drag.
+- **Exact loop:** the old loop restarted from observers once the player reached End and seeked back asynchronously, so the excluded frame at End flashed briefly. Playback now uses `AVPlayerLooper` over Start up to End on an `AVQueuePlayer`. On pause, looping is disabled but the looper is kept until the next play or load: releasing it removes its items, including the one on screen, which left the paused player empty in a first attempt.
+- **Stepping:** `AVPlayerItem.step` on a paused looper copy landed mid-frame (0.1 s → 0.35 s), so the step controls now seek to the previous or next entry of the frame list.
+- **Tests and app check:** a new editor test attaches a video output to every queued copy during a 0.3–0.6 s loop and records the presentation time of each frame delivered for display, until every selected frame was seen and the loop wrapped twice. Those are exactly frames 3, 4 and 5, never the frame at 0.6 s, and the loop wraps. The player's clock itself runs up to about 1 ms past End at each wrap, which is why the test checks the frames rather than the clock. The paused item still seeks and steps past the selection. In the app, the End field reads 5,967 for the full clip and Go to End shows frame 180 of 180. A screen recording of a 1.0–1.5 s loop (manual check 13) showed counters 30–45 six times in order, never 46, and no black frame at the start of playback.

@@ -27,7 +27,7 @@ public struct VideoInfo: Sendable {
     /// precision, otherwise the nominal rate.
     public let fps: Double
     /// Every frame's presentation start, ascending, on the movie timeline (`frameTimes(of:segments:)`).
-    /// Positions and selection edges are always one of these, or the clip end.
+    /// Positions and Start are always one of these; End is a frame's end (the next one, or the clip end).
     public let frameTimes: [Double]
     /// How far the file's own clock can put a stored frame time off the regular frame grid: one tick of the
     /// track clock when a frame is not a whole number of ticks (30 fps on a 1,000 Hz clock stores 33, 67,
@@ -62,25 +62,22 @@ public struct VideoInfo: Sendable {
     }
     /// The start of the frame on screen at `seconds`.
     public func frameStart(at seconds: Double) -> Double { frameTimes[frameIndex(at: seconds)] }
-    /// The frame start nearest to `seconds`: where a typed or dragged Start lands.
-    public func nearestFrameStart(_ seconds: Double) -> Double { nearestBoundary(seconds, in: 0...(frameCount - 1)) }
-    /// The frame boundary nearest to `seconds` after the first frame's start, or the clip end: where a typed
-    /// or dragged End lands, so a selection always holds whole frames.
-    public func nearestFrameEnd(_ seconds: Double) -> Double { nearestBoundary(seconds, in: 1...frameCount) }
-    /// The frame start or clip end nearest to `seconds`: where a seek or a click on the timeline lands.
-    public func nearestPosition(_ seconds: Double) -> Double { nearestBoundary(seconds, in: 0...frameCount) }
-    /// Boundary `index` is the start of frame `index`, or the clip end after the last frame.
-    private func boundary(_ index: Int) -> Double { index < frameCount ? frameTimes[index] : duration }
-    private func nearestBoundary(_ seconds: Double, in indices: ClosedRange<Int>) -> Double {
-        let below = min(indices.upperBound, max(indices.lowerBound, frameIndex(at: seconds)))
-        let above = min(indices.upperBound, below + 1)
-        return abs(boundary(above) - seconds) < abs(seconds - boundary(below)) ? boundary(above) : boundary(below)
+    /// The end of the frame on screen at `seconds`: the next frame's start, or the clip end after the last
+    /// frame. A selection's (exclusive) end when that frame is its last.
+    public func frameEnd(at seconds: Double) -> Double {
+        let next = frameIndex(at: seconds) + 1
+        return next < frameCount ? frameTimes[next] : duration
     }
-    /// The selection time for the frame shown at `shown` (a position, or a time the player reports): that
-    /// frame's start, so Start includes it and End excludes it. An End at the clip end stays there, so a
-    /// selection can include the last frame.
+    /// The frame start nearest to `seconds`: where a seek, a click on the timeline, or a typed or dragged
+    /// Start or End (as the last frame) lands.
+    public func nearestFrameStart(_ seconds: Double) -> Double {
+        let below = frameIndex(at: seconds), above = min(frameCount - 1, below + 1)
+        return abs(frameTimes[above] - seconds) < abs(seconds - frameTimes[below]) ? frameTimes[above] : frameTimes[below]
+    }
+    /// The selection edge for the frame shown at `shown` (a position, or a time the player reports): Start
+    /// is that frame's start and End that frame's end, so both include it.
     public func selectionTime(showing shown: Double, forEnd: Bool) -> Double {
-        forEnd && shown >= duration - Self.roundingSlack ? duration : frameStart(at: shown)
+        forEnd ? frameEnd(at: shown) : frameStart(at: shown)
     }
     /// The one frame-generator configuration, shared by size measurement at load, Set Start/End lookups,
     /// the exporter and the tests, so all of them see exactly the same decoded frames.

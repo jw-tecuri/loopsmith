@@ -309,7 +309,7 @@ struct FormatTests {
     @Test func selectionTimeIsTheStartOfTheFrameShown() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        // Constant 10 fps: anywhere inside frame 3 gives its start; the clip end gives the clip end.
+        // Constant 10 fps: anywhere inside frame 3 gives its start.
         let constant = try await VideoInfo.load(helper.fixture(in: folder))
         #expect(abs(constant.selectionTime(showing: 0.35, forEnd: false) - 0.3) < 1e-9)
         // Both sides of a frame boundary: 1 ms before frame 1 is still frame 0, and a time rounded to a
@@ -317,9 +317,9 @@ struct FormatTests {
         #expect(constant.selectionTime(showing: 0.099, forEnd: false) == 0)
         #expect(abs(constant.selectionTime(showing: 0.1 - 4e-10, forEnd: false) - 0.1) < 1e-9)
         #expect(abs(constant.selectionTime(showing: 0.101, forEnd: false) - 0.1) < 1e-9)
-        // Inside the last frame, End excludes it; only the clip end itself includes it.
-        #expect(abs(constant.selectionTime(showing: constant.duration - 0.001, forEnd: true) - 1.9) < 1e-9)
-        #expect(constant.selectionTime(showing: constant.duration, forEnd: true) == constant.duration)
+        // End includes the frame shown: it is that frame's end, the clip end for the last frame.
+        #expect(abs(constant.selectionTime(showing: 0.35, forEnd: true) - 0.4) < 1e-9)
+        #expect(constant.selectionTime(showing: constant.duration - 0.001, forEnd: true) == constant.duration)
         // A Start at the clip end is the last frame's start, not an empty selection.
         #expect(abs(constant.selectionTime(showing: constant.duration, forEnd: false) - 1.9) < 1e-9)
         // 10 frames at 30 fps, then 10 at 60 fps: no regular grid, but the real frame start is found.

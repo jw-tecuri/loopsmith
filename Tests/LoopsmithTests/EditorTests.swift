@@ -1,5 +1,6 @@
 import Testing
 import AVFoundation
+import QuartzCore
 import LoopsmithCore
 @testable import Loopsmith
 
@@ -59,7 +60,7 @@ import LoopsmithCore
     func show(_ editor: Editor, _ seconds: Double) async throws {
         let info = try #require(editor.info)
         editor.seek(seconds)
-        let aim = info.frameTime(info.nearestPosition(seconds))
+        let aim = info.frameTime(info.nearestFrameStart(seconds))
         try await eventually("the seek to \(seconds) s") { editor.player.currentTime() == aim }
     }
 
@@ -85,9 +86,16 @@ import LoopsmithCore
                     #expect(shown == frame && editor.currentFrame == frame + 1, "lead \(lead): at \(time) s")
                 }
             }
-            // Near the end, the nearest position is the clip end, which still shows (and counts) the last frame.
-            try await show(editor, info.duration - 0.01)
-            #expect(editor.playhead == info.duration && editor.currentFrame == 20)
+            // The step controls move exactly one frame, and stop at the first and last frames.
+            try await show(editor, frameStarts[1])
+            for (direction, frame) in [(1.0, 2), (1, 3), (-1, 2), (-1, 1), (-1, 0), (-1, 0)] {
+                editor.step(direction)
+                try await eventually("the step to frame \(frame + 1)") { editor.player.currentTime() == info.frameTime(frameStarts[frame]) }
+                #expect(abs(editor.playhead - frameStarts[frame]) < 1e-9 && editor.currentFrame == frame + 1)
+            }
+            // Positions are frame starts, up to the last frame's.
+            try await show(editor, info.duration)
+            #expect(abs(editor.playhead - frameStarts[19]) < 1e-9 && editor.currentFrame == 20)
         }
     }
 
@@ -97,22 +105,22 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder))
         let info = try #require(editor.info)
         func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
-        // Typed or dragged values move to the nearest frame start (Start) or frame boundary (End).
+        // Typed or dragged values move to the nearest frame start; End names the last frame, so the exclusive
+        // end the export uses is that frame's end.
         editor.setStart(0.066); #expect(near(editor.start, 0.1))
         editor.setStart(0.049); #expect(near(editor.start, 0))
-        editor.setStart(1.99); #expect(near(editor.start, 1.9)) // the last frame's start; Start is never the clip end
-        editor.setEnd(0); #expect(near(editor.end, 0.1))       // End always follows at least the first frame
-        editor.setEnd(0.44); #expect(near(editor.end, 0.4))
-        editor.setEnd(1.97); #expect(editor.end == info.duration)
-        // Set Start and Set End take the frame on screen: Start includes it, End excludes it, and at the clip
-        // end, End includes the last frame. Both are immediate.
+        editor.setStart(1.99); #expect(near(editor.start, 1.9))
+        editor.setLastFrame(0); #expect(near(editor.end, 0.1) && near(editor.lastFrame, 0)) // a one-frame selection
+        editor.setLastFrame(0.44); #expect(near(editor.end, 0.5) && near(editor.lastFrame, 0.4))
+        editor.setLastFrame(1.97); #expect(editor.end == info.duration && near(editor.lastFrame, 1.9))
+        // Set Start and Set End take the frame on screen, and both include it.
         try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
         try await show(editor, 0.33)
         editor.setSelectionEdge(.start)
         #expect(near(editor.start, 0.3))
         try await show(editor, 1.04)
         editor.setSelectionEdge(.end)
-        #expect(near(editor.end, 1.0) && editor.canExport)
+        #expect(near(editor.end, 1.1) && near(editor.lastFrame, 1.0) && editor.canExport)
         try await show(editor, info.duration)
         editor.setSelectionEdge(.end)
         #expect(editor.end == info.duration)
@@ -122,5 +130,47 @@ import LoopsmithCore
         editor.togglePlayback()
         try await eventually("the paused seek") { !editor.playing && editor.player.currentTime() == info.frameTime(editor.playhead) }
         #expect(info.frameTimes.contains(editor.playhead))
+    }
+
+    @Test func playbackLoopsExactlyTheSelectedFrames() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let info = try #require(editor.info)
+        try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
+        // Frames 3 to 5 of the 10 fps clip: 0.3 s up to (not including) 0.6 s.
+        editor.setStart(0.3); editor.setLastFrame(0.5)
+        editor.togglePlayback()
+        // The frames delivered for display, by presentation time, from every item the looper queued. The
+        // player's clock may run a moment past End at the wrap; the frame at End must never be shown.
+        var outputs: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
+        var shown: [Double] = [], clock: [Double] = []
+        func wraps() -> Int { zip(clock, clock.dropFirst()).filter { $1 < $0 - 0.1 }.count }
+        // Until every selected frame was seen and the loop wrapped twice; slower under a loaded test run.
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && (Set(shown.map { Int(($0 * 10).rounded()) }).count < 3 || wraps() < 2) {
+            for item in editor.player.items() where outputs[ObjectIdentifier(item)] == nil {
+                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+                item.add(output); outputs[ObjectIdentifier(item)] = output
+            }
+            if let item = editor.player.currentItem, let output = outputs[ObjectIdentifier(item)] {
+                let now = output.itemTime(forHostTime: CACurrentMediaTime())
+                var display = CMTime.invalid
+                if output.hasNewPixelBuffer(forItemTime: now), output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil,
+                   display.isNumeric { shown.append(display.seconds) }
+            }
+            clock.append(editor.player.currentTime().seconds)
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        editor.togglePlayback()
+        #expect(shown.allSatisfy { $0 >= 0.3 - VideoInfo.roundingSlack && $0 < 0.6 - VideoInfo.roundingSlack }, "\(shown.filter { $0 >= 0.6 - 1e-6 || $0 < 0.3 - 1e-6 })")
+        #expect(Set(shown.map { Int(($0 * 10).rounded()) }) == [3, 4, 5], "every selected frame is shown")
+        #expect(wraps() >= 2, "the selection should have looped")
+        // After the loop, the paused item still seeks and steps anywhere in the clip.
+        try await eventually("the paused seek") { !editor.playing && editor.player.currentTime() == info.frameTime(editor.playhead) }
+        try await show(editor, 1.5)
+        editor.step(1)
+        try await eventually("the step past the selection") { editor.player.currentTime() == info.frameTime(1.6) }
+        #expect(editor.currentFrame == 17)
     }
 }

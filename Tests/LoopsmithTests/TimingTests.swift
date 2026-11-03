@@ -32,12 +32,12 @@ struct TimingTests {
         // Each failure keeps its own reason, which the thrown error carries.
         let reversed = ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20, crop: Crop())
         let reason = try #require(reversed.problem(duration: 10))
-        #expect(reason.hasPrefix("Set End after Start"))
+        #expect(reason.hasPrefix("Set End on or after Start"))
         #expect(throws: LoopsmithError.invalidSettings(reason)) { try reversed.validate(duration: 10) }
         // A negative Start is rejected even within the rounding tolerance; it would time the export from
         // before the first frame while its requests are clamped to it.
         var negative = reversed; negative.start = -0.001
-        #expect(negative.problem(duration: 10)?.hasPrefix("Set End after Start") == true)
+        #expect(negative.problem(duration: 10)?.hasPrefix("Set End on or after Start") == true)
         negative.start = 0
         #expect(negative.problem(duration: 10) == nil)
         var tooMany = reversed; tooMany.start = 0; tooMany.fps = 50; tooMany.loopType = .palindrome
@@ -112,11 +112,10 @@ struct TimingTests {
         // The frame on screen comes from the frame times with only rounding slack: a nanosecond below a
         // frame's start is on it, a millisecond below is still the earlier frame.
         #expect(clip.frameIndex(at: 0.333333333) == 10 && clip.frameIndex(at: 0.0323) == 0 && clip.frameIndex(at: 0.0334) == 1)
-        // Positions and edges land on the nearest frame boundary: Start on a frame start, End after the first
-        // frame or on the clip end, a position on either.
+        // Positions and edges land on the nearest frame start; a frame's end is the next start or the clip end.
         #expect(abs(clip.nearestFrameStart(0.049) - 1.0 / 30) < 1e-12 && clip.nearestFrameStart(10) == 299.0 / 30)
-        #expect(abs(clip.nearestFrameEnd(0) - 1.0 / 30) < 1e-12 && clip.nearestFrameEnd(9.99) == 10)
-        #expect(clip.nearestPosition(-1) == 0 && clip.nearestPosition(9.99) == 10 && abs(clip.nearestPosition(0.051) - 2.0 / 30) < 1e-12)
+        #expect(clip.nearestFrameStart(-1) == 0 && abs(clip.nearestFrameStart(0.051) - 2.0 / 30) < 1e-12)
+        #expect(abs(clip.frameEnd(at: 0) - 1.0 / 30) < 1e-12 && clip.frameEnd(at: 9.99) == 10)
         // A time is requested as given, plus rounding slack, and every request stays inside the clip.
         func seconds(_ time: CMTime) -> Double { time.seconds }
         #expect(abs(seconds(clip.frameTime(0.0997)) - 0.0997) < 2e-6)
