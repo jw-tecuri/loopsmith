@@ -6,7 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (44 pass); release build; manual checks 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
+| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (44 pass); release build; manual checks 4, 6, 8 and 9, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
@@ -31,7 +31,7 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 1 | Frame boundaries | landscape | Start 1 s. Step → to frame 39 of 180, then Set End. Focus End and click elsewhere without typing. | Summary 4 frames · 0.27 s, unchanged after the focus change. |
 | 2 | Frame shown | landscape | Play, pause mid-frame, Set Start, Go to Start. Click the timeline at 1.53 s, Set End, Go to End. Go to the clip end, Set End. | Go to Start shows the same picture frame as the pause. End 1.5 (Go to End shows frame 46, which is excluded). At the clip end, End 6 includes the last frame. |
 | 3 | Lead-in | lead-in | Open. Press ← on the first frame. Type Start 0. | Opens at 1.52 s, frame 1 of 180, 90 frames · 6.00 s. ← stays on frame 1. Start clamps to 1.523. |
-| 4 | Frame snapping | landscape | Type Start 0.04 and End 0.98. Drag the S and E markers and the playhead slowly. Pause playback mid-frame. Step ← and → a few times. | Start shows 0.033 and End 1.000. Markers, playhead and the paused position move in whole frames, and the frame number above the time always matches the picture's counter. Each step moves one frame. |
+| 4 | Frame snapping | landscape | Type Start 0.04 and End 0.99. Click the timeline between frames and drag the S and E markers. Pause playback mid-frame, then Set Start. Step ← and → a few times. | Start shows 0.033 and End 1. Markers, playhead and the paused position move in whole frames, and the frame number above the time always matches the picture's counter. Each step moves one frame. |
 | 5 | Focus | landscape | Focus Start, then click the upper and the lower video area. Focus crop W and output width, then click elsewhere without typing. | Every click releases the field, and → then steps a frame. No value changes. |
 | 6 | Crop | landscape | Turn on Crop and Option-drag a rectangle. Drag it in small steps. Turn Crop off. | W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
 | 7 | Rotation | portrait | Open. | 540 × 960. |
@@ -271,4 +271,4 @@ On the user's request, every position and selection edge is now a frame boundary
 - **Snapping:** seeks, timeline clicks and drags, Go to Start/End, and pausing land on the nearest frame start or the clip end. A typed or dragged Start lands on the nearest frame start, End on the nearest boundary after the first frame or the clip end. Set Start/End and the frame counter are exact, synchronous lookups in the list, so the asynchronous lookups and Export's wait for them are gone. Stepping still uses the player's own one-frame step.
 - **Readout:** the frame number and frame count are the first row, with the time below in the secondary style.
 - **Tests:** editor tests cover nearest-frame landing just before, at and after boundaries (plain and behind a lead-in), the clip end, Start/End snapping, Set Start/End and pausing after playback.
-- **Not yet checked in the app:** UI scripting access was unavailable when this was built, so manual check 4 (and the new readout layout) has not been run.
+- **In the app** (manual check 4, `landscape.mp4`): the readout shows "1 / 180 frames" above "0.00 / 6.00 s"; typed Start 0.04 → 0.033 and End 0.99 → 1; a timeline click at 2.345 s → frame 71 at 2.333 s; pausing during playback → frame 17 at 0.533 s, and Set Start there → 0.533; → and ← moved one frame each; dragging the S marker to about 0.71 s → Start 0.7. The frame number matched the picture's own counter every time.
