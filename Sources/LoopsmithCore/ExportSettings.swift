@@ -120,6 +120,8 @@ public struct ExportSettings: Sendable {
     /// Frames are shorter than the format plays (`minimumFrameDelay`), so they are held at the minimum and
     /// the animation plays slower than the speed asks.
     public var framesHeldAtMinimum: Bool { nominalFrameDelay < minimumFrameDelay - VideoInfo.roundingSlack }
+    /// Each frame's delay as played: `nominalFrameDelay`, or the minimum when that is shorter.
+    public var playedFrameDelay: Double { max(nominalFrameDelay, minimumFrameDelay) }
     /// The speed the animation actually plays at, after holding frames at the minimum.
     public var effectiveSpeedPercent: Double { framesHeldAtMinimum ? speedPercent * nominalFrameDelay / minimumFrameDelay : speedPercent }
     // A repeating palindrome drops both turnaround duplicates; a single play returns to the first frame.

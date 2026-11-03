@@ -228,7 +228,22 @@ struct ContentView: View {
                 Divider()
                 integerControl("Frame step", value: $model.frameStep, range: 1...model.maximumFrameStep)
                     .help("Export every Nth frame of the source, for uniform motion. Each exported frame lasts N source frames at 100% speed.")
-                note("\(model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames") · \(model.outputFrameRate.formatted(.number.precision(.fractionLength(0...2)))) fps · \(Int((1000 / model.outputFrameRate).rounded())) ms per frame")
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Speed (%)").font(.system(size: 12))
+                        Spacer()
+                        Text("\(model.speedPercent.formatted(.number.precision(.fractionLength(0...1))))%").monospacedDigit()
+                    }
+                    SpeedSlider(speed: $model.speedPercent).frame(height: 25)
+                }
+                    .help("100% plays the exported frames at the source's pace. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. Loop delay is unchanged; source preview stays at normal speed.")
+                let played = model.settings.playedFrameDelay
+                note("\(model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames") · \((1 / played).formatted(.number.precision(.fractionLength(0...2)))) fps · \((played * 1000).formatted(.number.precision(.fractionLength(played < 0.02 ? 0...1 : 0...0)))) ms per frame")
+                if model.settings.framesHeldAtMinimum {
+                    let settings = model.settings
+                    Text("At this speed frames would last \((settings.nominalFrameDelay * 1000).formatted(.number.precision(.fractionLength(0...1)))) ms, but \(model.format.rawValue) plays at least \(Int((settings.minimumFrameDelay * 1000).rounded())) ms per frame, so the animation plays at \(Int(settings.effectiveSpeedPercent.rounded()))%. Use a larger frame step for a faster result.")
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                }
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -241,20 +256,6 @@ struct ContentView: View {
                      : model.loopCount == 0 ? "0 = forever" : model.loopCount == 1 ? "Play once" : "Play \(model.loopCount) times")
                 integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: ExportSettings.loopDelayRangeMS)
                     .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Speed (%)").font(.system(size: 12))
-                        Spacer()
-                        Text("\(model.speedPercent.formatted(.number.precision(.fractionLength(0...1))))%").monospacedDigit()
-                    }
-                    SpeedSlider(speed: $model.speedPercent).frame(height: 25)
-                }
-                    .help("100% plays at the frame step's rate. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. Loop delay is unchanged; source preview stays at normal speed.")
-                if model.settings.framesHeldAtMinimum {
-                    let settings = model.settings
-                    Text("At this speed frames would last \((settings.nominalFrameDelay * 1000).formatted(.number.precision(.fractionLength(0...1)))) ms, but \(model.format.rawValue) plays at least \(Int((settings.minimumFrameDelay * 1000).rounded())) ms per frame, so the animation plays at \(Int(settings.effectiveSpeedPercent.rounded()))%. Use a larger frame step for a faster result.")
-                        .font(.system(size: 12)).foregroundStyle(.orange)
-                }
                 if model.settingsAreValid {
                     note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
                     if let end = model.exportEnd {
