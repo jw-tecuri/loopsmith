@@ -226,29 +226,9 @@ struct ContentView: View {
                     ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
                 }
                 Divider()
-                Toggle("Calculate count & delay", isOn: Binding(get: { model.automaticTiming }, set: { model.setAutomaticTiming($0) }))
-                    .help("Calculate frames and timing from FPS. Turn off to set the sample count and playback delay independently.")
-                if model.automaticTiming {
-                    integerControl("Frames per second", value: $model.fps, range: ExportSettings.fpsRange)
-                } else {
-                    HStack(spacing: 4) {
-                        Text("Frames per second").font(.system(size: 12)).fixedSize()
-                        Spacer(minLength: 0)
-                        TextField("Frames per second", value: .constant(model.settings.requestedFrameRate),
-                                  format: .number.precision(.fractionLength(0...2)).grouping(.never))
-                            .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel("Frames per second")
-                        // Hidden stepper only reserves its width, keeping this row aligned with the other timing rows.
-                        Stepper("Frames per second", value: .constant(model.fps), in: ExportSettings.fpsRange).labelsHidden().fixedSize()
-                            .hidden().accessibilityHidden(true)
-                    }.disabled(true)
-                        .help("Calculated from frame delay at 100% speed. Frame count changes duration, not FPS. GIF timing may round the encoded rate.")
-                }
-                integerControl("Frame count", value: Binding(get: { model.automaticTiming ? model.settings.requestedSourceFrameCount : model.manualFrameCount }, set: { model.manualFrameCount = $0 }), range: 1...ExportSettings.maximumFrameCount)
-                    .disabled(model.automaticTiming)
-                    .help("Source samples spread across the entire selection, before Reverse or Palindrome is applied.")
-                integerControl("Frame delay (ms)", value: Binding(get: { model.automaticTiming ? model.automaticFrameDelayMS : model.manualFrameDelayMS }, set: { model.manualFrameDelayMS = $0 }), range: ExportSettings.frameDelayRangeMS)
-                    .disabled(model.automaticTiming)
-                    .help("Delay per frame at 100% speed. Every format has a \(Int(ExportSettings.minimumFrameDelay * 1000)) ms minimum; GIF delays round to 10 ms; automatic timing distributes rounding across frames.")
+                integerControl("Frame step", value: $model.frameStep, range: 1...model.maximumFrameStep)
+                    .help("Export every Nth frame of the source, for uniform motion. Each exported frame lasts N source frames at 100% speed.")
+                note("\(model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames") · \(model.outputFrameRate.formatted(.number.precision(.fractionLength(0...2)))) fps · \(Int((1000 / model.outputFrameRate).rounded())) ms per frame")
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -265,13 +245,22 @@ struct ContentView: View {
                     HStack {
                         Text("Speed (%)").font(.system(size: 12))
                         Spacer()
-                        Text("\(model.speedPercent)%").monospacedDigit()
+                        Text("\(model.speedPercent.formatted(.number.precision(.fractionLength(0...1))))%").monospacedDigit()
                     }
                     SpeedSlider(speed: $model.speedPercent).frame(height: 25)
                 }
-                    .help("100% uses the timing set above. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. FPS and frame delay above show values before Speed is applied. Loop delay is unchanged; source preview stays at normal speed.")
+                    .help("100% plays at the frame step's rate. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. Loop delay is unchanged; source preview stays at normal speed.")
+                if model.settings.framesHeldAtMinimum {
+                    let settings = model.settings
+                    Text("At this speed frames would last \((settings.nominalFrameDelay * 1000).formatted(.number.precision(.fractionLength(0...1)))) ms, but \(model.format.rawValue) plays at least \(Int((settings.minimumFrameDelay * 1000).rounded())) ms per frame, so the animation plays at \(Int(settings.effectiveSpeedPercent.rounded()))%. Use a larger frame step for a faster result.")
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                }
                 if model.settingsAreValid {
                     note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
+                    if let end = model.exportEnd {
+                        note(end.beforeEnd == 0 ? "Ends on End (frame \(end.frame))"
+                             : "Ends on frame \(end.frame), \(end.beforeEnd) before End; move End to a tick on the timeline to include it")
+                    }
                     if model.loopType != .normal {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
                     }
@@ -359,18 +348,18 @@ struct ContentView: View {
     }
 }
 
-/// Logarithmic speed slider with a tick at each doubling; 100% is centered when the range is
-/// symmetric around it (25...400).
+/// Logarithmic speed slider with a tick at each doubling; 100% is centered because the range is
+/// symmetric around it (12.5...800).
 struct SpeedSlider: NSViewRepresentable {
-    @Binding var speed: Int
+    @Binding var speed: Double
     private let range = ExportSettings.speedPercentRange
 
     func makeCoordinator() -> Coordinator { Coordinator(speed: $speed) }
 
     func makeNSView(context: Context) -> NSSlider {
-        let slider = NSSlider(value: 0, minValue: log2(Double(range.lowerBound) / 100), maxValue: log2(Double(range.upperBound) / 100),
+        let slider = NSSlider(value: 0, minValue: log2(range.lowerBound / 100), maxValue: log2(range.upperBound / 100),
                               target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        slider.numberOfTickMarks = Int(log2(Double(range.upperBound) / Double(range.lowerBound)).rounded()) + 1
+        slider.numberOfTickMarks = Int(log2(range.upperBound / range.lowerBound).rounded()) + 1
         slider.tickMarkPosition = .below
         slider.allowsTickMarkValuesOnly = false
         slider.isContinuous = true
@@ -380,16 +369,19 @@ struct SpeedSlider: NSViewRepresentable {
 
     func updateNSView(_ slider: NSSlider, context: Context) {
         context.coordinator.speed = $speed
-        slider.doubleValue = log2(Double(min(range.upperBound, max(range.lowerBound, speed))) / 100)
+        slider.doubleValue = log2(min(range.upperBound, max(range.lowerBound, speed)) / 100)
         slider.isEnabled = context.environment.isEnabled
     }
 
     final class Coordinator: NSObject {
-        var speed: Binding<Int>
-        init(speed: Binding<Int>) { self.speed = speed }
+        var speed: Binding<Double>
+        init(speed: Binding<Double>) { self.speed = speed }
         @objc func changed(_ slider: NSSlider) {
             let range = ExportSettings.speedPercentRange
-            speed.wrappedValue = min(range.upperBound, max(range.lowerBound, Int((100 * pow(2, slider.doubleValue)).rounded())))
+            // Whole percent from 100% up, tenths below, so the ends land on 12.5% and 800%.
+            let value = 100 * pow(2, slider.doubleValue)
+            let rounded = value < 100 ? (value * 10).rounded() / 10 : value.rounded()
+            speed.wrappedValue = min(range.upperBound, max(range.lowerBound, rounded))
         }
     }
 }

@@ -214,9 +214,9 @@ struct FormatTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: timescale, frameTime: ticks))
         #expect(abs(info.fps - rate) < rateTolerance, "fps \(info.fps)")
         #expect(info.frameTimeRounding == 1 / Double(timescale))
-        // Manual timing samples at the nominal rate: 12 samples, one nominal frame apart.
-        let settings = ExportSettings(start: start, end: start + 12 / rate, fps: 10, width: 80, height: 48, crop: Crop(),
-                                      format: .apng, manualFrameCount: 12, manualFrameDelayMS: 42)
+        // 12 samples at the nominal rate, one nominal frame apart.
+        let settings = ExportSettings(start: start, end: start + 12 / rate, fps: rate, width: 80, height: 48, crop: Crop(),
+                                      format: .apng)
         let first = Int((start * rate).rounded())
         try await checkSampling(info, settings, frameStarts: (0..<20).map { ticks($0).seconds }, expected: Array(first..<(first + 12)), in: folder)
     }
@@ -292,8 +292,7 @@ struct FormatTests {
         }
         // Export sampling: one sample inside frame 1 just before End, and a selection starting exactly at frame 2.
         let frameStarts = (0..<20).map(frameStart)
-        let nearEnd = ExportSettings(start: 0.10175, end: 0.1018, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng,
-                                     manualFrameCount: 1, manualFrameDelayMS: 100)
+        let nearEnd = ExportSettings(start: 0.10175, end: 0.1018, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
         try await checkSampling(info, nearEnd, frameStarts: frameStarts, expected: [1], in: folder)
         let fromFrame2 = ExportSettings(start: frameStart(2), end: frameStart(5), fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
         try await checkSampling(info, fromFrame2, frameStarts: frameStarts, expected: [2, 3, 4], in: folder)
@@ -327,11 +326,12 @@ struct FormatTests {
             CMTime(value: Int64(index < 10 ? index * 20 : 200 + (index - 10) * 10), timescale: 600)
         })
         #expect(abs(variable.selectionTime(showing: 0.41, forEnd: false) - 0.4) < 1e-9) // frame 14 starts at 240/600
-        // A dropped frame (one frame lasting 2 intervals) does not shift later frame starts.
+        // A dropped frame (one frame lasting 2 intervals) does not shift later frame starts; the raster stays 1/30 s.
         let dropped = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 5 ? index * 20 : (index + 1) * 20), timescale: 600)
         })
-        #expect(abs(dropped.selectionTime(showing: 0.18, forEnd: false) - 80.0 / 600) < 1e-9) // inside the long frame 4
+        // Inside the long frame 4 (0.133–0.2 s), the raster continues: raster frame 5 starts at 5/30 s and shows it.
+        #expect(abs(dropped.selectionTime(showing: 0.18, forEnd: false) - 5.0 / 30) < 1e-9)
         #expect(abs(dropped.selectionTime(showing: 0.21, forEnd: false) - 0.2) < 1e-9)        // frame 5 starts at 120/600
     }
 
@@ -363,13 +363,13 @@ struct FormatTests {
         #expect(info.width != 80) // the pixel aspect is applied
     }
 
-    @Test func denseManualSamplesStayInsideTheSelection() async throws {
+    @Test func denseSamplesStayInsideTheSelection() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
-        // 600 samples over 0–1 s are 1.67 ms apart; End is exactly the start of source frame 10.
-        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 80, height: 48, crop: Crop(), format: .webp,
-                                      webpLossless: true, manualFrameCount: 600, manualFrameDelayMS: 1)
+        // 240 samples over 0–1 s are 4.2 ms apart; End is exactly the start of source frame 10.
+        let settings = ExportSettings(start: 0, end: 1, fps: 240, width: 80, height: 48, crop: Crop(), format: .webp,
+                                      webpLossless: true)
         let url = folder.appendingPathComponent("dense.webp")
         try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
         let data = try Data(contentsOf: url)

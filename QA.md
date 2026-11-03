@@ -6,7 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (45 pass); release build; manual checks 4, 6, 8, 9 and 13, plus the pause and Set Start part of 2 and the opening part of 3 |
+| 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (47 pass); release build; manual checks 4, 6, 8, 9, 13, 14 and 15, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
@@ -35,10 +35,12 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 5 | Focus | landscape | Focus Start, then click the upper and the lower video area. Focus crop W and output width, then click elsewhere without typing. | Every click releases the field, and → then steps a frame. No value changes. |
 | 6 | Crop | landscape | Turn on Crop and Option-drag a rectangle. Drag it in small steps. Turn Crop off. | W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
 | 7 | Rotation | portrait | Open. | 540 × 960. |
-| 8 | Validation | any | Type Start 5, End 2. Then Start 2, End 7, 50 fps, Automatic GIF, output width 4096. | The sidebar names the trim range with the valid times, then the memory limit with the estimate. Export is disabled. |
+| 8 | Validation | any | Type Start 5, End 2. Then the full clip at frame step 1, Automatic GIF, output width 4096 (on a 24 GB Mac; less memory reaches the limit sooner). | The sidebar names the trim range with the valid times, then the memory limit with the estimate. Export is disabled. |
 | 9 | Unreadable file | a copy of `landscape.mp4` with every `avc1` replaced by `zzzz` | Open. | Alert "This video's frames cannot be decoded on this Mac…"; the previous clip stays loaded. |
 | 10 | Export and preview | landscape | Export GIF, WebP, and full-color APNG. Press ⌘Q with the preview open. | Each export opens an animated Export Preview. Quit exits. Relaunching shows only the editor. |
-| 11 | Closed-window export | landscape | Start a 300-frame APNG export (960 × 540, 50 fps, full clip), close the editor, and wait. Repeat into a folder made read-only during the export. | The preview opens when done. On failure the editor reopens with the permission error and "Export failed." |
+| 11 | Closed-window export | landscape | Start a 180-frame APNG export (960 × 540, frame step 1, full clip), close the editor, and wait. Repeat into a folder made read-only during the export. | The preview opens when done. On failure the editor reopens with the permission error and "Export failed." |
+| 14 | Frame step | landscape | Start 1, End 1.5, frame step 2. Then End 1.533. | "Every 2 frames · 15 fps · 67 ms per frame"; ticks on the timeline at the exported frames; "8 frames · 0.53 s per play · Ends on frame 45, 1 before End", then "9 frames · Ends on End (frame 47)". |
+| 15 | Speed range | landscape | With frame step 2 and GIF, drag Speed to the right end, then the left end. | 800% shows the orange note (8.3 ms frames held at 20 ms, plays at 333%) and 9 frames · 0.18 s; 12.5% shows 12,5% (or 12.5%), 4.80 s, and no note. |
 | 13 | Selection loop | landscape | Type Start 1 and End 1.5. Record the picture's counter (`screencapture -v -V 4 -R <counter>`) while playing for 3 s, then pause. | The recording shows counters 30 → 45 repeating (the app's frames 31–46), never 46, and no black frame. The pause rests on a frame start. |
 | 12 | Cancel while finishing | landscape | Start the same APNG export and wait for "Finishing APNG…". Press Cancel, then repeat with ⌘Q. | Cancel and Quit take effect once ImageIO is done. Neither an output nor a `.loopsmith-*` folder remains. |
 
@@ -286,3 +288,12 @@ On the user's request, End now names the last exported frame, and playback loops
 ## Equal frame delays — 2026-11-03
 
 With End including its whole last frame, a selection that is not a whole number of output frames ended on a short frame (17 frames of 30 fps at 15 fps: eight 67 ms frames and a 33 ms one), which shows as a hitch at the loop point. On the user's request, calculated timing now gives every output frame the same interval, the last included, rounding the frame count up to the next whole frame. This replaces the final-frame rule, which merged a final interval under 20 ms into the previous frame and so could drop the last selected frame. Timing tests cover the 17-frame case (nine frames, 0.60 s), a partial interval (1.0–1.3 s: five frames of 67 ms), 300 frames of 29.97 fps (151 frames of 67 ms), GIF's alternating 70/60 ms steps for 15 fps, and Speed scaling every interval alike.
+
+## Output controls: raster, frame step, speed range — 2026-11-03
+
+On the user's request, the timing controls are minimal and frame-based, and motion stays uniform.
+
+- **Raster:** positions, the selection and frame numbers use a regular raster (`VideoInfo.frameInterval`). For constant-rate footage it is the frame duration, so the real frames. For variable-rate footage it is the most common frame duration, with durations grouped within the clock's rounding. The user rejected the shortest duration, since one stray frame would make the raster very fine. Seeks aim `positionAim` past a raster point, so a frame the clock stores a little late still shows there. A Start's phase for sampling is measured from both the raster and the real frame, which keeps a Start taken from a clock-rounded frame time sampling every frame once.
+- **Frame step:** "every N frames" replaces Calculate count & delay, FPS, Frame count and Frame delay. The output rate is the raster rate / N, sampled by time, so long frames of variable-rate footage keep their duration. Rates that are not a whole step of the source, and rates above it, are no longer offered. The timeline draws ticks at the exported frames, and the summary says whether the export ends on End or how many frames before it. Manual count and delay are gone from `ExportSettings`. With them went the WebP duration limit, which can no longer be reached: the slowest export, 15,000 frames of 16 s plus one loop delay, is under 3 days.
+- **Speed and minimum delays:** Speed spans 12.5–800%. Browsers stretch frames of 10 ms or less, so WebP and APNG now go down to 11 ms; GIF keeps 20 ms, its shortest representable delay above that. When Speed asks for shorter frames, they are held at the minimum, and an orange note gives the speed actually played.
+- **Checks:** timing tests cover the raster (screen-recording-like timing with a held frame and an outlier, 23.976 fps on 90 kHz, ties), the per-format minimum and the effective speed. An editor test covers the frame step and the End note, and the export tests now use rate-based sampling. In the app, checks 14 and 15 passed as listed above.

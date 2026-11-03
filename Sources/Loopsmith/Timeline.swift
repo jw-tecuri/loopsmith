@@ -8,6 +8,7 @@ struct Timeline: NSViewRepresentable {
         view.duration = model.info?.duration ?? 1
         view.firstFrameTime = model.info?.firstFrameTime ?? 0
         view.start = model.start; view.end = model.lastFrame; view.selectionEnd = model.end; view.playhead = model.playhead
+        view.samples = model.sampleTimes
         view.onSeek = { model.seek($0) }
         view.onStart = { model.pause(); model.setStart($0) }
         view.onEnd = { model.pause(); model.setLastFrame($0) }
@@ -22,6 +23,8 @@ final class TimelineView: NSView {
     /// `start` and `end` are the first and last selected frames' starts, where the markers sit;
     /// `selectionEnd` is the end of the last frame, where the highlighted range ends.
     var duration = 1.0, start = 0.0, end = 1.0, selectionEnd = 1.0, playhead = 0.0
+    /// The source times the export samples, drawn as ticks when they are at least 3 points apart.
+    var samples: [Double] = []
     /// Start cannot precede the first frame (an empty edit before it would export as a held frame).
     var firstFrameTime = 0.0
     var onSeek: (Double) -> Void = { _ in }
@@ -44,6 +47,10 @@ final class TimelineView: NSView {
         if selectionEnd > start {
             NSColor.systemOrange.withAlphaComponent(0.4).setFill()
             NSBezierPath(rect: CGRect(x: x(start), y: 17, width: max(1, x(selectionEnd) - x(start)), height: 10)).fill()
+            if samples.count > 1, x(samples[1]) - x(samples[0]) >= 3 {
+                NSColor.systemOrange.setFill()
+                for sample in samples { NSBezierPath(rect: CGRect(x: x(sample) - 0.5, y: 19, width: 1, height: 6)).fill() }
+            }
         }
         for (seconds, color, label) in [(start, NSColor.systemGreen, "S"), (end, NSColor.systemRed, "E")] {
             color.setFill()

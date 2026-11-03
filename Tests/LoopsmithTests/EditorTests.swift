@@ -56,12 +56,16 @@ import LoopsmithCore
         #expect(editor.info?.url == second && !editor.loading)
     }
 
+    /// The player shows the raster position `seconds` (seeks aim `positionAim` past it).
+    func showing(_ editor: Editor, _ seconds: Double) -> Bool {
+        guard let info = editor.info else { return false }
+        return abs(editor.player.currentTime().seconds - seconds - info.positionAim) < 2e-6
+    }
     /// Seeks to `seconds` and waits until the player has arrived (`seek` snaps to the nearest position).
     func show(_ editor: Editor, _ seconds: Double) async throws {
         let info = try #require(editor.info)
         editor.seek(seconds)
-        let aim = info.frameTime(info.nearestFrameStart(seconds))
-        try await eventually("the seek to \(seconds) s") { editor.player.currentTime() == aim }
+        try await eventually("the seek to \(seconds) s") { showing(editor, info.nearestFrameStart(seconds)) }
     }
 
     @Test func positionsLandOnTheNearestFrameAndTheCounterNamesIt() async throws {
@@ -90,7 +94,7 @@ import LoopsmithCore
             try await show(editor, frameStarts[1])
             for (direction, frame) in [(1.0, 2), (1, 3), (-1, 2), (-1, 1), (-1, 0), (-1, 0)] {
                 editor.step(direction)
-                try await eventually("the step to frame \(frame + 1)") { editor.player.currentTime() == info.frameTime(frameStarts[frame]) }
+                try await eventually("the step to frame \(frame + 1)") { showing(editor, frameStarts[frame]) }
                 #expect(abs(editor.playhead - frameStarts[frame]) < 1e-9 && editor.currentFrame == frame + 1)
             }
             // Positions are frame starts, up to the last frame's.
@@ -128,8 +132,26 @@ import LoopsmithCore
         editor.setStart(0); editor.togglePlayback()
         try await Task.sleep(nanoseconds: 300_000_000)
         editor.togglePlayback()
-        try await eventually("the paused seek") { !editor.playing && editor.player.currentTime() == info.frameTime(editor.playhead) }
-        #expect(info.frameTimes.contains(editor.playhead))
+        try await eventually("the paused seek") { !editor.playing && showing(editor, editor.playhead) }
+        #expect(info.nearestFrameStart(editor.playhead) == editor.playhead)
+    }
+
+    @Test func frameStepSetsTheRateAndTheEndNoteSaysWhetherEndIsExported() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        // The 10 fps fixture starts at a step of 1 (about 15 fps is the default target).
+        #expect(editor.frameStep == 1 && editor.outputFrameRate == 10)
+        editor.frameStep = 2
+        #expect(editor.outputFrameRate == 5 && editor.settings.fps == 5)
+        // Frames 4–8 (0.3–0.7 s) at every 2nd frame: 0.3, 0.5, 0.7, so End is exported.
+        editor.setStart(0.3); editor.setLastFrame(0.7)
+        #expect(editor.sampleTimes.count == 3 && abs(editor.sampleTimes[2] - 0.7) < 1e-9)
+        #expect(editor.exportEnd?.frame == 8 && editor.exportEnd?.beforeEnd == 0)
+        // One frame longer: the last sample is still frame 8, one before End's frame 9.
+        editor.setLastFrame(0.8)
+        #expect(editor.exportEnd?.frame == 8 && editor.exportEnd?.beforeEnd == 1)
+        #expect(editor.maximumFrameStep == 10)
     }
 
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {
@@ -167,10 +189,10 @@ import LoopsmithCore
         #expect(Set(shown.map { Int(($0 * 10).rounded()) }) == [3, 4, 5], "every selected frame is shown")
         #expect(wraps() >= 2, "the selection should have looped")
         // After the loop, the paused item still seeks and steps anywhere in the clip.
-        try await eventually("the paused seek") { !editor.playing && editor.player.currentTime() == info.frameTime(editor.playhead) }
+        try await eventually("the paused seek") { !editor.playing && showing(editor, editor.playhead) }
         try await show(editor, 1.5)
         editor.step(1)
-        try await eventually("the step past the selection") { editor.player.currentTime() == info.frameTime(1.6) }
+        try await eventually("the step past the selection") { showing(editor, info.nearestFrameStart(1.6)) }
         #expect(editor.currentFrame == 17)
     }
 }

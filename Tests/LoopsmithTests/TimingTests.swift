@@ -5,30 +5,48 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {
+    @Test func rasterFollowsTheMostCommonFrameInterval() {
+        func info(_ frameTimes: [Double], fps: Double, duration: Double, rounding: Double = 0) -> VideoInfo {
+            VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: duration, width: 1, height: 1, fps: fps,
+                      frameTimes: frameTimes, frameTimeRounding: rounding)
+        }
+        // A screen recording: 60 Hz while something moves, one frame held 2 s while nothing does, and one
+        // stray 4 ms frame. The raster is 1/60 s; neither the long frame nor the outlier skews it, and the
+        // file's average rate (here about 23 fps) is ignored.
+        var times = (0..<30).map { Double($0) / 60 }
+        times += [times.last! + 2, times.last! + 2 + 0.004]
+        times += (1...30).map { times.last! + Double($0) / 60 }
+        let screen = info(times, fps: 23, duration: times.last! + 1.0 / 60)
+        #expect(abs(screen.frameInterval - 1.0 / 60) < 1e-9)
+        #expect(screen.frameCount == 181) // 3.004 s is 180.24 raster frames; the partial last one counts
+        // Inside the long frame, positions continue on the raster (each showing the held picture).
+        let inside = times[29] + 1.0
+        #expect(abs(screen.nearestFrameStart(inside) - inside) < 1.0 / 120 && screen.frameIndex(at: inside) == 29 + 60)
+        // Constant rate stays exact: 23.976 fps on 90 kHz alternates 3753 and 3754 ticks; the raster is the
+        // nominal frame duration, not the shorter of the two.
+        let film = (0..<240).map { (Double($0) * 90000 * 1001 / 24000).rounded() / 90000 }
+        let filmInfo = info(film, fps: 24000.0 / 1001, duration: 240 * 1001 / 24000.0, rounding: 1.0 / 90000)
+        #expect(abs(filmInfo.frameInterval - 1001.0 / 24000) < 1e-12 && filmInfo.frameCount == 240)
+        // A tie between two durations takes the shorter one.
+        #expect(VideoInfo.commonInterval([0.02, 0.02, 0.04, 0.04], tolerance: 0.001) == 0.02)
+    }
     @Test func validationNamesTheProblemAndLimitsImageIOMemory() throws {
         let gib = 1 << 30
         // 4,096 × 4,096 × 15,000 APNG frames would make ImageIO hold about 937.5 GiB.
-        var large = ExportSettings(start: 0, end: 10, fps: 10, width: 4096, height: 4096, crop: Crop(), format: .apng,
-                                   manualFrameCount: 15_000, manualFrameDelayMS: 20)
+        var large = ExportSettings(start: 0, end: 62.5, fps: 240, width: 4096, height: 4096, crop: Crop(), format: .apng)
         #expect(Double(large.imageIOMemoryEstimate) / Double(gib) == 937.5)
-        #expect(large.problem(duration: 10, memoryLimit: 16 * gib)?.contains("Custom GIF or WebP") == true)
-        #expect(throws: LoopsmithError.self) { try large.validate(duration: 10, memoryLimit: 16 * gib) }
+        #expect(large.problem(duration: 62.5, memoryLimit: 16 * gib)?.contains("Custom GIF or WebP") == true)
+        #expect(throws: LoopsmithError.self) { try large.validate(duration: 62.5, memoryLimit: 16 * gib) }
         large.colorMode = .automatic; large.format = .gif
         #expect(large.imageIOMemoryEstimate == 2 * 4096 * 4096 * 4 * 15_000)
         // Custom GIF and WebP encode frame by frame, so their size is not limited by memory.
         large.colorMode = .custom
-        #expect(large.imageIOMemoryEstimate == 0 && large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
+        #expect(large.imageIOMemoryEstimate == 0 && large.problem(duration: 62.5, memoryLimit: 16 * gib) == nil)
         large.format = .webp
-        #expect(large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
+        #expect(large.problem(duration: 62.5, memoryLimit: 16 * gib) == nil)
         // A small APNG fits easily.
-        large.format = .apng; large.width = 320; large.height = 180; large.manualFrameCount = 150
-        #expect(large.problem(duration: 10, memoryLimit: 16 * gib) == nil)
-        // WebP's 32-bit millisecond timestamps: 15,000 frames of 60 s at 25% speed would play 41.7 days.
-        var long = ExportSettings(start: 0, end: 10, fps: 10, width: 20, height: 20, crop: Crop(), format: .webp,
-                                  manualFrameCount: 15_000, manualFrameDelayMS: 60_000, speedPercent: 25)
-        #expect(long.problem(duration: 10)?.contains("days per play") == true)
-        long.speedPercent = 100
-        #expect(long.problem(duration: 10) == nil)
+        large.format = .apng; large.width = 320; large.height = 180; large.fps = 2.4 // 150 frames
+        #expect(large.problem(duration: 62.5, memoryLimit: 16 * gib) == nil)
         // Each failure keeps its own reason, which the thrown error carries.
         let reversed = ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20, crop: Crop())
         let reason = try #require(reversed.problem(duration: 10))
@@ -44,34 +62,39 @@ struct TimingTests {
         tooMany.end = 200
         #expect(tooMany.problem(duration: 200)?.contains("output frames") == true)
     }
-    @Test func manualSamplesSpeedAndLoopTypes() throws {
-        var settings = ExportSettings(start: 2, end: 6, fps: 15, width: 40, height: 24, crop: Crop(),
-            loopType: .reverse, loopCount: 3, loopDelayMS: 250, manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+    @Test func samplesSpeedAndLoopTypes() throws {
+        // 4 samples of 10 fps at 200%: 50 ms each, plus a 250 ms loop delay on the last.
+        var settings = ExportSettings(start: 2, end: 2.4, fps: 10, width: 40, height: 24, crop: Crop(),
+            loopType: .reverse, loopCount: 3, loopDelayMS: 250, speedPercent: 200)
         #expect(settings.frameIndices == [3,2,1,0])
-        #expect(settings.requestedFrameRate == 12.5)
-        #expect(settings.sourceOffset(3) == 3)
-        #expect(abs(settings.outputDuration-0.41) < 0.001)
+        #expect(abs(settings.sourceOffset(3) - 0.3) < 1e-12)
+        #expect(abs(settings.outputDuration-0.45) < 0.001)
         settings.loopType = .palindrome
         #expect(settings.frameIndices == [0,1,2,3,2,1])
-        #expect(abs(settings.outputDuration-0.49) < 0.001)
+        #expect(abs(settings.outputDuration-0.55) < 0.001)
         settings.loopCount = 1
         #expect(settings.frameIndices == [0,1,2,3,2,1,0])
-        settings.manualFrameCount = 15000
-        #expect(settings.requestedFrameRate == 12.5)
+        settings.end = 1502.1 // 15,001 samples
+        #expect(throws: LoopsmithError.self) { try settings.validate(duration: 2000) }
+        settings.end = 2.4; settings.loopDelayMS = -1
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
-        settings.manualFrameCount = 0
+        // Speed spans 12.5–800%.
+        settings.loopDelayMS = 0; settings.speedPercent = 12.5
+        try settings.validate(duration: 10)
+        settings.speedPercent = 12.4
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
-        settings.manualFrameCount = 4; settings.loopDelayMS = -1
+        settings.speedPercent = 801
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
-        // APNG's 16-bit millisecond delay field caps each frame at 65.535 s.
-        settings.format = .apng; settings.speedPercent = 100; settings.manualFrameDelayMS = 6000; settings.loopDelayMS = 59_535
+        // APNG's 16-bit millisecond delay field caps each frame at 65.535 s: 0.5 fps at 12.5% is 16 s a frame.
+        settings = ExportSettings(start: 0, end: 4, fps: 0.5, width: 40, height: 24, crop: Crop(), format: .apng,
+                                  loopDelayMS: 49_535, speedPercent: 12.5)
         #expect(abs(settings.longestOutputDelay - 65.535) < 1e-9)
         try settings.validate(duration: 10)
-        settings.loopDelayMS = 59_536
+        settings.loopDelayMS = 49_536
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 10) }
         settings.format = .gif
         try settings.validate(duration: 10)
-        settings.manualFrameCount = nil; settings.manualFrameDelayMS = nil; settings.fps = 30; settings.end = 600; settings.start = 0
+        settings.loopDelayMS = 0; settings.speedPercent = 100; settings.fps = 30; settings.end = 600; settings.start = 0
         #expect(settings.requestedSourceFrameCount == 18_000)
         #expect(settings.sourceFrameCount == ExportSettings.maximumFrameCount + 1)
         // End copied from the player at frame 39 of a 30 fps clip (AVPlayer reports 1.266666667 s, a few
@@ -94,9 +117,14 @@ struct TimingTests {
         // GIF's 10 ms steps alternate (70, 60, 70 ms for 15 fps) so the total stays on the grid.
         let gif = ExportSettings(start: 0, end: 1, fps: 15, width: 40, height: 24, crop: Crop())
         #expect((0..<3).map { gif.frameDelay(sourceIndex: $0) } == [0.07, 0.06, 0.07] && abs(gif.outputDuration - 1) < 1e-9)
-        // Frames faster than 20 ms are held at the minimum.
-        let fiftyFast = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 110)
-        #expect(fiftyFast.sourceFrameCount == 50 && fiftyFast.frameDelay(sourceIndex: 49) == ExportSettings.minimumFrameDelay)
+        // Frames shorter than the format plays are held at its minimum: 20 ms for GIF, 11 ms for WebP and APNG.
+        let fiftyFast = ExportSettings(start: 0, end: 1, fps: 50, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 200)
+        #expect(fiftyFast.sourceFrameCount == 50 && fiftyFast.frameDelay(sourceIndex: 49) == 0.011)
+        #expect(fiftyFast.framesHeldAtMinimum && abs(fiftyFast.effectiveSpeedPercent - 200 * 10 / 11) < 1e-9)
+        var sixty = ExportSettings(start: 0, end: 1, fps: 60, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(!sixty.framesHeldAtMinimum && abs(sixty.frameDelay(sourceIndex: 1) - 0.017) < 0.0011)
+        sixty.format = .gif
+        #expect(sixty.framesHeldAtMinimum && sixty.frameDelay(sourceIndex: 1) == 0.02 && abs(sixty.effectiveSpeedPercent - 100 / 1.2) < 1e-9)
         let fifteenFast = ExportSettings(start: 0, end: 2, fps: 15, width: 40, height: 24, crop: Crop(), format: .webp, speedPercent: 400)
         #expect(fifteenFast.sourceFrameCount == 30)
         // Speed scales every interval alike: 65/60 s at 50 fps and 25 % is 55 frames of 80 ms.
@@ -128,7 +156,7 @@ struct TimingTests {
         // Sampling aim: none on a clock that stores frame times exactly; on a millisecond clock just under a
         // tick from a frame-exact Start, less from a Start inside its frame, and none a tick or more in.
         #expect(clip.samplingAim(phase: 0) == 0)
-        var rounded = clip; rounded.frameTimeRounding = 0.001
+        let rounded = VideoInfo(url: clip.url, duration: 10, width: 1, height: 1, fps: 30, frameTimes: clip.frameTimes, frameTimeRounding: 0.001)
         #expect(abs(rounded.samplingAim(phase: 0) - 0.001) < 3e-6 && rounded.samplingAim(phase: 0) < 0.001)
         #expect(abs(rounded.samplingAim(phase: 0.0004) - 0.0006) < 3e-6 && rounded.samplingAim(phase: 0.001) == 0)
         #expect(abs(seconds(rounded.frameTime(0.0663, aim: rounded.samplingAim(phase: 0))) - 0.0673) < 3e-6)
@@ -140,9 +168,7 @@ struct TimingTests {
         #expect(seconds(clip.frameTime(1 - 1.0 / 600, before: 1)) < 1)
         // Samples a third of a millisecond apart just before End stay before it, also when End is reported a
         // nanosecond off a frame boundary.
-        let dense = ExportSettings(start: 0.099, end: 0.1, fps: 15, width: 1, height: 1, crop: Crop(),
-                                   manualFrameCount: 3, manualFrameDelayMS: 100)
-        #expect((0..<3).allSatisfy { seconds(clip.frameTime(dense.start + dense.sourceOffset($0), before: dense.end)) < 0.1 - VideoInfo.roundingSlack / 2 })
+        #expect([0.099, 0.099 + 1.0 / 3000, 0.099 + 2.0 / 3000].allSatisfy { seconds(clip.frameTime($0, before: 0.1)) < 0.1 - VideoInfo.roundingSlack / 2 })
         #expect(seconds(clip.frameTime(0.0999, before: 0.1 + 1e-9)) < 0.1 && seconds(clip.frameTime(0.0999, before: 0.1 - 1e-9)) < 0.1)
         // ImageIO drops the GIF loop extension above 32,767 plays, so Automatic GIF rejects those totals.
         var looping = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: Crop(), colorMode: .automatic,
@@ -169,15 +195,15 @@ struct TimingTests {
         #expect(OutputSizeAnchor.height(360).size(aspect: 16.0 / 9) == (640, 360))
     }
 
-    @Test func automaticGIFAndCustomGIFEncodeManualTimingAndFiniteLoops() async throws {
+    @Test func automaticGIFAndCustomGIFEncodeTimingAndFiniteLoops() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for mode in GIFColorMode.allCases {
             let url = folder.appendingPathComponent("\(mode).gif")
-            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(),
-                colorMode: mode, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
-                manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+            // 4 samples 0.32 s apart (frames 0, 3, 6, 9) at 800%: 40 ms each.
+            let settings = ExportSettings(start: 0, end: 1.28, fps: 3.125, width: 40, height: 24, crop: Crop(),
+                colorMode: mode, loopType: .reverse, loopCount: 3, loopDelayMS: 250, speedPercent: 800)
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
             let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
             #expect(CGImageSourceGetCount(source) == 4)
@@ -216,9 +242,8 @@ struct TimingTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for format in [OutputFormat.webp,.apng] {
             let url = folder.appendingPathComponent("finite.\(format.fileExtension)")
-            let settings = ExportSettings(start: 0, end: 1.5, fps: 15, width: 40, height: 24, crop: Crop(),
-                format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250,
-                manualFrameCount: 4, manualFrameDelayMS: 80, speedPercent: 200)
+            let settings = ExportSettings(start: 0, end: 1.28, fps: 3.125, width: 40, height: 24, crop: Crop(),
+                format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250, speedPercent: 800)
             let recorder = ProgressRecorder()
             try await AnimationExporter().export(info: info, settings: settings, to: url) { await recorder.add($0) }
             // APNG reports finishingProgress once every frame is added (ImageIO still encodes), then 1.
@@ -233,7 +258,7 @@ struct TimingTests {
                 #expect(data.withUnsafeBytes { LoopsmithWebPInspect($0.bindMemory(to: UInt8.self).baseAddress,data.count,&width,&height,&count,&loops,&duration) } == 1)
                 #expect(count == 4 && loops == 3 && duration == 410)
                 let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
-                let original = try await generator.image(at: info.time(1.125)).image
+                let original = try await generator.image(at: info.time(0.96)).image // the last sample, first in reverse
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: Crop(),width:40,height:24))
                 var decoded = [UInt8](repeating:0,count:expected.count)
                 #expect(decoded.withUnsafeMutableBufferPointer { output in data.withUnsafeBytes { LoopsmithWebPCopyFrame($0.bindMemory(to:UInt8.self).baseAddress,data.count,0,output.baseAddress,output.count) } } == 1)

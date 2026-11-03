@@ -27,12 +27,44 @@ public struct VideoInfo: Sendable {
     /// precision, otherwise the nominal rate.
     public let fps: Double
     /// Every frame's presentation start, ascending, on the movie timeline (`frameTimes(of:segments:)`).
-    /// Positions and Start are always one of these; End is a frame's end (the next one, or the clip end).
     public let frameTimes: [Double]
     /// How far the file's own clock can put a stored frame time off the regular frame grid: one tick of the
     /// track clock when a frame is not a whole number of ticks (30 fps on a 1,000 Hz clock stores 33, 67,
-    /// 100 ms), else 0 (30 fps on 600, 15,360 or 90,000 Hz). Export samples allow for it (`samplingAim`).
-    public var frameTimeRounding = 0.0
+    /// 100 ms), else 0 (30 fps on 600, 15,360 or 90,000 Hz). Positions and export samples allow for it
+    /// (`samplingAim`).
+    public let frameTimeRounding: Double
+    /// The raster positions, the selection and frame numbers use: a regular grid from the first frame. For
+    /// constant-rate footage it is the frame duration, so raster frames are the real frames. For variable
+    /// rate (screen recordings write a frame only when the screen changes) it is the most common frame
+    /// duration (`commonInterval`), so a long frame spans several raster frames showing the same picture
+    /// and a burst of shorter ones is thinned to the raster. A few odd frames cannot skew it.
+    public let frameInterval: Double
+
+    public init(url: URL, duration: Double, width: Int, height: Int, fps: Double, frameTimes: [Double], frameTimeRounding: Double = 0) {
+        self.url = url; self.duration = duration; self.width = width; self.height = height; self.fps = fps
+        self.frameTimes = frameTimes; self.frameTimeRounding = frameTimeRounding
+        let durations = zip(frameTimes.dropFirst(), frameTimes).map { $0 - $1 }
+        let nominal = fps > 0 ? 1 / fps : durations.min() ?? 1.0 / 30
+        // Constant rate, allowing for the clock's rounding of each frame time.
+        let constant = durations.allSatisfy { abs($0 - nominal) <= frameTimeRounding + Self.roundingSlack }
+        frameInterval = constant ? nominal : max(1.0 / 240, Self.commonInterval(durations, tolerance: max(frameTimeRounding, 1e-4)) ?? nominal)
+    }
+    /// The average of the largest group of `durations` that agree within `tolerance` (the clock's rounding:
+    /// 33 and 34 ms are both 30 fps on a millisecond clock); the shorter group on a tie.
+    static func commonInterval(_ durations: [Double], tolerance: Double) -> Double? {
+        var best: ArraySlice<Double> = [], group: ArraySlice<Double> = []
+        let sorted = durations.filter { $0 > 0 }.sorted()
+        for (index, duration) in sorted.enumerated() {
+            if let first = group.first, duration - first > tolerance + roundingSlack {
+                if group.count > best.count { best = group }
+                group = sorted[index...index]
+            } else {
+                group = sorted[(index - group.count)...index]
+            }
+        }
+        if group.count > best.count { best = group }
+        return best.isEmpty ? nil : best.reduce(0, +) / Double(best.count)
+    }
 
     /// Durations and selection lengths within this many seconds of a whole number of frames count as that
     /// number (container durations are rounded to their ticks, as coarse as 1 ms). Frame lookups never use
@@ -45,35 +77,46 @@ public struct VideoInfo: Sendable {
     /// movie timeline, where an edit list can offset them by a fraction of a track tick (a 1/600 s lead-in
     /// before a 1,000 Hz track), so a time rounded to track ticks can land just before its frame.
     public static let requestTimescale: CMTimeScale = 1_000_000_000
-    /// `fps`, or 30 when the container reports no rate.
-    public var frameRate: Double { fps > 0 ? fps : 30 }
+    /// Raster frames per second (`frameInterval`).
+    public var frameRate: Double { 1 / frameInterval }
     /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
     /// starts after the audio, as ffmpeg writes when remuxing many transport streams).
     public var firstFrameTime: Double { frameTimes.first ?? 0 }
-    public var frameCount: Int { frameTimes.count }
-    /// 0-based index of the frame on screen at `seconds`: the last frame starting at or before it.
+    /// Number of raster frames from the first frame to the clip end (a final fraction of a frame within
+    /// `timeTolerance`, from a rounded container duration, does not count).
+    public var frameCount: Int { max(1, Int(ceil((duration - firstFrameTime - Self.timeTolerance) / frameInterval))) }
+    /// 0-based raster frame at `seconds`.
     public func frameIndex(at seconds: Double) -> Int {
+        let index = ((seconds - firstFrameTime + Self.roundingSlack) / frameInterval).rounded(.down)
+        return index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0
+    }
+    private func rasterTime(_ index: Int) -> Double { firstFrameTime + Double(index) * frameInterval }
+    /// The start of the raster frame at `seconds`.
+    public func frameStart(at seconds: Double) -> Double { rasterTime(frameIndex(at: seconds)) }
+    /// The end of the raster frame at `seconds` (the clip end for the last one): a selection's exclusive end
+    /// when that frame is its last.
+    public func frameEnd(at seconds: Double) -> Double { min(duration, rasterTime(frameIndex(at: seconds) + 1)) }
+    /// The raster frame start nearest to `seconds`: where a seek, a click on the timeline, or a typed or
+    /// dragged Start or End (as the last frame) lands.
+    public func nearestFrameStart(_ seconds: Double) -> Double {
+        let index = ((seconds - firstFrameTime) / frameInterval).rounded()
+        return rasterTime(index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0)
+    }
+    /// How far `seconds` lies into its frame, for `samplingAim`: measured from its raster frame, or from the
+    /// real frame when that starts later (a Start taken from a clock-rounded frame time sits just before
+    /// its raster point, but at the start of its frame).
+    public func framePhase(at seconds: Double) -> Double {
         var low = 0, high = frameTimes.count
         while low < high {
             let middle = (low + high) / 2
             if frameTimes[middle] <= seconds + Self.roundingSlack { low = middle + 1 } else { high = middle }
         }
-        return max(0, low - 1)
+        let realStart = low > 0 ? frameTimes[low - 1] : firstFrameTime
+        return max(0, min(seconds - frameStart(at: seconds), seconds - realStart))
     }
-    /// The start of the frame on screen at `seconds`.
-    public func frameStart(at seconds: Double) -> Double { frameTimes[frameIndex(at: seconds)] }
-    /// The end of the frame on screen at `seconds`: the next frame's start, or the clip end after the last
-    /// frame. A selection's (exclusive) end when that frame is its last.
-    public func frameEnd(at seconds: Double) -> Double {
-        let next = frameIndex(at: seconds) + 1
-        return next < frameCount ? frameTimes[next] : duration
-    }
-    /// The frame start nearest to `seconds`: where a seek, a click on the timeline, or a typed or dragged
-    /// Start or End (as the last frame) lands.
-    public func nearestFrameStart(_ seconds: Double) -> Double {
-        let below = frameIndex(at: seconds), above = min(frameCount - 1, below + 1)
-        return abs(frameTimes[above] - seconds) < abs(seconds - frameTimes[below]) ? frameTimes[above] : frameTimes[below]
-    }
+    /// The time to request for the picture at a raster position: just under one tick of rounding later
+    /// (`samplingAim`), so a frame its clock stores a little late still shows there.
+    public var positionAim: Double { samplingAim(phase: 0) }
     /// The selection edge for the frame shown at `shown` (a position, or a time the player reports): Start
     /// is that frame's start and End that frame's end, so both include it.
     public func selectionTime(showing shown: Double, forEnd: Bool) -> Double {
@@ -102,8 +145,8 @@ public struct VideoInfo: Sendable {
         clamped(Int64(((seconds + aim + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)),
                 before: min(duration, limit ?? duration))
     }
-    /// How much later export samples after the first are requested, from where Start lies in its frame
-    /// (`phase`, seconds after that frame's actual start). On a clock that rounds frame times
+    /// How much later export samples are requested, from where Start lies in its raster frame (`phase`,
+    /// seconds after that frame's start). On a clock that rounds frame times
     /// (`frameTimeRounding`), a frame can start up to a tick after its place on the grid that begins at
     /// Start's frame; aiming that grid just under a tick late takes every frame once at the source rate
     /// instead of repeating one and skipping the next. A Start that is already a tick or more into its

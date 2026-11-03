@@ -28,21 +28,25 @@ public enum OutputSizeAnchor: Equatable, Sendable {
 }
 
 public struct ExportSettings: Sendable {
-    /// Shortest frame delay in every format (GIF's own minimum). Browsers stretch frames of 10 ms or less
-    /// to 100 ms, so shorter WebP/APNG frames would play far slower, not faster.
-    public static let minimumFrameDelay = 0.02
+    /// Shortest frame delay each format plays as written. Browsers stretch frames of 10 ms or less to
+    /// 100 ms; GIF stores hundredths of a second, so its shortest is 20 ms, and WebP and APNG (milliseconds)
+    /// can go down to 11 ms. Faster frames are held at this minimum (`framesHeldAtMinimum`).
+    public static func minimumFrameDelay(for format: OutputFormat) -> Double { format == .gif ? 0.02 : 0.011 }
+    public var minimumFrameDelay: Double { Self.minimumFrameDelay(for: format) }
     /// Hard limit on encoded frames, after Reverse or Palindrome is applied.
     public static let maximumFrameCount = 15_000
     /// Largest output width or height in pixels.
     public static let maximumDimension = 4096
-    public static let fpsRange = 1...50
-    public static let frameDelayRangeMS = 1...60_000
+    /// Output sampling rates (frames per second of source time); the editor offers the raster rate divided
+    /// by a whole frame step.
+    public static let frameRateRange = 0.5...240.0
     public static let loopCountRange = 0...65_535
     /// ImageIO writes no GIF loop extension (the file plays once) for larger totals; Custom GIF writes
     /// the extension itself and supports the full range.
     public static let maximumAutomaticGIFLoopCount = 32_767
     public static let loopDelayRangeMS = 0...60_000
-    public static let speedPercentRange = 25...400
+    /// Playback speed, 12.5–800% (three doublings either way of 100%).
+    public static let speedPercentRange = 12.5...800.0
     public static let colorChoices = [16, 32, 64, 128, 256]
     public static let webpQualityRange = 0.0...100.0
     /// libwebp reads `quality` as compression effort for lossless; the hidden Quality slider must not
@@ -52,11 +56,10 @@ public struct ExportSettings: Sendable {
     public var webpEncoderQuality: Double { webpLossless ? Self.webpLosslessEffort : webpQuality }
     /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
     public static let maximumAPNGFrameDelay = 65.535
-    /// libwebp stores timestamps as 32-bit millisecond counts, so one play can last about 24.9 days.
-    public static let maximumWebPDuration = Double(Int32.max) / 1000
     public var start: Double
     public var end: Double
-    public var fps: Int
+    /// Samples per second of source time; each plays for 1/fps, divided by the speed.
+    public var fps: Double
     public var width: Int
     public var height: Int
     public var crop: Crop
@@ -64,9 +67,7 @@ public struct ExportSettings: Sendable {
     /// Total plays: 0 = forever, 1 = once. Each encoder translates this into its own loop metadata.
     public var loopCount: Int
     public var loopDelayMS: Int
-    public var manualFrameCount: Int?
-    public var manualFrameDelayMS: Int?
-    public var speedPercent: Int
+    public var speedPercent: Double
     public var colorMode: GIFColorMode
     public var format: OutputFormat
     public var colors: Int
@@ -75,16 +76,14 @@ public struct ExportSettings: Sendable {
     public var webpLossless: Bool
     public var webpQuality: Double
     public var reduceAPNGColors: Bool
-    public init(start: Double, end: Double, fps: Int, width: Int, height: Int, crop: Crop,
+    public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
                 format: OutputFormat = .gif, colors: Int = 256, optimizePalette: Bool = true,
                 dither: DitherMethod = .ordered, webpLossless: Bool = false, webpQuality: Double = 80,
                 colorMode: GIFColorMode = .custom, loopType: LoopType = .normal, loopCount: Int = 0,
-                loopDelayMS: Int = 0, manualFrameCount: Int? = nil, manualFrameDelayMS: Int? = nil,
-                speedPercent: Int = 100, reduceAPNGColors: Bool = false) {
+                loopDelayMS: Int = 0, speedPercent: Double = 100, reduceAPNGColors: Bool = false) {
         self.start = start; self.end = end; self.fps = fps; self.width = width
         self.height = height; self.crop = crop
         self.loopType = loopType; self.loopCount = loopCount; self.loopDelayMS = loopDelayMS
-        self.manualFrameCount = manualFrameCount; self.manualFrameDelayMS = manualFrameDelayMS
         self.speedPercent = speedPercent; self.colorMode = colorMode
         self.format = format; self.colors = colors
         self.optimizePalette = optimizePalette; self.dither = dither
@@ -105,8 +104,7 @@ public struct ExportSettings: Sendable {
     /// Requested number of source samples, before reversing or adding a palindrome return path.
     /// May exceed the frame limit; use it for display.
     public var requestedSourceFrameCount: Int {
-        if let manualFrameCount { return max(1, manualFrameCount) }
-        let duration = end - start, rate = Double(fps)
+        let duration = end - start, rate = fps
         // One sample per output interval, each played for a whole interval: a selection that is not a whole
         // number of intervals rounds up to the next (so its last frame is never cut short), and an End within
         // rounding of an interval boundary adds none.
@@ -117,11 +115,13 @@ public struct ExportSettings: Sendable {
     /// Source samples to export, clamped to one past the frame limit so validation rejects
     /// oversized exports without building huge index arrays.
     public var sourceFrameCount: Int { min(Self.maximumFrameCount + 1, requestedSourceFrameCount) }
-    /// Requested frame rate at 100% speed, before format-specific timing rounding.
-    public var requestedFrameRate: Double {
-        if let delay = manualFrameDelayMS { return delay > 0 ? 1000 / Double(delay) : 0 }
-        return Double(fps)
-    }
+    /// Each frame's delay before the format's rounding and minimum: 1/fps at this speed.
+    public var nominalFrameDelay: Double { 1 / fps / (speedPercent / 100) }
+    /// Frames are shorter than the format plays (`minimumFrameDelay`), so they are held at the minimum and
+    /// the animation plays slower than the speed asks.
+    public var framesHeldAtMinimum: Bool { nominalFrameDelay < minimumFrameDelay - VideoInfo.roundingSlack }
+    /// The speed the animation actually plays at, after holding frames at the minimum.
+    public var effectiveSpeedPercent: Double { framesHeldAtMinimum ? speedPercent * nominalFrameDelay / minimumFrameDelay : speedPercent }
     // A repeating palindrome drops both turnaround duplicates; a single play returns to the first frame.
     public var frameCount: Int { loopType == .palindrome && sourceFrameCount > 1 ? 2 * sourceFrameCount - (loopCount == 1 ? 1 : 2) : sourceFrameCount }
     public var frameIndices: [Int] {
@@ -134,19 +134,14 @@ public struct ExportSettings: Sendable {
             return forward + ((loopCount == 1 ? 0 : 1)..<(sourceFrameCount-1)).reversed()
         }
     }
-    public func sourceOffset(_ index: Int) -> Double {
-        manualFrameCount == nil ? Double(index)/Double(fps) : Double(index)*(end-start)/Double(sourceFrameCount)
-    }
+    public func sourceOffset(_ index: Int) -> Double { Double(index) / fps }
     public func frameDelay(sourceIndex: Int) -> Double {
-        let speed = Double(max(1,speedPercent))/100
-        let offset = sourceOffset(sourceIndex)/speed
-        // Calculated timing gives every frame, the last included, the same interval; rounding the running
-        // total (not each delay) keeps GIF's 10 ms steps from drifting.
-        let next = sourceOffset(sourceIndex+1)/speed
+        let speed = speedPercent / 100
+        // Every frame, the last included, gets the same interval; rounding the running total (not each
+        // delay) keeps GIF's 10 ms steps from drifting.
+        let offset = sourceOffset(sourceIndex) / speed, next = sourceOffset(sourceIndex + 1) / speed
         let scale = format == .gif ? 100.0 : 1000.0
-        let delay = manualFrameDelayMS.map { Double($0)/1000/speed }
-        return max(Self.minimumFrameDelay,
-                   delay.map { round($0*scale)/scale } ?? (round(next*scale)-round(offset*scale))/scale)
+        return max(minimumFrameDelay, (round(next * scale) - round(offset * scale)) / scale)
     }
     public func outputDelay(outputIndex: Int, sourceIndex: Int) -> Double {
         let scale = format == .gif ? 100.0 : 1000.0
@@ -178,29 +173,26 @@ public struct ExportSettings: Sendable {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
             return "Set End on or after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }
-        guard Self.fpsRange.contains(fps) else { return "Set a frame rate of \(Self.fpsRange.lowerBound)–\(Self.fpsRange.upperBound) fps." }
+        guard fps.isFinite, Self.frameRateRange.contains(fps) else {
+            return "Set a frame rate of \(Self.frameRateRange.lowerBound.formatted())–\(Self.frameRateRange.upperBound.formatted()) fps."
+        }
         guard (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height) else {
             return "Set an output size of 1–\(Self.maximumDimension.formatted()) pixels per side."
         }
         guard crop.isValid else { return "The crop must lie inside the video frame." }
-        guard (manualFrameCount == nil) == (manualFrameDelayMS == nil), (manualFrameCount ?? 1) >= 1,
-              manualFrameDelayMS.map(Self.frameDelayRangeMS.contains) ?? true else {
-            return "Set a frame count of at least 1 and a frame delay of \(Self.frameDelayRangeMS.lowerBound)–\(Self.frameDelayRangeMS.upperBound.formatted()) ms."
-        }
         guard allowedLoopCounts.contains(loopCount) else {
             return allowedLoopCounts == Self.loopCountRange ? "Set a loop count of 0–\(Self.loopCountRange.upperBound.formatted())."
                 : "Automatic GIF supports up to \(Self.maximumAutomaticGIFLoopCount.formatted()) plays. Lower the loop count, use 0 to loop forever, or turn Automatic off."
         }
         guard Self.loopDelayRangeMS.contains(loopDelayMS) else { return "Set a loop delay of 0–\(Self.loopDelayRangeMS.upperBound.formatted()) ms." }
-        guard Self.speedPercentRange.contains(speedPercent) else { return "Set a speed of \(Self.speedPercentRange.lowerBound)–\(Self.speedPercentRange.upperBound)%." }
+        guard speedPercent.isFinite, Self.speedPercentRange.contains(speedPercent) else {
+            return "Set a speed of \(Self.speedPercentRange.lowerBound.formatted())–\(Self.speedPercentRange.upperBound.formatted())%."
+        }
         guard frameCount <= Self.maximumFrameCount else {
-            return "This export has more than \(Self.maximumFrameCount.formatted()) output frames. Shorten the selection, lower the frame rate or frame count, or use the Normal loop type."
+            return "This export has more than \(Self.maximumFrameCount.formatted()) output frames. Shorten the selection, use a larger frame step, or use the Normal loop type."
         }
         guard Self.colorChoices.contains(colors) else { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
         guard webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality) else { return "Set a WebP quality of 0–100." }
-        guard format != .webp || outputDuration <= Self.maximumWebPDuration else {
-            return "A WebP can play for at most \((Self.maximumWebPDuration / 86_400).formatted(.number.precision(.fractionLength(1)))) days per play. Shorten the frame delay, loop delay, or selection, or raise the speed."
-        }
         guard format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay else {
             return "An APNG frame, including the loop delay, can last at most \(Self.maximumAPNGFrameDelay.formatted()) s. Shorten the frame delay or loop delay, or raise the speed."
         }

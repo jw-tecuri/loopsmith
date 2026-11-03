@@ -133,14 +133,12 @@ final class Editor: ObservableObject {
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
     @Published var width = 640
     @Published var height = 360
-    @Published var fps = 15
+    /// Export every Nth raster frame: the output rate is the raster rate / N, sampled by time.
+    @Published var frameStep = 2
     @Published var loopCount = 0
     @Published var loopType: LoopType = .normal
     @Published var loopDelayMS = 0
-    @Published var automaticTiming = true
-    @Published var manualFrameCount = 15
-    @Published var manualFrameDelayMS = 67
-    @Published var speedPercent = 100
+    @Published var speedPercent = 100.0
     @Published var colorMode: GIFColorMode = .custom
     @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
@@ -239,7 +237,7 @@ final class Editor: ObservableObject {
         pause()
         let target = info.nearestFrameStart(seconds)
         let id = UUID(); seekID = id; seeking = true
-        let aim = info.frameTime(target); aimedTime = aim
+        let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
         playhead = target
         player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
@@ -262,7 +260,6 @@ final class Editor: ObservableObject {
         let index = min(info.frameCount - 1, max(0, info.frameIndex(at: shownTime) + (direction < 0 ? -1 : 1)))
         seek(info.frameTimes[index])
     }
-    private var sourceFPS: Double { info?.frameRate ?? 30 }
     enum SelectionEdge { case start, end }
     /// Set Start / Set End: the selection starts or ends with the frame on screen (`VideoInfo.selectionTime`).
     func setSelectionEdge(_ edge: SelectionEdge) {
@@ -336,23 +333,31 @@ final class Editor: ObservableObject {
         let rect = crop.pixelRect(width: info.width, height: info.height)
         return rect.width / rect.height
     }
+    /// Output frames per second of source time (`frameStep`).
+    var outputFrameRate: Double { (info?.frameRate ?? 30) / Double(frameStep) }
+    /// Steps down to about 1 fps.
+    var maximumFrameStep: Int { max(1, Int((info?.frameRate ?? 30).rounded())) }
     var settings: ExportSettings {
-        ExportSettings(start: start, end: end, fps: fps, width: width, height: height, crop: crop,
+        ExportSettings(start: start, end: end, fps: outputFrameRate, width: width, height: height, crop: crop,
                        format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
-                       manualFrameCount: automaticTiming ? nil : manualFrameCount,
-                       manualFrameDelayMS: automaticTiming ? nil : manualFrameDelayMS, speedPercent: speedPercent,
-                       reduceAPNGColors: reduceAPNGColors)
+                       speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
     }
-    /// Per-frame delay implied by FPS when count and delay are calculated.
-    var automaticFrameDelayMS: Int { max(1, Int((1000.0 / Double(max(1, fps))).rounded())) }
-    func setAutomaticTiming(_ enabled: Bool) {
-        if !enabled && automaticTiming {
-            manualFrameCount = min(ExportSettings.maximumFrameCount, settings.sourceFrameCount)
-            manualFrameDelayMS = automaticFrameDelayMS
-        }
-        automaticTiming = enabled
+    /// The source times the export samples, for the timeline's ticks; empty when they would be too many
+    /// to draw.
+    var sampleTimes: [Double] {
+        let settings = settings
+        guard info != nil, settings.end > settings.start, settings.sourceFrameCount <= 2_000 else { return [] }
+        return (0..<settings.sourceFrameCount).map { settings.start + settings.sourceOffset($0) }
+    }
+    /// How the export ends relative to End: the raster frame its last sample shows (1-based), and how many
+    /// raster frames that is before the selection's last frame (0 when End is exported).
+    var exportEnd: (frame: Int, beforeEnd: Int)? {
+        guard let info, settingsAreValid else { return nil }
+        let settings = settings
+        let frame = info.frameIndex(at: settings.start + settings.sourceOffset(settings.sourceFrameCount - 1))
+        return (frame + 1, info.frameIndex(at: lastFrame) - frame)
     }
     /// Why the current settings cannot be exported, or nil (also nil with no video loaded).
     var settingsProblem: String? {
@@ -401,7 +406,7 @@ final class Editor: ObservableObject {
                 seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
-                fps = min(15, max(1, Int(sourceFPS.rounded())))
+                frameStep = max(1, Int((loaded.frameRate / 15).rounded())) // about 15 fps
                 exported = nil; exportStatus = nil
                 status = Self.summary(loaded)
             } catch is CancellationError { return }
