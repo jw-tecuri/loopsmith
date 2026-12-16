@@ -6,27 +6,26 @@ struct Timeline: NSViewRepresentable {
     func makeNSView(context: Context) -> TimelineView { TimelineView() }
     func updateNSView(_ view: TimelineView, context: Context) {
         view.duration = model.info?.duration ?? 1
-        view.firstFrameTime = model.info?.firstFrameTime ?? 0
-        view.start = model.start; view.end = model.lastFrame; view.selectionEnd = model.end; view.playhead = model.playhead
+        view.start = model.start; view.endMarker = model.endMarker; view.selectionEnd = model.selectionEnd; view.playhead = model.playhead
+        view.endIsBoundary = model.endIsBoundary
         view.samples = model.sampleTimes
         view.onSeek = { model.seek($0) }
         view.onStart = { model.pause(); model.setStart($0) }
-        view.onEnd = { model.pause(); model.setLastFrame($0) }
+        view.onEnd = { model.pause(); model.setEnd($0) }
         view.enabled = context.environment.isEnabled
-        view.setAccessibilityValue(String(format: "%.2f seconds; selection from the frame at %.2f to the frame at %.2f", model.playhead, model.start, model.lastFrame))
+        let endLabel = model.endIsBoundary ? "End boundary" : "End frame"
+        view.setAccessibilityValue(String(format: "%.2f seconds, Start %.2f, %@ %.2f", model.playhead, model.start, endLabel, model.endMarker))
         view.needsDisplay = true
     }
 }
 
 final class TimelineView: NSView {
     var enabled = true
-    /// `start` and `end` are the first and last selected frames' starts, where the markers sit;
-    /// `selectionEnd` is the end of the last frame, where the highlighted range ends.
-    var duration = 1.0, start = 0.0, end = 1.0, selectionEnd = 1.0, playhead = 0.0
+    /// `selectionEnd` ends the highlighted range.
+    var duration = 1.0, start = 0.0, endMarker = 1.0, selectionEnd = 1.0, playhead = 0.0
+    var endIsBoundary = false
     /// The source times the export samples, drawn as ticks when they are at least 3 points apart.
     var samples: [Double] = []
-    /// Start cannot precede the first frame (an empty edit before it would export as a held frame).
-    var firstFrameTime = 0.0
     var onSeek: (Double) -> Void = { _ in }
     var onStart: (Double) -> Void = { _ in }
     var onEnd: (Double) -> Void = { _ in }
@@ -52,11 +51,20 @@ final class TimelineView: NSView {
                 for sample in samples { NSBezierPath(rect: CGRect(x: x(sample) - 0.5, y: 19, width: 1, height: 6)).fill() }
             }
         }
-        for (seconds, color, label) in [(start, NSColor.systemGreen, "S"), (end, NSColor.systemRed, "E")] {
+        for (seconds, color, label, hollow) in [(start, NSColor.systemGreen, "S", false), (endMarker, NSColor.systemRed, "E", endIsBoundary)] {
+            let position = x(seconds)
             color.setFill()
-            NSBezierPath(roundedRect: CGRect(x: x(seconds) - 6, y: 0, width: 12, height: 13), xRadius: 3, yRadius: 3).fill()
-            NSBezierPath(rect: CGRect(x: x(seconds) - 1.5, y: 12, width: 3, height: 23)).fill()
-            (label as NSString).draw(at: CGPoint(x: x(seconds) - 3, y: 0), withAttributes: [
+            NSBezierPath(roundedRect: CGRect(x: position - 6, y: 0, width: 12, height: 13), xRadius: 3, yRadius: 3).fill()
+            if hollow {
+                NSBezierPath(rect: CGRect(x: position - 0.75, y: 12, width: 1.5, height: 6)).fill()
+                color.setStroke()
+                let tick = NSBezierPath(ovalIn: CGRect(x: position - 3.5, y: 18.5, width: 7, height: 7))
+                tick.lineWidth = 1.5
+                tick.stroke()
+            } else {
+                NSBezierPath(rect: CGRect(x: position - 1.5, y: 12, width: 3, height: 23)).fill()
+            }
+            (label as NSString).draw(at: CGPoint(x: position - 3, y: 0), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.white
             ])
         }
@@ -68,11 +76,10 @@ final class TimelineView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
         let p = convert(event.locationInWindow, from: nil)
-        let a = abs(p.x - x(start)), b = abs(p.x - x(end))
-        // On a one-frame selection the markers coincide: the side of the pointer picks one.
+        let a = abs(p.x - x(start)), b = abs(p.x - x(endMarker))
+        // Pick a side when the markers coincide. Wait for a drag before moving either marker.
         if p.y < 16 && min(a, b) < 12 { drag = a < b || (a == b && p.x < x(start)) ? .start : .end }
-        else { drag = .playhead }
-        apply(p)
+        else { drag = .playhead; apply(p) }
     }
     override func mouseDragged(with event: NSEvent) { apply(convert(event.locationInWindow, from: nil)) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -80,8 +87,8 @@ final class TimelineView: NSView {
         guard enabled else { return }
         let time = min(duration, max(0, (point.x - 10) / trackWidth * duration))
         switch drag {
-        case .start: onStart(max(firstFrameTime, min(end, time)))
-        case .end: onEnd(max(start, time))
+        case .start: onStart(time)
+        case .end: onEnd(time)
         case .playhead: onSeek(time)
         }
     }

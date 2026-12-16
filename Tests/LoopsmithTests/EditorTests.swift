@@ -1,4 +1,5 @@
 import Testing
+import AppKit
 import AVFoundation
 import QuartzCore
 import LoopsmithCore
@@ -103,31 +104,39 @@ import LoopsmithCore
         }
     }
 
-    @Test func startAndEndLandOnFramesAndSetStartUsesTheFrameShown() async throws {
+    @Test func startAndEndControlsUseTheSnappedFrames() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let editor = try await loaded(helper.fixture(in: folder))
         let info = try #require(editor.info)
         func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
-        // Typed or dragged values move to the nearest frame start; End names the last frame, so the exclusive
-        // end the export uses is that frame's end.
+        // A step of one makes each source frame an End tick.
         editor.setStart(0.066); #expect(near(editor.start, 0.1))
         editor.setStart(0.049); #expect(near(editor.start, 0))
         editor.setStart(1.99); #expect(near(editor.start, 1.9))
-        editor.setLastFrame(0); #expect(near(editor.end, 0.1) && near(editor.lastFrame, 0)) // a one-frame selection
-        editor.setLastFrame(0.44); #expect(near(editor.end, 0.5) && near(editor.lastFrame, 0.4))
-        editor.setLastFrame(1.97); #expect(editor.end == info.duration && near(editor.lastFrame, 1.9))
-        // Set Start and Set End take the frame on screen, and both include it.
+        editor.setStart(0)
+        editor.setEnd(0)
+        #expect(near(editor.selectionEnd, 0.1) && near(editor.endMarker, 0) && !editor.endIsBoundary)
+        editor.setEnd(0.44)
+        #expect(near(editor.selectionEnd, 0.4) && near(editor.endMarker, 0.4) && editor.endIsBoundary)
+        editor.setEnd(1.97)
+        #expect(editor.endMarker == info.duration && editor.selectionEnd == info.duration && editor.sampleTimes.count == 20)
         try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
+        try await show(editor, editor.endMarker) // Go to End displays the last raster frame.
+        #expect(editor.currentFrame == 20)
+        editor.setSelectionEdge(.end)
+        #expect(editor.endMarker == info.duration && editor.endIsBoundary && editor.sampleTimes.count == 20)
         try await show(editor, 0.33)
         editor.setSelectionEdge(.start)
         #expect(near(editor.start, 0.3))
         try await show(editor, 1.04)
         editor.setSelectionEdge(.end)
-        #expect(near(editor.end, 1.1) && near(editor.lastFrame, 1.0) && editor.canExport)
+        #expect(near(editor.selectionEnd, 1.0) && near(editor.endMarker, 1.0) && editor.canExport)
+        editor.loopCount = 1
+        #expect(near(editor.selectionEnd, 1.1) && near(editor.endMarker, 1.0) && !editor.endIsBoundary)
         try await show(editor, info.duration)
         editor.setSelectionEdge(.end)
-        #expect(editor.end == info.duration)
+        #expect(near(editor.selectionEnd, info.duration) && near(editor.endMarker, 1.9))
         // After playback, the paused position is the start of the frame on screen.
         editor.setStart(0); editor.togglePlayback()
         try await Task.sleep(nanoseconds: 300_000_000)
@@ -136,34 +145,161 @@ import LoopsmithCore
         #expect(info.nearestFrameStart(editor.playhead) == editor.playhead)
     }
 
-    @Test func frameStepSetsTheRateAndTheNoteSaysHowTheExportMeetsTheSelection() async throws {
+    @Test func endSnapsToTheGridAndLoopTypeControlsWhichSamplesAreExported() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let editor = try await loaded(helper.fixture(in: folder))
         // The 10 fps fixture starts at a step of 1 (about 15 fps is the default target).
         #expect(editor.frameStep == 1 && editor.outputFrameRate == 10 && editor.maximumFrameStep == 10)
         #expect(editor.selectionFitNote == "Loops evenly")
-        editor.frameStep = 2
-        #expect(editor.outputFrameRate == 5 && editor.settings.fps == 5)
-        // Frames 4–8 (0.3–0.7 s, five frames) at every 2nd frame: samples 4, 6, 8.
-        editor.setStart(0.3); editor.setLastFrame(0.7)
-        #expect(editor.sampleTimes.count == 3 && abs(editor.sampleTimes[2] - 0.7) < 1e-9)
-        // Looping: five frames are not a whole number of 2-frame steps, so the step back to the start is 1.
-        #expect(editor.selectionFitNote == "Uneven loop: the step back to the start is 1 frame instead of 2; select a multiple of 2 frames (now 5) to loop evenly")
-        // A single play ends on End, a single reverse play starts on it, and a palindrome turns around on it.
+        editor.frameStep = 4
+        #expect(editor.outputFrameRate == 2.5 && editor.settings.fps == 2.5)
+        // Frame 12 snaps to the tick at frame 13. Repeating Normal and Reverse use frames 1, 5 and 9.
+        editor.setEnd(1.1)
+        #expect(abs(editor.endMarker - 1.2) < 1e-9 && editor.endIsBoundary)
+        #expect(editor.settings.frameIndices == [0, 1, 2] && editor.sampleTimes.count == 3)
+        #expect(editor.selectionFitNote == "Loops evenly (3 steps of 4 frames)")
+        editor.loopType = .reverse; editor.loopCount = 3
+        #expect(editor.settings.frameIndices == [2, 1, 0] && editor.endIsBoundary)
+        editor.loopType = .palindrome
+        #expect(editor.settings.frameIndices == [0, 1, 2, 3, 2, 1] && !editor.endIsBoundary)
+        #expect(editor.sampleTimes.count == 4 && abs(editor.sampleTimes[3] - editor.endMarker) < 1e-9)
+        #expect(editor.selectionFitNote == "Turns around on End (frame 13)")
         editor.loopCount = 1
-        #expect(editor.selectionFitNote == "Ends on End (frame 8)")
+        #expect(editor.settings.frameIndices == [0, 1, 2, 3, 2, 1, 0])
         editor.loopType = .reverse
-        #expect(editor.selectionFitNote == "Starts on End (frame 8)")
-        editor.loopType = .palindrome; editor.loopCount = 0
-        #expect(editor.selectionFitNote == "Turns around on End (frame 8)")
-        // Six frames (4–9): an even loop of three steps; the last sample is frame 8, one before End.
-        editor.setLastFrame(0.8)
-        #expect(editor.selectionFitNote == "Turns around on frame 8, 1 before End")
+        #expect(editor.settings.frameIndices == [3, 2, 1, 0] && editor.selectionFitNote == "Starts on End (frame 13)")
         editor.loopType = .normal
-        #expect(editor.selectionFitNote == "Loops evenly (3 steps of 2 frames)")
+        #expect(editor.settings.frameIndices == [0, 1, 2, 3] && editor.selectionFitNote == "Ends on End (frame 13)")
+        // Changes to Start and Frame step keep the marker at the chosen time.
+        editor.setStart(0.3)
+        #expect(abs(editor.endMarker - 1.2) < 1e-9)
+        #expect(editor.selectionFitNote == "Ends on frame 12, 1 before End")
+        editor.frameStep = 3
+        #expect(abs(editor.endMarker - 1.2) < 1e-9)
+        editor.setEnd(1.99)
+        #expect(abs(editor.endMarker - 1.8) < 1e-9 && !editor.endIsBoundary)
+        editor.setEnd(2)
+        #expect(editor.endMarker == editor.info?.duration && editor.endIsBoundary)
+        try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
+        try await show(editor, 1.12)
+        editor.setSelectionEdge(.end)
+        #expect(abs(editor.endMarker - 1.2) < 1e-9)
+    }
+
+    @Test func offGridClipBoundaryKeepsTheLastExportSample() {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2.0504, width: 80, height: 48, fps: 10,
+                             frameTimes: (0..<21).map { Double($0) / 10 })
+        editor.info = info
+        editor.frameStep = 1
+        editor.setEnd(2.0)
+        #expect(editor.endMarker == 2.0 && editor.settings.sourceFrameCount == 20)
+        editor.setEnd(2.05) // A model request short of the actual duration still snaps.
+        #expect(editor.endMarker == 2.0 && editor.settings.sourceFrameCount == 20)
+        editor.setEnd(info.duration)
+        #expect(editor.endMarker == info.duration && editor.selectionEnd == info.duration && editor.endIsBoundary)
+        #expect(editor.settings.sourceFrameCount == 21 && editor.sampleTimes.last == 2.0)
+        let partialSeam = 0.5.formatted(.number)
+        #expect(editor.selectionFitNote == "Uneven loop seam (\(partialSeam) of 1 source frame)")
+
+        editor.frameStep = 4
+        editor.setEnd(info.duration)
+        #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 6)
+        #expect(editor.sampleTimes.last == 2.0)
+    }
+
+    @Test func loopSeamAllowsClipDurationRoundingAtTheToleranceLimit() {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.998, width: 80, height: 48, fps: 30,
+                             frameTimes: (0..<30).map { Double($0) / 30 })
+        editor.info = info
+        editor.frameStep = 1
+        editor.setEnd(info.duration)
+        #expect(editor.settings.sourceFrameCount == 30)
+        #expect(editor.selectionFitNote == "Loops evenly")
+    }
+
+    @Test func onlyTheFormattedClipDurationSelectsTheBoundaryFromTheEndField() {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2.0515, width: 80, height: 48, fps: 10,
+                             frameTimes: (0..<21).map { Double($0) / 10 })
+        editor.info = info
+        editor.frameStep = 4
+        editor.setEnd(ContentView.endFieldTime(2.051, duration: info.duration))
+        #expect(editor.endMarker == 2.0 && editor.settings.sourceFrameCount == 5)
+        editor.setEnd(ContentView.endFieldTime(2.052, duration: info.duration))
+        #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 6)
+    }
+
+    @Test func endStaysFixedWhenStartOrFrameStepChanges() {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2, width: 80, height: 48, fps: 10,
+                             frameTimes: (0..<20).map { Double($0) / 10 })
+        editor.info = info
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+        editor.setEnd(info.duration)
+        let fullEnd = editor.endMarker
+        #expect(fullEnd == info.duration)
+        editor.frameStep = 3
         editor.loopCount = 1
-        #expect(editor.selectionFitNote == "Ends on frame 8, 1 before End")
+        #expect(editor.endMarker == fullEnd && editor.endIsBoundary && editor.selectionEnd == fullEnd)
+        #expect(editor.selectionFitNote == "Ends on frame 19")
+        editor.setStart(1.9)
+        #expect(editor.endMarker == fullEnd && editor.settings.sourceFrameCount == 1)
+        editor.setStart(0)
+
+        editor.loopCount = 0
+        editor.frameStep = 4
+        editor.setEnd(1.1) // snaps to 1.2 s
+        let chosenEnd = editor.endMarker
+        #expect(near(chosenEnd, 1.2))
+        editor.setStart(0.3)
+        #expect(editor.endMarker == chosenEnd && editor.endIsBoundary)
+        #expect(editor.selectionFitNote == "Uneven loop seam (1 of 4 source frames)")
+        editor.setStart(0)
+        editor.frameStep = 5
+        #expect(editor.endMarker == chosenEnd && editor.endIsBoundary)
+        #expect(editor.selectionFitNote == "Uneven loop seam (2 of 5 source frames)")
+        editor.loopType = .palindrome
+        #expect(editor.endMarker == chosenEnd && !editor.endIsBoundary)
+        #expect(editor.selectionFitNote == "Turns around on frame 11, 2 before End")
+        editor.loopType = .normal
+        editor.setStart(1.9)
+        #expect(editor.start == chosenEnd && editor.endMarker == chosenEnd && !editor.endIsBoundary)
+        #expect(editor.settings.sourceFrameCount == 1 && editor.selectionFitNote == "One-frame loop")
+    }
+
+    @Test func frameSteppingContinuesThroughAHeldSourceFrame() {
+        let editor = Editor()
+        editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1, width: 80, height: 48, fps: 10,
+                                frameTimes: [0, 0.1, 0.2, 0.9])
+        editor.seek(0.2)
+        for frame in 4...10 {
+            editor.step(1)
+            #expect(editor.currentFrame == frame)
+        }
+        editor.step(1)
+        #expect(editor.currentFrame == 10)
+        editor.step(-1)
+        #expect(editor.currentFrame == 9)
+    }
+
+    @Test func clickingAMarkerGrabsItWithoutChangingTheSelection() throws {
+        let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 35))
+        timeline.duration = 2
+        timeline.endMarker = 1.2
+        var editedEnd: Double?
+        timeline.onEnd = { editedEnd = $0 }
+        func mouse(_ type: NSEvent.EventType, at x: CGFloat) throws -> NSEvent {
+            let point = timeline.convert(NSPoint(x: x, y: 5), to: nil)
+            return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                  windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 130))
+        #expect(editedEnd == nil)
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 150))
+        #expect(editedEnd == 1.4)
     }
 
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {
@@ -172,34 +308,47 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder))
         let info = try #require(editor.info)
         try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
-        // Frames 3 to 5 of the 10 fps clip: 0.3 s up to (not including) 0.6 s.
-        editor.setStart(0.3); editor.setLastFrame(0.5)
+        // Frames 4 through 6 of the 10 fps clip, spanning [0.3, 0.6) s.
+        editor.setStart(0.3); editor.setEnd(0.6)
         editor.togglePlayback()
         // The frames delivered for display, by presentation time, from every item the looper queued. The
         // player's clock may run a moment past End at the wrap; the frame at End must never be shown.
         var outputs: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
         var shown: [Double] = [], clock: [Double] = []
         func wraps() -> Int { zip(clock, clock.dropFirst()).filter { $1 < $0 - 0.1 }.count }
-        // Until every selected frame was seen and the loop wrapped twice; slower under a loaded test run.
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline && (Set(shown.map { Int(($0 * 10).rounded()) }).count < 3 || wraps() < 2) {
+        func nextDisplayedTime() -> Double? {
             for item in editor.player.items() where outputs[ObjectIdentifier(item)] == nil {
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
                 item.add(output); outputs[ObjectIdentifier(item)] = output
             }
-            if let item = editor.player.currentItem, let output = outputs[ObjectIdentifier(item)] {
-                let now = output.itemTime(forHostTime: CACurrentMediaTime())
-                var display = CMTime.invalid
-                if output.hasNewPixelBuffer(forItemTime: now), output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil,
-                   display.isNumeric { shown.append(display.seconds) }
-            }
+            guard let item = editor.player.currentItem, let output = outputs[ObjectIdentifier(item)] else { return nil }
+            let now = output.itemTime(forHostTime: CACurrentMediaTime())
+            var display = CMTime.invalid
+            guard output.hasNewPixelBuffer(forItemTime: now),
+                  output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil, display.isNumeric else { return nil }
+            return display.seconds
+        }
+        // Until every selected frame was seen and the loop wrapped twice; slower under a loaded test run.
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && (Set(shown.map { Int(($0 * 10).rounded()) }).count < 3 || wraps() < 2) {
+            if let time = nextDisplayedTime() { shown.append(time) }
             clock.append(editor.player.currentTime().seconds)
             try await Task.sleep(nanoseconds: 2_000_000)
         }
-        editor.togglePlayback()
         #expect(shown.allSatisfy { $0 >= 0.3 - VideoInfo.roundingSlack && $0 < 0.6 - VideoInfo.roundingSlack }, "\(shown.filter { $0 >= 0.6 - 1e-6 || $0 < 0.3 - 1e-6 })")
         #expect(Set(shown.map { Int(($0 * 10).rounded()) }) == [3, 4, 5], "every selected frame is shown")
         #expect(wraps() >= 2, "the selection should have looped")
+        // Reverse uses the same source range. A single play includes the frame at End.
+        let queue = editor.player.items()
+        editor.loopType = .reverse
+        #expect(editor.player.items().contains { queue.contains($0) })
+        editor.loopCount = 1
+        #expect(editor.playing && abs(editor.selectionEnd - 0.7) < 1e-9)
+        try await eventually("the source loop including the End frame") {
+            guard let time = nextDisplayedTime() else { return false }
+            return abs(time - 0.6) < VideoInfo.roundingSlack
+        }
+        editor.togglePlayback()
         // After the loop, the paused item still seeks and steps anywhere in the clip.
         try await eventually("the paused seek") { !editor.playing && showing(editor, editor.playhead) }
         try await show(editor, 1.5)

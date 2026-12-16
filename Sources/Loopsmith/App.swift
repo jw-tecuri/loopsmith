@@ -122,10 +122,9 @@ final class Editor: ObservableObject {
     /// new item loads) and must not replace the requested time.
     private var aimedTime: CMTime?
     private var itemStatus: AnyCancellable?
-    /// The selection: Start is its first frame's start; End is exclusive, the end of its last frame
-    /// (`lastFrame`), which is how the UI shows and edits it.
-    @Published var start = 0.0 { didSet { if start != oldValue { selectionChanged() } } }
-    @Published var end = 1.0 { didSet { if end != oldValue { selectionChanged() } } }
+    @Published private(set) var start = 0.0
+    /// End lands on a Frame step tick when edited and stays there when the grid changes.
+    @Published private(set) var endMarker = 1.0
     /// While paused, always a frame start (`VideoInfo.nearestFrameStart`); during playback, the player's time.
     @Published var playhead = 0.0
     /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
@@ -135,8 +134,12 @@ final class Editor: ObservableObject {
     @Published var height = 360
     /// Export every Nth raster frame: the output rate is the raster rate / N, sampled by time.
     @Published var frameStep = 2
-    @Published var loopCount = 0
-    @Published var loopType: LoopType = .normal
+    @Published var loopCount = 0 {
+        didSet { if endIsBoundary != isEndBoundary(for: loopType, loopCount: oldValue) { selectionChanged() } }
+    }
+    @Published var loopType: LoopType = .normal {
+        didSet { if endIsBoundary != isEndBoundary(for: oldValue, loopCount: loopCount) { selectionChanged() } }
+    }
     @Published var loopDelayMS = 0
     @Published var speedPercent = 100.0
     @Published var colorMode: GIFColorMode = .custom
@@ -201,15 +204,15 @@ final class Editor: ObservableObject {
     func togglePlayback() {
         guard let info, !busy else { return }
         if playing { pause(); return }
-        guard start >= 0, end > start, end <= info.duration + 0.001 else { return }
+        guard start >= 0, selectionEnd > start, selectionEnd <= info.duration + 0.001 else { return }
         playing = true
         loopSelection(resumingAt: playhead)
     }
-    /// Plays the selection as a seamless loop. AVPlayerLooper queues copies of the item limited to the
-    /// exported frames, from Start up to (not including) End, so playback wraps around without a seek and
-    /// never shows a frame outside them. Playback resumes at `time` when that lies inside the selection.
+    /// Plays the source range used for export. AVPlayerLooper queues copies of the item from Start to
+    /// the exclusive end, so playback wraps without a seek. Playback resumes at `time` within the range.
     private func loopSelection(resumingAt time: Double? = nil) {
         guard let info, let asset else { return }
+        let end = selectionEnd
         let range = CMTimeRange(start: info.frameTime(start), end: info.frameTime(end, before: end))
         looper?.disableLooping(); looper = nil
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
@@ -230,7 +233,7 @@ final class Editor: ObservableObject {
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
         guard playing else { return }
-        if end > start { loopSelection(resumingAt: player.currentTime().seconds) } else { pause() }
+        if selectionEnd > start { loopSelection(resumingAt: player.currentTime().seconds) } else { pause() }
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
@@ -255,25 +258,60 @@ final class Editor: ObservableObject {
             return
         }
         guard !busy, let info else { return }
-        // One frame from the frame on screen, by the file's own frame list (during a pending seek, from the
-        // frame it goes to, so held keys keep stepping).
+        // Step on the raster from the displayed or pending frame, including through held pictures.
         let index = min(info.frameCount - 1, max(0, info.frameIndex(at: shownTime) + (direction < 0 ? -1 : 1)))
-        seek(info.frameTimes[index])
+        seek(info.rasterTime(index))
     }
     enum SelectionEdge { case start, end }
-    /// Set Start / Set End: the selection starts or ends with the frame on screen (`VideoInfo.selectionTime`).
     func setSelectionEdge(_ edge: SelectionEdge) {
         guard let info else { return }
-        let value = info.selectionTime(showing: shownTime, forEnd: edge == .end)
-        if edge == .start { start = value } else { end = value }
+        let index = info.frameIndex(at: shownTime)
+        let frame = info.rasterTime(index)
+        if edge == .start {
+            setStart(frame)
+        } else if endMarker != info.duration || index != info.frameCount - 1 {
+            setEnd(frame)
+        }
     }
-    /// A typed or dragged Start moves to the nearest frame start.
-    func setStart(_ seconds: Double) { if let info, seconds.isFinite { start = info.nearestFrameStart(seconds) } }
-    /// The selection's last exported frame: the start of the frame that ends at End.
-    var lastFrame: Double { info.map { $0.frameStart(at: end - 2 * VideoInfo.roundingSlack) } ?? end }
-    /// A typed or dragged End names the last frame: the nearest frame start, and End becomes that frame's end.
-    func setLastFrame(_ seconds: Double) {
-        if let info, seconds.isFinite { end = info.frameEnd(at: info.nearestFrameStart(seconds)) }
+    /// Start moves to the nearest frame start at or before End.
+    func setStart(_ seconds: Double) {
+        guard let info, seconds.isFinite else { return }
+        let position = info.nearestFrameStart(max(info.firstFrameTime, min(seconds, endMarker)))
+        guard position != start else { return }
+        start = position
+        selectionChanged()
+    }
+
+    /// Snap to a Frame step tick, or use the exclusive clip boundary when chosen directly.
+    func setEnd(_ seconds: Double) {
+        guard let info, seconds.isFinite else { return }
+        let position: Double
+        if seconds >= info.duration {
+            position = info.duration
+        } else {
+            let rasterEnd = info.rasterTime(info.frameCount)
+            let hasEndTick = abs(rasterEnd - info.duration) <= VideoInfo.timeTolerance
+            let lastIndex = hasEndTick ? info.frameCount : info.frameCount - 1
+            let firstIndex = info.frameIndex(at: start)
+            let maxSteps = (lastIndex - firstIndex) / frameStep
+            let interval = Double(frameStep) * info.frameInterval
+            let nearest = ((seconds - start + VideoInfo.roundingSlack) / interval).rounded()
+            let steps = Int(min(Double(maxSteps), max(0, nearest)))
+            let index = firstIndex + steps * frameStep
+            position = index == info.frameCount ? info.duration : info.rasterTime(index)
+        }
+        guard position != endMarker else { return }
+        endMarker = position
+        selectionChanged()
+    }
+    var endIsBoundary: Bool { isEndBoundary(for: loopType, loopCount: loopCount) }
+    private func isEndBoundary(for loopType: LoopType, loopCount: Int) -> Bool {
+        endMarker == info?.duration || (endMarker > start && loopCount != 1 && loopType != .palindrome)
+    }
+    /// The exclusive end consumed by the player and exporter.
+    var selectionEnd: Double {
+        guard let info, !endIsBoundary else { return endMarker }
+        return info.frameEnd(at: endMarker)
     }
     /// The time of the frame on screen: the time a pending seek asked the player for, otherwise the
     /// player's own time.
@@ -338,7 +376,7 @@ final class Editor: ObservableObject {
     /// Steps down to about 1 fps.
     var maximumFrameStep: Int { max(1, Int((info?.frameRate ?? 30).rounded())) }
     var settings: ExportSettings {
-        ExportSettings(start: start, end: end, fps: outputFrameRate, width: width, height: height, crop: crop,
+        ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
                        format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
@@ -351,26 +389,33 @@ final class Editor: ObservableObject {
         guard info != nil, settings.end > settings.start, settings.sourceFrameCount <= 2_000 else { return [] }
         return (0..<settings.sourceFrameCount).map { settings.start + settings.sourceOffset($0) }
     }
-    /// How the exported frames meet the selection, for the summary. A looping Normal or Reverse export
-    /// loops evenly when the selection is a whole number of steps, so the step back to the start is a full
-    /// one. A single play shows End's frame (last for Normal, first for Reverse) when the steps reach it
-    /// exactly. A palindrome always loops evenly and turns around on its last sample, End's frame or not.
     var selectionFitNote: String? {
         guard let info, settingsAreValid else { return nil }
-        let first = info.frameIndex(at: start), last = info.frameIndex(at: lastFrame)
-        let frames = last - first + 1, step = frameStep
-        let lastSample = first + (frames - 1) / step * step, before = last - lastSample
+        let settings = settings
+        let count = settings.sourceFrameCount
+        let lastSampleIndex = info.frameIndex(at: start) + (count - 1) * frameStep
+        let lastSample = lastSampleIndex + 1
+        let endIndex = info.frameIndex(at: endMarker)
         func atEnd(_ verb: String) -> String {
-            before == 0 ? "\(verb) on End (frame \(last + 1))" : "\(verb) on frame \(lastSample + 1), \(before) before End"
+            if endIsBoundary { return "\(verb) on frame \(lastSample)" }
+            if lastSampleIndex == endIndex { return "\(verb) on End (frame \(lastSample))" }
+            return "\(verb) on frame \(lastSample), \(endIndex - lastSampleIndex) before End"
         }
         switch (loopType, loopCount == 1) {
         case (.palindrome, _): return atEnd("Turns around")
         case (.normal, true): return atEnd("Ends")
         case (.reverse, true): return atEnd("Starts")
         case (_, false):
-            let seam = frames % step
-            if seam == 0 { return step == 1 ? "Loops evenly" : "Loops evenly (\(frames / step) steps of \(step) frames)" }
-            return "Uneven loop: the step back to the start is \(seam == 1 ? "1 frame" : "\(seam) frames") instead of \(step); select a multiple of \(step) frames (now \(frames)) to loop evenly"
+            if count == 1 { return "One-frame loop" }
+            let seam = endMarker - (start + settings.sourceOffset(count - 1))
+            let stepDuration = 1 / settings.fps
+            let clipTolerance = endMarker == info.duration ? VideoInfo.timeTolerance : 0
+            if abs(seam - stepDuration) > clipTolerance + VideoInfo.roundingSlack {
+                let frames = (seam / info.frameInterval).formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
+                let unit = frameStep == 1 ? "frame" : "frames"
+                return "Uneven loop seam (\(frames) of \(frameStep) source \(unit))"
+            }
+            return frameStep == 1 ? "Loops evenly" : "Loops evenly (\(count) steps of \(frameStep) frames)"
         }
     }
     /// Why the current settings cannot be exported, or nil (also nil with no video loaded).
@@ -416,11 +461,12 @@ final class Editor: ObservableObject {
                 looping = false; looper?.disableLooping(); looper = nil
                 player.removeAllItems(); player.insert(item, after: nil)
                 // The selection starts at the first frame; an empty edit before it would export as a held frame.
-                start = loaded.firstFrameTime; end = loaded.duration
+                start = loaded.firstFrameTime
+                frameStep = max(1, Int((loaded.frameRate / 15).rounded())) // about 15 fps
+                setEnd(loaded.duration)
                 seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
-                frameStep = max(1, Int((loaded.frameRate / 15).rounded())) // about 15 fps
                 exported = nil; exportStatus = nil
                 status = Self.summary(loaded)
             } catch is CancellationError { return }

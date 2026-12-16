@@ -114,7 +114,10 @@ struct ContentView: View {
     var trimControls: some View {
         VStack(alignment: .leading, spacing: 6) {
             trimRow("Start", color: .green, value: Binding(get: { model.start }, set: { model.setStart($0) }), setIcon: "pin.fill", goIcon: "arrow.left.to.line")
-            trimRow("End", color: .red, value: Binding(get: { model.lastFrame }, set: { model.setLastFrame($0) }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
+            trimRow("End", color: .red, value: Binding(get: { model.endMarker }, set: { entered in
+                guard let duration = model.info?.duration else { return }
+                model.setEnd(Self.endFieldTime(entered, duration: duration))
+            }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
         }
     }
     func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
@@ -128,8 +131,8 @@ struct ContentView: View {
                     Image(systemName: setIcon).frame(width: 16)
                     Text("Set \(name)").frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(width: 74)
-            }.help(name == "End" ? "End the selection with the frame shown; it is the last exported frame."
-                                 : "Start the selection with the frame shown; it is the first exported frame.")
+            }.help(name == "End" ? "Snap End to the Frame step tick closest to the frame shown."
+                                 : "Use the frame shown as the first export frame, up to End.")
             Button { model.seek(value.wrappedValue) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: goIcon).frame(width: 16)
@@ -332,7 +335,11 @@ struct ContentView: View {
         }
     }
     static let secondsStyle = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3)).grouping(.never)
-    /// A Start or End field. The binding moves a typed time to the nearest frame boundary.
+    static func endFieldTime(_ entered: Double, duration: Double) -> Double {
+        let displayedDuration = try? secondsStyle.parseStrategy.parse(secondsStyle.format(duration))
+        return entered == displayedDuration ? duration : entered
+    }
+    /// A Start or End field. The editor snaps the entered time.
     func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
         // Focus changes send back the displayed value; ignoring exactly that value (same style, so the
         // same tie rounding) keeps frame-exact times from Set Start / Set End intact.

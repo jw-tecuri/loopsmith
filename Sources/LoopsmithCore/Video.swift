@@ -90,14 +90,13 @@ public struct VideoInfo: Sendable {
         let index = ((seconds - firstFrameTime + Self.roundingSlack) / frameInterval).rounded(.down)
         return index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0
     }
-    private func rasterTime(_ index: Int) -> Double { firstFrameTime + Double(index) * frameInterval }
+    /// Time of an index on the raster. The index after its last frame gives the next tick.
+    public func rasterTime(_ index: Int) -> Double { firstFrameTime + Double(index) * frameInterval }
     /// The start of the raster frame at `seconds`.
     public func frameStart(at seconds: Double) -> Double { rasterTime(frameIndex(at: seconds)) }
-    /// The end of the raster frame at `seconds` (the clip end for the last one): a selection's exclusive end
-    /// when that frame is its last.
+    /// The end of the raster frame at `seconds`, capped at the clip end.
     public func frameEnd(at seconds: Double) -> Double { min(duration, rasterTime(frameIndex(at: seconds) + 1)) }
-    /// The raster frame start nearest to `seconds`: where a seek, a click on the timeline, or a typed or
-    /// dragged Start or End (as the last frame) lands.
+    /// The raster frame start nearest to `seconds`, clamped to the first and last frames.
     public func nearestFrameStart(_ seconds: Double) -> Double {
         let index = ((seconds - firstFrameTime) / frameInterval).rounded()
         return rasterTime(index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0)
@@ -117,13 +116,7 @@ public struct VideoInfo: Sendable {
     /// The time to request for the picture at a raster position: just under one tick of rounding later
     /// (`samplingAim`), so a frame its clock stores a little late still shows there.
     public var positionAim: Double { samplingAim(phase: 0) }
-    /// The selection edge for the frame shown at `shown` (a position, or a time the player reports): Start
-    /// is that frame's start and End that frame's end, so both include it.
-    public func selectionTime(showing shown: Double, forEnd: Bool) -> Double {
-        forEnd ? frameEnd(at: shown) : frameStart(at: shown)
-    }
-    /// The one frame-generator configuration, shared by size measurement at load, Set Start/End lookups,
-    /// the exporter and the tests, so all of them see exactly the same decoded frames.
+    /// The frame-generator configuration shared by import, the exporter and the tests.
     public static func frameGenerator(for asset: AVAsset) -> AVAssetImageGenerator {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

@@ -287,8 +287,8 @@ struct FormatTests {
         func frameStart(_ frame: Int) -> Double { Double(frame) / 10 + lead.seconds }
         for frame in 1...5 {
             // Exactly as stored, and a nanosecond low as AVPlayer can report it.
-            #expect(abs(info.selectionTime(showing: frameStart(frame), forEnd: false) - frameStart(frame)) < 1e-6)
-            #expect(abs(info.selectionTime(showing: frameStart(frame) - 4e-10, forEnd: false) - frameStart(frame)) < 1e-6)
+            #expect(abs(info.frameStart(at: frameStart(frame)) - frameStart(frame)) < 1e-6)
+            #expect(abs(info.frameStart(at: frameStart(frame) - 4e-10) - frameStart(frame)) < 1e-6)
         }
         // Export sampling: one sample inside frame 1 just before End, and a selection starting exactly at frame 2.
         let frameStarts = (0..<20).map(frameStart)
@@ -305,34 +305,34 @@ struct FormatTests {
         await #expect(throws: LoopsmithError.undecodableVideo) { try await VideoInfo.load(url) }
     }
 
-    @Test func selectionTimeIsTheStartOfTheFrameShown() async throws {
+    @Test func rasterBoundariesAroundTheFrameShown() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         // Constant 10 fps: anywhere inside frame 3 gives its start.
         let constant = try await VideoInfo.load(helper.fixture(in: folder))
-        #expect(abs(constant.selectionTime(showing: 0.35, forEnd: false) - 0.3) < 1e-9)
+        #expect(abs(constant.frameStart(at: 0.35) - 0.3) < 1e-9)
         // Both sides of a frame boundary: 1 ms before frame 1 is still frame 0, and a time rounded to a
         // nanosecond below the boundary (as AVPlayer reports it) is frame 1.
-        #expect(constant.selectionTime(showing: 0.099, forEnd: false) == 0)
-        #expect(abs(constant.selectionTime(showing: 0.1 - 4e-10, forEnd: false) - 0.1) < 1e-9)
-        #expect(abs(constant.selectionTime(showing: 0.101, forEnd: false) - 0.1) < 1e-9)
-        // End includes the frame shown: it is that frame's end, the clip end for the last frame.
-        #expect(abs(constant.selectionTime(showing: 0.35, forEnd: true) - 0.4) < 1e-9)
-        #expect(constant.selectionTime(showing: constant.duration - 0.001, forEnd: true) == constant.duration)
-        // A Start at the clip end is the last frame's start, not an empty selection.
-        #expect(abs(constant.selectionTime(showing: constant.duration, forEnd: false) - 1.9) < 1e-9)
-        // 10 frames at 30 fps, then 10 at 60 fps: no regular grid, but the real frame start is found.
+        #expect(constant.frameStart(at: 0.099) == 0)
+        #expect(abs(constant.frameStart(at: 0.1 - 4e-10) - 0.1) < 1e-9)
+        #expect(abs(constant.frameStart(at: 0.101) - 0.1) < 1e-9)
+        // The end of a frame is the next raster boundary, or the end of the clip.
+        #expect(abs(constant.frameEnd(at: 0.35) - 0.4) < 1e-9)
+        #expect(constant.frameEnd(at: constant.duration - 0.001) == constant.duration)
+        // The last frame still supplies the frame start at the clip end.
+        #expect(abs(constant.frameStart(at: constant.duration) - 1.9) < 1e-9)
+        // 10 frames at 30 fps, then 10 at 60 fps. The raster uses the more common interval.
         let variable = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 10 ? index * 20 : 200 + (index - 10) * 10), timescale: 600)
         })
-        #expect(abs(variable.selectionTime(showing: 0.41, forEnd: false) - 0.4) < 1e-9) // frame 14 starts at 240/600
+        #expect(abs(variable.frameStart(at: 0.41) - 0.4) < 1e-9) // frame 14 starts at 240/600
         // A dropped frame (one frame lasting 2 intervals) does not shift later frame starts; the raster stays 1/30 s.
         let dropped = try await VideoInfo.load(helper.fixture(in: folder, timescale: 600) { index in
             CMTime(value: Int64(index < 5 ? index * 20 : (index + 1) * 20), timescale: 600)
         })
         // Inside the long frame 4 (0.133–0.2 s), the raster continues: raster frame 5 starts at 5/30 s and shows it.
-        #expect(abs(dropped.selectionTime(showing: 0.18, forEnd: false) - 5.0 / 30) < 1e-9)
-        #expect(abs(dropped.selectionTime(showing: 0.21, forEnd: false) - 0.2) < 1e-9)        // frame 5 starts at 120/600
+        #expect(abs(dropped.frameStart(at: 0.18) - 5.0 / 30) < 1e-9)
+        #expect(abs(dropped.frameStart(at: 0.21) - 0.2) < 1e-9)        // frame 5 starts at 120/600
     }
 
     @Test func losslessWebPDoesNotDependOnTheHiddenQualitySlider() async throws {
