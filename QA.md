@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
 | 2026-12-11 | Apple Silicon | 27.2.1 (26B131) | Command Line Tools, Swift 6.4.2 | Automated tests (48 pass) and release build of an earlier trim revision that restored End when the grid changed |
 | 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (47 pass); release build; manual checks 4, 6, 8, 9, 13, 14 and 15, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
