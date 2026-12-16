@@ -383,6 +383,45 @@ struct FormatTests {
         #expect(decoded == expected, "the last frame must be source frame 9, not frame 10 after End")
     }
 
+    private actor WebPProgress {
+        private(set) var value = 0.0
+        func record(_ progress: Double) { value = progress }
+    }
+
+    @Test func webpByteLimitPreservesAnExistingDestination() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("keep.webp")
+        let original = Data("existing export".utf8)
+        try original.write(to: url)
+        let settings = ExportSettings(start: 0, end: 1.9, fps: 10, width: 40, height: 24, crop: Crop(), format: .webp)
+        let progress = WebPProgress()
+        await #expect(throws: LoopsmithError.webpSizeLimit) {
+            try await AnimationExporter(webpByteLimit: 1024).export(info: info, settings: settings, to: url) {
+                await progress.record($0)
+            }
+        }
+        let lastProgress = await progress.value
+        #expect(lastProgress > 0 && lastProgress < 1, "refuse while frames are still being added")
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == [info.url.lastPathComponent, url.lastPathComponent].sorted())
+    }
+
+    @Test func webpByteLimitAllowsManyIdenticalSamples() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("held.webp")
+        // Sample only the first 10 fps source frame, 24 times. libwebp can retain it once.
+        let settings = ExportSettings(start: 0, end: 0.1, fps: 240, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(settings.sourceFrameCount == 24)
+        try await AnimationExporter(webpByteLimit: 1024).export(info: info, settings: settings, to: url) { _ in }
+        let data = try Data(contentsOf: url)
+        #expect(data.count <= 1024)
+        #expect(data.prefix(4) == Data("RIFF".utf8))
+    }
+
     @Test func cancellationPreservesDestinationsForNewFormats() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -504,6 +504,12 @@ WEBP_NODISCARD WEBP_EXTERN int WebPAnimEncoderAdd(
     WebPAnimEncoder* enc, struct WebPPicture* frame, int timestamp_ms,
     const struct WebPConfig* config);
 
+// Loopsmith extension: limit the bytes charged to the animation mux, including
+// frame overhead. Set before the first frame; the default is unlimited.
+WEBP_NODISCARD WEBP_EXTERN int WebPAnimEncoderSetOutputByteLimit(
+    WebPAnimEncoder* enc, size_t limit);
+WEBP_EXTERN int WebPAnimEncoderOutputLimitExceeded(const WebPAnimEncoder* enc);
+
 // Assemble all frames added so far into a WebP bitstream.
 // This call should be preceded by  a call to 'WebPAnimEncoderAdd' with
 // frame = NULL; if not, the duration of the last frame will be internally

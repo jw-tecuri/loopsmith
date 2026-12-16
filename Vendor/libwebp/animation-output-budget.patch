@@ -1,0 +1,65 @@
+--- a/src/mux/anim_encode.c
++++ b/src/mux/anim_encode.c
+@@ -100,6 +100,9 @@
+                            // different from 'in_frame_count' due to merging.
+
+   WebPMux* mux;         // Muxer to assemble the WebP bitstream.
++  size_t output_byte_limit;
++  size_t output_bytes_charged;
++  int output_limit_exceeded;
+   char error_str[ERROR_STR_MAX_LENGTH];  // Error string. Empty if no error.
+ };
+
+@@ -1297,12 +1300,37 @@
+   return ok;
+ }
+
++int WebPAnimEncoderSetOutputByteLimit(WebPAnimEncoder* enc, size_t limit) {
++  const size_t header_allowance = 64;
++  if (enc == NULL || enc->in_frame_count != 0 || limit < header_allowance) {
++    return 0;
++  }
++  enc->output_byte_limit = limit;
++  enc->output_bytes_charged = header_allowance;
++  return 1;
++}
++
++int WebPAnimEncoderOutputLimitExceeded(const WebPAnimEncoder* enc) {
++  return enc != NULL && enc->output_limit_exceeded;
++}
++
+ static int FlushFrames(WebPAnimEncoder* const enc) {
+   while (enc->flush_count > 0) {
+     WebPMuxError err;
+     EncodedFrame* const curr = GetFrame(enc, 0);
+     const WebPMuxFrameInfo* const info =
+         curr->is_key_frame ? &curr->key_frame : &curr->sub_frame;
++    if (enc->output_byte_limit != 0) {
++      // Allow for frame headers, chunk padding, and per-frame mux bookkeeping.
++      const size_t overhead = 512;
++      const size_t remaining = enc->output_byte_limit - enc->output_bytes_charged;
++      if (remaining < overhead || info->bitstream.size > remaining - overhead) {
++        enc->output_limit_exceeded = 1;
++        MarkError(enc, "WebP output byte limit reached");
++        return 0;
++      }
++      enc->output_bytes_charged += info->bitstream.size + overhead;
++    }
+     assert(enc->mux != NULL);
+     err = WebPMuxPushFrame(enc->mux, info, 1);
+     if (err != WEBP_MUX_OK) {
+--- a/src/webp/mux.h
++++ b/src/webp/mux.h
+@@ -504,6 +504,12 @@
+     WebPAnimEncoder* enc, struct WebPPicture* frame, int timestamp_ms,
+     const struct WebPConfig* config);
+
++// Loopsmith extension: limit the bytes charged to the animation mux, including
++// frame overhead. Set before the first frame; the default is unlimited.
++WEBP_NODISCARD WEBP_EXTERN int WebPAnimEncoderSetOutputByteLimit(
++    WebPAnimEncoder* enc, size_t limit);
++WEBP_EXTERN int WebPAnimEncoderOutputLimitExceeded(const WebPAnimEncoder* enc);
++
+ // Assemble all frames added so far into a WebP bitstream.
+ // This call should be preceded by  a call to 'WebPAnimEncoderAdd' with
+ // frame = NULL; if not, the duration of the last frame will be internally

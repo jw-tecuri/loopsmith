@@ -45,7 +45,7 @@ struct TimingTests {
         #expect(throws: LoopsmithError.self) { try large.validate(duration: 62.5, memoryLimit: 16 * gib) }
         large.colorMode = .automatic; large.format = .gif
         #expect(large.imageIOMemoryEstimate == 2 * 4096 * 4096 * 4 * 15_000)
-        // Custom GIF and WebP encode frame by frame, so their size is not limited by memory.
+        // Custom GIF and WebP do not use the ImageIO estimate. WebP checks compressed bytes during export.
         large.colorMode = .custom
         #expect(large.imageIOMemoryEstimate == 0 && large.problem(duration: 62.5, memoryLimit: 16 * gib) == nil)
         large.format = .webp

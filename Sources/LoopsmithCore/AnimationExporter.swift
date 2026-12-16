@@ -8,7 +8,15 @@ public actor AnimationExporter {
     /// Progress reported once every frame is added when ImageIO still has to encode them all
     /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
     public static let finishingProgress = 0.8
-    public init() {}
+    private let webpByteLimit: Int
+
+    public init() { webpByteLimit = Int(ProcessInfo.processInfo.physicalMemory / 4) }
+    init(webpByteLimit: Int) { self.webpByteLimit = webpByteLimit }
+
+    private func webpError(_ encoder: OpaquePointer) -> LoopsmithError {
+        if LoopsmithWebPOutputLimitExceeded(encoder) != 0 { return .webpSizeLimit }
+        return .encoding("WebP: " + String(cString: LoopsmithWebPError(encoder)))
+    }
     /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
     public func export(info: VideoInfo, settings: ExportSettings, to url: URL,
@@ -72,7 +80,8 @@ public actor AnimationExporter {
         }
         var webp: OpaquePointer?
         if settings.format == .webp {
-            webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount), settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality))
+            webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount),
+                                      settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality), webpByteLimit)
             guard webp != nil else { throw LoopsmithError.encoding("libwebp could not start the encoder") }
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
@@ -99,7 +108,7 @@ public actor AnimationExporter {
                 } else if let webp {
                     let bytes = try rgbaBytes(rendered)
                     guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else {
-                        throw LoopsmithError.encoding("WebP: " + String(cString: LoopsmithWebPError(webp)))
+                        throw webpError(webp)
                     }
                 }
             }
@@ -111,7 +120,7 @@ public actor AnimationExporter {
         if let automaticGIF, !CGImageDestinationFinalize(automaticGIF) { throw LoopsmithError.encoding("ImageIO could not finish the GIF") }
         if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
         if let webp, LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path) == 0 {
-            throw LoopsmithError.encoding("WebP: " + String(cString: LoopsmithWebPError(webp)))
+            throw webpError(webp)
         }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {

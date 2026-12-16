@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 
 public enum LoopsmithError: LocalizedError, Equatable {
-    case invalidVideo, undecodableVideo, imageProcessing
+    case invalidVideo, undecodableVideo, imageProcessing, webpSizeLimit
     /// Settings that cannot be exported, with the reason in words the user can act on (`ExportSettings.problem`).
     case invalidSettings(String)
     /// The file system or an encoder refused; the detail names the step and the underlying reason.
@@ -13,6 +13,7 @@ public enum LoopsmithError: LocalizedError, Equatable {
         case .undecodableVideo: return "This video's frames cannot be decoded on this Mac; its codec may not be supported. Try converting it with QuickTime Player."
         case .invalidSettings(let reason): return reason
         case .imageProcessing: return "A video frame could not be cropped or resized."
+        case .webpSizeLimit: return "The WebP export exceeds the size limit. Try smaller dimensions, fewer frames, or lossy WebP at lower quality."
         case .encoding(let detail): return "The animation could not be written: \(detail). Check the destination and available disk space."
         }
     }
