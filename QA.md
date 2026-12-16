@@ -12,7 +12,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
 | 2026-11-02 | GitHub `macos-latest` runner | 26.6.2 | Xcode 26.6, Swift 6.3.3 | Same workflow and result as macos-14 |
 
-macOS 14 is the declared minimum. There, the automated tests and the build pass in CI, but the app itself has not been run (no manual checks). ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
+macOS 14 is still the declared minimum. The table records a historical build and automated test run on macOS 14; the app has not been checked there manually. GitHub retired `macos-14`, so hosted CI now targets `macos-15` and `macos-latest`. Ongoing verification on the minimum OS would require a separate macOS 14 environment. ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
 
 ## Automated
 

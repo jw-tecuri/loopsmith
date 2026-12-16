@@ -10,9 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 is the oldest supported release (Package.swift, LSMinimumSystemVersion); macos-latest
-        # covers a current one. ImageIO and AVFoundation behavior can differ between them.
-        runner: [macos-14, macos-latest]
+        # Keep distinct hosted OS versions for ImageIO and AVFoundation coverage.
+        # The app still targets macOS 14, which GitHub no longer hosts.
+        runner: [macos-15, macos-latest]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
