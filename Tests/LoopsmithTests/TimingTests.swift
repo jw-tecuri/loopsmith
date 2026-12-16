@@ -24,8 +24,14 @@ struct TimingTests {
         #expect(abs(screen.nearestFrameStart(inside) - inside) < 1.0 / 120 && screen.frameIndex(at: inside) == 29 + 60)
         // Constant rate stays exact: 23.976 fps on 90 kHz alternates 3753 and 3754 ticks; the raster is the
         // nominal frame duration, not the shorter of the two.
-        let film = (0..<240).map { (Double($0) * 90000 * 1001 / 24000).rounded() / 90000 }
-        let filmInfo = info(film, fps: 24000.0 / 1001, duration: 240 * 1001 / 24000.0, rounding: 1.0 / 90000)
+        let ticksPerSecond: Double = 90_000
+        let filmInterval: Double = 1001.0 / 24_000
+        let film: [Double] = (0..<240).map { index in
+            let numerator = Double(index) * ticksPerSecond * 1001.0
+            let ticks = numerator / 24_000.0
+            return ticks.rounded() / ticksPerSecond
+        }
+        let filmInfo = info(film, fps: 1 / filmInterval, duration: 240 * filmInterval, rounding: 1 / ticksPerSecond)
         #expect(abs(filmInfo.frameInterval - 1001.0 / 24000) < 1e-12 && filmInfo.frameCount == 240)
         // A tie between two durations takes the shorter one.
         #expect(VideoInfo.commonInterval([0.02, 0.02, 0.04, 0.04], tolerance: 0.001) == 0.02)

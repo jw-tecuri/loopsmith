@@ -17,10 +17,10 @@ import LoopsmithCore
         return editor
     }
     /// Polls until `condition` holds; players and seeks report back on the main queue.
-    func eventually(_ what: String, _ condition: () -> Bool) async throws {
+    func eventually(_ what: @autoclosure () -> String, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(10)
         while !condition() {
-            try #require(Date() < deadline, "timed out waiting for \(what)")
+            try #require(Date() < deadline, "timed out waiting for \(what())")
             try await Task.sleep(nanoseconds: 5_000_000)
         }
     }
@@ -350,7 +350,9 @@ import LoopsmithCore
         }
         editor.togglePlayback()
         // After the loop, the paused item still seeks and steps anywhere in the clip.
-        try await eventually("the paused seek") { !editor.playing && showing(editor, editor.playhead) }
+        try await eventually("the paused seek (playhead: \(editor.playhead), player: \(editor.player.currentTime().seconds), playing: \(editor.playing))") {
+            !editor.playing && showing(editor, editor.playhead)
+        }
         try await show(editor, 1.5)
         editor.step(1)
         try await eventually("the step past the selection") { showing(editor, info.nearestFrameStart(1.6)) }
