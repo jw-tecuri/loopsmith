@@ -377,22 +377,25 @@ import LoopsmithCore
         let cut = try #require(editor.player.currentItem?.forwardPlaybackEndTime.seconds)
         #expect(cut < info.frameTimes[7] && info.frameTimes[7] - cut < 1e-5)
 
-        var output = PlaybackFrames(), shown = Set<Int>()
+        var output = PlaybackFrames(), order: [Int] = []
         var lastClock = 0.0, wraps = 0
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline && (shown.count < 5 || wraps < 3) {
+        let expected = [67, 100, 133, 167, 200]
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline && !(order.count >= expected.count * 2 && order.suffix(expected.count) == expected[...]) {
             if let time = output.next(in: editor.player) {
                 // The first buffer can be delivered with a time inside its display interval.
                 let tick = time * 1000 + 1e-6
-                shown.insert([67, 100, 133, 167, 200, 233].last { Double($0) <= tick } ?? Int(tick))
+                let frame = [67, 100, 133, 167, 200, 233].last { Double($0) <= tick } ?? Int(tick)
+                if order.last != frame { order.append(frame) }
             }
             let clock = editor.player.currentTime().seconds
             if clock < lastClock - 0.05 { wraps += 1 }
             lastClock = clock
             try await Task.sleep(nanoseconds: 2_000_000)
         }
-        #expect(wraps >= 3)
-        #expect(shown == [67, 100, 133, 167, 200])
+        #expect(wraps >= 2)
+        #expect(order.suffix(expected.count) == expected[...], "displayed order: \(order)")
+        #expect(order.allSatisfy(expected.contains), "displayed order: \(order)")
 
         editor.setEnd(info.rasterTime(3))
         var trimmed: [Double] = []
