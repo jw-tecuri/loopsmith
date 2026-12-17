@@ -20,9 +20,9 @@ macOS 14 is still the declared minimum. The table records a historical build and
 
 ## Manual checks
 
-Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/` (`bash scripts/generate-test-clips.sh` regenerates them; it needs FFmpeg with libx264):
+Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate them on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.
 
-- `landscape.mp4`: 960 × 540, 30 fps, 6 s, with a time and frame counter in the picture.
+- `landscape.mp4`: 960 × 540, 30 fps, 6 s, with source time and a zero-based frame number in the upper-left corner. Add one to compare it with the editor’s frame number.
 - `portrait.mp4`: the same stream, tagged with a 90° rotation.
 - `lead-in.mp4`: the same video starting 1.523 s after its audio, so it has an empty edit before the first frame.
 
@@ -53,7 +53,7 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 
 Tested the ARM64 release build on this Mac through Computer Use. Screen capture, accessibility inspection, mouse clicks, keyboard input, file selection, and saving all worked.
 
-The synthetic fixtures `test-media/landscape.mp4` (960 × 540, 30 fps, six seconds) and `test-media/portrait.mp4` (the same stream tagged with a 90-degree display rotation) are tracked for manual testing; regenerate them with `bash scripts/generate-test-clips.sh` (requires a current FFmpeg with libx264). UI exports and other generated media in `test-media/` are ignored. The automated tests do not use these files; they synthesize their own clips.
+The synthetic fixtures in `test-media/` are tracked for manual testing and regenerated with the command under Manual checks. UI exports and other generated media in `test-media/` are ignored. The automated tests do not use these files; they synthesize their own clips.
 
 | Check | Result |
 | --- | --- |
