@@ -88,6 +88,44 @@ struct TimingTests {
         tooMany.end = 200
         #expect(tooMany.problem(duration: 200)?.contains("output frames") == true)
     }
+    @Test func slowSamplingUsesEncoderDelayAndTimestampLimits() {
+        var settings = ExportSettings(start: 0, end: 12, fps: 0.25, width: 40, height: 24, crop: Crop(), speedPercent: 12.5)
+        for format in [OutputFormat.gif, .apng, .webp] {
+            settings.format = format
+            #expect(settings.problem(duration: 12) == nil)
+            #expect(settings.outputDuration == 96)
+        }
+        settings.speedPercent = 100
+        for fps in [0, -0.25, .infinity, .nan, 241] {
+            settings.fps = fps
+            #expect(settings.problem(duration: 12)?.contains("frame rate") == true)
+        }
+        settings.fps = .leastNonzeroMagnitude
+        #expect(settings.problem(duration: 12)?.contains("WebP frame") == true)
+
+        for (format, limit, increment) in [(OutputFormat.gif, 655.35, 10), (.apng, 65.535, 1), (.webp, 16_777.215, 1)] {
+            settings.format = format
+            settings.loopType = .reverse
+            settings.loopDelayMS = increment
+            settings.fps = 1 / (limit - Double(increment) / 1000)
+            settings.end = 2 / settings.fps
+            #expect(settings.problem(duration: settings.end) == nil)
+            settings.loopDelayMS += increment
+            #expect(settings.problem(duration: settings.end)?.contains("\(format.rawValue) frame") == true)
+        }
+
+        // The per-frame delays all fit; the final timestamp must include every frame and the loop pause.
+        let seconds = Double(Int32.max) / 129 / 1000
+        settings = ExportSettings(start: 0, end: seconds * 129, fps: 1 / seconds, width: 40, height: 24, crop: Crop(), format: .webp)
+        #expect(settings.frameCount == 129)
+        #expect(settings.problem(duration: settings.end) == nil)
+        settings.loopDelayMS = 1
+        #expect(settings.problem(duration: settings.end)?.contains("WebP animation") == true)
+        settings.loopDelayMS = 0
+        settings.loopType = .palindrome
+        #expect(settings.problem(duration: settings.end)?.contains("WebP animation") == true)
+    }
+
     @Test func samplesSpeedAndLoopTypes() throws {
         // 4 samples of 10 fps at 200%: 50 ms each, plus a 250 ms loop delay on the last.
         var settings = ExportSettings(start: 2, end: 2.4, fps: 10, width: 40, height: 24, crop: Crop(),

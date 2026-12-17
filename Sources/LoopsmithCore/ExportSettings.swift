@@ -37,9 +37,8 @@ public struct ExportSettings: Sendable {
     public static let maximumFrameCount = 15_000
     /// Largest output width or height in pixels.
     public static let maximumDimension = 4096
-    /// Output sampling rates (frames per second of source time); the editor offers the raster rate divided
-    /// by a whole frame step.
-    public static let frameRateRange = 0.5...240.0
+    /// Maximum sampling rate in source time; the encoder's delay fields bound the low end.
+    public static let maximumFrameRate = 240.0
     public static let loopCountRange = 0...65_535
     /// ImageIO writes no GIF loop extension (the file plays once) for larger totals; Custom GIF writes
     /// the extension itself and supports the full range.
@@ -54,8 +53,14 @@ public struct ExportSettings: Sendable {
     public static let webpLosslessEffort = 75.0
     /// The value passed to libwebp as `quality`: the slider for lossy, a fixed effort for lossless.
     public var webpEncoderQuality: Double { webpLossless ? Self.webpLosslessEffort : webpQuality }
-    /// APNG stores each delay as a 16-bit millisecond count; ImageIO silently wraps longer delays.
-    public static let maximumAPNGFrameDelay = 65.535
+    /// GIF and ImageIO's APNG encoder use 16-bit delay counts; WebP uses 24-bit millisecond delays.
+    private var maximumFrameDelayTicks: Double {
+        switch format {
+        case .gif, .apng: return Double(UInt16.max)
+        case .webp: return Double((1 << 24) - 1)
+        }
+    }
+    var delayTicksPerSecond: Double { format == .gif ? 100 : 1000 }
     public var start: Double
     public var end: Double
     /// Samples per second of source time; each plays for 1/fps, divided by the speed.
@@ -138,17 +143,22 @@ public struct ExportSettings: Sendable {
     }
     public func sourceOffset(_ index: Int) -> Double { Double(index) / fps }
     public func frameDelay(sourceIndex: Int) -> Double {
+        frameDelayTicks(sourceIndex: sourceIndex) / delayTicksPerSecond
+    }
+    private func frameDelayTicks(sourceIndex: Int) -> Double {
         let speed = speedPercent / 100
         // Every frame, the last included, gets the same interval; rounding the running total (not each
         // delay) keeps GIF's 10 ms steps from drifting.
         let offset = sourceOffset(sourceIndex) / speed, next = sourceOffset(sourceIndex + 1) / speed
-        let scale = format == .gif ? 100.0 : 1000.0
-        return max(minimumFrameDelay, (round(next * scale) - round(offset * scale)) / scale)
+        let scale = delayTicksPerSecond
+        return max(round(minimumFrameDelay * scale), round(next * scale) - round(offset * scale))
+    }
+    func outputDelayTicks(outputIndex: Int, sourceIndex: Int) -> Double {
+        let pause = outputIndex == frameCount-1 ? round(Double(loopDelayMS) / 1000 * delayTicksPerSecond) : 0
+        return frameDelayTicks(sourceIndex: sourceIndex) + pause
     }
     public func outputDelay(outputIndex: Int, sourceIndex: Int) -> Double {
-        let scale = format == .gif ? 100.0 : 1000.0
-        let pause = outputIndex == frameCount-1 ? round(Double(loopDelayMS)/1000*scale)/scale : 0
-        return frameDelay(sourceIndex: sourceIndex)+pause
+        outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex) / delayTicksPerSecond
     }
     public var outputDuration: Double {
         frameIndices.enumerated().reduce(0) { $0 + outputDelay(outputIndex: $1.offset, sourceIndex: $1.element) }
@@ -175,8 +185,8 @@ public struct ExportSettings: Sendable {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
             return "Set End on or after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }
-        guard fps.isFinite, Self.frameRateRange.contains(fps) else {
-            return "Set a frame rate of \(Self.frameRateRange.lowerBound.formatted())–\(Self.frameRateRange.upperBound.formatted()) fps."
+        guard fps.isFinite, fps > 0, fps <= Self.maximumFrameRate else {
+            return "Set a frame rate above 0 and no higher than \(Self.maximumFrameRate.formatted()) fps."
         }
         guard (1...Self.maximumDimension).contains(width), (1...Self.maximumDimension).contains(height) else {
             return "Set an output size of 1–\(Self.maximumDimension.formatted()) pixels per side."
@@ -195,13 +205,29 @@ public struct ExportSettings: Sendable {
         }
         guard Self.colorChoices.contains(colors) else { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
         guard webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality) else { return "Set a WebP quality of 0–100." }
-        guard format != .apng || longestOutputDelay <= Self.maximumAPNGFrameDelay else {
-            return "An APNG frame, including the loop delay, can last at most \(Self.maximumAPNGFrameDelay.formatted()) s. Shorten the frame delay or loop delay, or raise the speed."
-        }
+        if let timingProblem { return timingProblem }
         guard imageIOMemoryEstimate <= memoryLimit else {
             let needed = ByteCountFormatter.string(fromByteCount: Int64(imageIOMemoryEstimate), countStyle: .memory)
             let limit = ByteCountFormatter.string(fromByteCount: Int64(memoryLimit), countStyle: .memory)
             return "\(format == .gif ? "Automatic GIF" : "APNG") keeps every frame in memory until the file is written: about \(needed) here, more than the \(limit) allowed (half of this Mac's memory). Reduce the output size or frame count, or export Custom GIF or WebP, which encode frame by frame."
+        }
+        return nil
+    }
+    private var timingProblem: String? {
+        let limit = maximumFrameDelayTicks, scale = delayTicksPerSecond
+        func frameLimitProblem() -> String {
+            "A \(format.rawValue) frame, including the loop delay, can last at most \((limit / scale).formatted()) s. Use a smaller frame step, shorten the loop delay, or raise the speed."
+        }
+        // Anything at least a full tick over the limit cannot round down to a valid delay.
+        guard nominalFrameDelay < (limit + 1) / scale else { return frameLimitProblem() }
+        var total = 0.0
+        for (output, source) in frameIndices.enumerated() {
+            let ticks = outputDelayTicks(outputIndex: output, sourceIndex: source)
+            if ticks > limit { return frameLimitProblem() }
+            total += ticks
+        }
+        if format == .webp && total > Double(Int32.max) {
+            return "This WebP animation is too long for the encoder's timestamps. Shorten the selection or loop delay, or raise the speed."
         }
         return nil
     }

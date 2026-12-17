@@ -163,6 +163,64 @@ struct FormatTests {
         }
     }
 
+    @Test func slowTimeLapsePreservesTimingInEachEncoder() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder, frameCount: 3) { index in
+            CMTime(value: Int64(index) * 4, timescale: 1)
+        })
+        #expect(abs(info.frameRate - 0.25) < 1e-6)
+        let encoders: [(OutputFormat, GIFColorMode)] = [(.gif, .custom), (.gif, .automatic), (.apng, .custom), (.webp, .custom)]
+        for (format, colorMode) in encoders {
+            let url = folder.appendingPathComponent("\(format)-\(colorMode).\(format.fileExtension)")
+            let settings = ExportSettings(start: 0, end: 12, fps: info.frameRate, width: 80, height: 48, crop: Crop(),
+                                          format: format, webpLossless: true, colorMode: colorMode, loopDelayMS: 500, speedPercent: 12.5)
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            if format == .webp {
+                let data = try Data(contentsOf: url)
+                var width: Int32 = 0, height: Int32 = 0, frames: Int32 = 0, loops: Int32 = 0, duration: Int32 = 0
+                let success = data.withUnsafeBytes { bytes in
+                    LoopsmithWebPInspect(bytes.bindMemory(to: UInt8.self).baseAddress, data.count,
+                                         &width, &height, &frames, &loops, &duration)
+                }
+                #expect(success == 1 && frames == 3 && duration == 96_500)
+            } else {
+                let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+                try #require(CGImageSourceGetCount(source) == 3)
+                let dictionary = format == .gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
+                let delayKey = format == .gif ? kCGImagePropertyGIFUnclampedDelayTime : kCGImagePropertyAPNGUnclampedDelayTime
+                for index in 0..<3 {
+                    let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, index, nil)) as NSDictionary
+                    let timing = try #require(properties[dictionary] as? NSDictionary)
+                    let delay = try #require(timing[delayKey] as? NSNumber).doubleValue
+                    #expect(abs(delay - (index == 2 ? 32.5 : 32)) < 0.001)
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [(OutputFormat.gif, 655.35), (.apng, 65.535)])
+    func imageIOStoresTheLargestAcceptedFrameDelay(format: OutputFormat, limit: Double) async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let seconds = limit - 1
+        let milliseconds = Int64((seconds * 1000).rounded())
+        let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: 1000, frameCount: 2) { index in
+            CMTime(value: milliseconds * Int64(index), timescale: 1000)
+        })
+        let settings = ExportSettings(start: 0, end: seconds * 2, fps: 1 / seconds, width: 80, height: 48, crop: Crop(),
+                                      format: format, colorMode: .automatic, loopDelayMS: 1000)
+        let url = folder.appendingPathComponent("limit.\(format.fileExtension)")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        try #require(CGImageSourceGetCount(source) == 2)
+        let dictionary = format == .gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
+        let delayKey = format == .gif ? kCGImagePropertyGIFUnclampedDelayTime : kCGImagePropertyAPNGUnclampedDelayTime
+        let frame = try #require(CGImageSourceCopyPropertiesAtIndex(source, 1, nil)) as NSDictionary
+        let delay = try #require((frame[dictionary] as? NSDictionary)?[delayKey] as? NSNumber).doubleValue
+        #expect(abs(delay - limit) < 0.001)
+    }
+
     @Test func exportStartsOnTheIntendedFrameForSlightlyLowTimes() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

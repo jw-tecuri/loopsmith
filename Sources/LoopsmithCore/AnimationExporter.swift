@@ -91,7 +91,8 @@ public actor AnimationExporter {
         for (outputIndex, sourceIndex) in settings.frameIndices.enumerated() {
             let frame = try await image(sourceIndex)
             try Task.checkCancellation()
-            let delay = settings.outputDelay(outputIndex: outputIndex, sourceIndex: sourceIndex)
+            let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
+            let delay = delayTicks / settings.delayTicksPerSecond
             try autoreleasepool {
                 let rendered = try FrameProcessor.render(frame, crop: settings.crop, width: settings.width, height: settings.height)
                 if let palette, let gif {
@@ -112,7 +113,7 @@ public actor AnimationExporter {
                     }
                 }
             }
-            timestamp += Int((delay*1000).rounded())
+            if webp != nil { timestamp += Int(delayTicks) }
             await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(settings.frameCount))
         }
         try Task.checkCancellation()
