@@ -360,18 +360,26 @@ import LoopsmithCore
     @Test func clickingAMarkerGrabsItWithoutChangingTheSelection() throws {
         let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 35))
         timeline.duration = 2
-        timeline.endMarker = 1.2
-        var editedEnd: Double?
+        timeline.start = 0.5; timeline.endMarker = 1.2
+        var editedStart: Double?, editedEnd: Double?, seek: Double?
+        timeline.onStart = { editedStart = $0 }
         timeline.onEnd = { editedEnd = $0 }
-        func mouse(_ type: NSEvent.EventType, at x: CGFloat) throws -> NSEvent {
-            let point = timeline.convert(NSPoint(x: x, y: 5), to: nil)
+        timeline.onSeek = { seek = $0 }
+        func mouse(_ type: NSEvent.EventType, at x: CGFloat, y: CGFloat = 5) throws -> NSEvent {
+            let point = timeline.convert(NSPoint(x: x, y: y), to: nil)
             return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
                                                   windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
-        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 130))
+        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 122))
         #expect(editedEnd == nil)
-        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 150))
-        #expect(editedEnd == 1.4)
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 123))
+        #expect(editedEnd == 1.21 && editedStart == nil)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 67))
+        #expect(editedStart == nil)
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 65))
+        #expect(editedStart == 0.48 && editedEnd == 1.21)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 100, y: 20))
+        #expect(seek == 0.9)
     }
 
     @MainActor private struct PlaybackFrames {

@@ -29,7 +29,7 @@ final class TimelineView: NSView {
     var onSeek: (Double) -> Void = { _ in }
     var onStart: (Double) -> Void = { _ in }
     var onEnd: (Double) -> Void = { _ in }
-    private enum Drag { case start, end, playhead }
+    private enum Drag { case start(offset: Double), end(offset: Double), playhead }
     private var drag = Drag.playhead
     private var trackWidth: Double { max(1, bounds.width - 20) }
     override var isFlipped: Bool { true }
@@ -76,20 +76,24 @@ final class TimelineView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
         let p = convert(event.locationInWindow, from: nil)
-        let a = abs(p.x - x(start)), b = abs(p.x - x(endMarker))
+        let startOffset = p.x - x(start), endOffset = p.x - x(endMarker)
+        let a = abs(startOffset), b = abs(endOffset)
         // Pick a side when the markers coincide. Wait for a drag before moving either marker.
-        if p.y < 16 && min(a, b) < 12 { drag = a < b || (a == b && p.x < x(start)) ? .start : .end }
-        else { drag = .playhead; apply(p) }
+        if p.y < 16 && min(a, b) < 12 {
+            drag = a < b || (a == b && startOffset < 0) ? .start(offset: startOffset) : .end(offset: endOffset)
+        } else { drag = .playhead; apply(p) }
     }
     override func mouseDragged(with event: NSEvent) { apply(convert(event.locationInWindow, from: nil)) }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     private func apply(_ point: CGPoint) {
         guard enabled else { return }
-        let time = min(duration, max(0, (point.x - 10) / trackWidth * duration))
+        func time(offset: Double) -> Double {
+            min(duration, max(0, (point.x - offset - 10) / trackWidth * max(0.001, duration)))
+        }
         switch drag {
-        case .start: onStart(time)
-        case .end: onEnd(time)
-        case .playhead: onSeek(time)
+        case .start(let offset): onStart(time(offset: offset))
+        case .end(let offset): onEnd(time(offset: offset))
+        case .playhead: onSeek(time(offset: 0))
         }
     }
 }
