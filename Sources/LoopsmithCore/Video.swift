@@ -84,9 +84,26 @@ public struct VideoInfo: Sendable {
     /// When the first frame appears. Later than 0 when the track begins with an empty edit (video that
     /// starts after the audio, as ffmpeg writes when remuxing many transport streams).
     public var firstFrameTime: Double { frameTimes.first ?? 0 }
-    /// Number of raster frames from the first frame to the clip end (a final fraction of a frame within
-    /// `timeTolerance`, from a rounded container duration, does not count).
-    public var frameCount: Int { max(1, Int(ceil((duration - firstFrameTime - Self.timeTolerance) / frameInterval))) }
+    /// Number of raster frames from the first frame to the clip end, ignoring a container rounding tail
+    /// unless it contains a raster sample that would show a new picture.
+    public var frameCount: Int {
+        let tolerance = clipEndTolerance(start: firstFrameTime, rate: frameRate, aim: positionAim)
+        return max(1, Int(ceil((duration - firstFrameTime - tolerance) / frameInterval)))
+    }
+
+    func clipEndTolerance(start: Double, rate: Double, aim: Double) -> Double {
+        let tolerance = Self.timeTolerance
+        let span = duration - start
+        let count = ceil((span - tolerance) * rate)
+        guard rate.isFinite, rate > 0, count.isFinite, count >= 1, !frameTimes.isEmpty else { return tolerance }
+        let next = start + count / rate
+        guard next < duration - Self.roundingSlack else { return tolerance }
+        let previous = start + (count - 1) / rate
+        let previousPicture = presentationIndex(after: frameTime(previous, aim: aim).seconds)
+        let nextPicture = presentationIndex(after: frameTime(next, aim: aim).seconds)
+        guard nextPicture > previousPicture, frameTimes[nextPicture - 1] >= duration - tolerance - Self.roundingSlack else { return tolerance }
+        return Self.roundingSlack
+    }
     /// 0-based raster frame at `seconds`.
     public func frameIndex(at seconds: Double) -> Int {
         let index = ((seconds - firstFrameTime + Self.roundingSlack) / frameInterval).rounded(.down)

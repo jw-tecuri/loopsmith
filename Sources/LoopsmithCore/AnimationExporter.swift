@@ -25,8 +25,9 @@ public actor AnimationExporter {
     /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
     @discardableResult
-    public func export(info: VideoInfo, settings: ExportSettings, to url: URL,
+    public func export(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
                        progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
+        let settings = requestedSettings.forVideo(info)
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
         // Its own error names the folder and the reason (permissions, a read-only volume, a full disk).

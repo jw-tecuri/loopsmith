@@ -114,20 +114,25 @@ struct ContentView: View {
         }
     }
     var trimControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            trimRow("Start", color: .green, value: Binding(get: { model.start }, set: { model.setStart($0) }), setIcon: "pin.fill", goIcon: "arrow.left.to.line")
+        let duration = model.info?.duration ?? 0
+        let lastRaster = model.info.map { $0.rasterTime($0.frameCount - 1) } ?? duration
+        let endStyle = Self.endSecondsStyle(duration: duration, lastRasterTime: lastRaster)
+        let width = Self.trimSecondsWidth(duration: duration, lastRasterTime: lastRaster, currentEnd: model.endMarker, style: endStyle)
+        return VStack(alignment: .leading, spacing: 6) {
+            trimRow("Start", color: .green, value: Binding(get: { model.start }, set: { model.setStart($0) }), setIcon: "pin.fill", goIcon: "arrow.left.to.line", width: width)
             trimRow("End", color: .red, value: Binding(get: { model.endMarker }, set: { entered in
                 guard let duration = model.info?.duration else { return }
-                model.setEnd(Self.endFieldTime(entered, duration: duration))
-            }), setIcon: "pin.fill", goIcon: "arrow.right.to.line")
+                model.setEnd(Self.endFieldTime(entered, duration: duration, style: endStyle))
+            }), setIcon: "pin.fill", goIcon: "arrow.right.to.line", style: endStyle, width: width)
         }
     }
-    func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String) -> some View {
+    func trimRow(_ name: String, color: Color, value: Binding<Double>, setIcon: String, goIcon: String,
+                 style: FloatingPointFormatStyle<Double> = Self.secondsStyle, width: CGFloat) -> some View {
         let edge: Editor.SelectionEdge = name == "Start" ? .start : .end
         return HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(name).font(.system(size: 12)).frame(width: 30, alignment: .leading)
-            seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())")
+            seconds(value, in: (model.info?.firstFrameTime ?? 0)...(model.info?.duration ?? 0), label: "Selection \(name.lowercased())", style: style, width: width)
             Button { model.setSelectionEdge(edge) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: setIcon).frame(width: 16)
@@ -348,21 +353,31 @@ struct ContentView: View {
         }
     }
     static let secondsStyle = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...3)).grouping(.never)
-    static func endFieldTime(_ entered: Double, duration: Double) -> Double {
-        let displayedDuration = try? secondsStyle.parseStrategy.parse(secondsStyle.format(duration))
+    static func endSecondsStyle(duration: Double, lastRasterTime: Double) -> FloatingPointFormatStyle<Double> {
+        secondsStyle.format(duration) == secondsStyle.format(lastRasterTime)
+            ? secondsStyle.precision(.fractionLength(0...6)) : secondsStyle
+    }
+    static func endFieldTime(_ entered: Double, duration: Double, style: FloatingPointFormatStyle<Double> = secondsStyle) -> Double {
+        let displayedDuration = try? style.parseStrategy.parse(style.format(duration))
         return entered == displayedDuration ? duration : entered
     }
     /// A Start or End field. The editor snaps the entered time.
-    func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String) -> some View {
+    static func trimSecondsWidth(duration: Double, lastRasterTime: Double, currentEnd: Double, style: FloatingPointFormatStyle<Double>) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        let textWidth = [duration, lastRasterTime, currentEnd].map {
+            (style.format($0) as NSString).size(withAttributes: [.font: font]).width
+        }.max() ?? 0
+        return max(62, ceil(textWidth) + 16)
+    }
+    func seconds(_ value: Binding<Double>, in range: ClosedRange<Double>, label: String, style: FloatingPointFormatStyle<Double>, width: CGFloat) -> some View {
         // Focus changes send back the displayed value; ignoring exactly that value (same style, so the
         // same tie rounding) keeps frame-exact times from Set Start / Set End intact.
-        let style = Self.secondsStyle
         let value = Binding(get: { value.wrappedValue }, set: { new in
             guard new != (try? style.parseStrategy.parse(style.format(value.wrappedValue))) else { return }
             value.wrappedValue = min(range.upperBound, max(range.lowerBound, new))
         })
         return TextField(label, value: value, format: style)
-            .textFieldStyle(.roundedBorder).frame(width: 62).accessibilityLabel(label)
+            .textFieldStyle(.roundedBorder).frame(width: width).accessibilityLabel(label)
     }
 }
 

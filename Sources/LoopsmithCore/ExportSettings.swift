@@ -61,10 +61,10 @@ public struct ExportSettings: Sendable {
         }
     }
     var delayTicksPerSecond: Double { format == .gif ? 100 : 1000 }
-    public var start: Double
-    public var end: Double
+    public var start: Double { didSet { if start != oldValue { sampleEndTolerance = VideoInfo.timeTolerance } } }
+    public var end: Double { didSet { if end != oldValue { sampleEndTolerance = VideoInfo.timeTolerance } } }
     /// Samples per second of source time; each plays for 1/fps, divided by the speed.
-    public var fps: Double
+    public var fps: Double { didSet { if fps != oldValue { sampleEndTolerance = VideoInfo.timeTolerance } } }
     public var width: Int
     public var height: Int
     public var crop: Crop
@@ -81,6 +81,7 @@ public struct ExportSettings: Sendable {
     public var webpLossless: Bool
     public var webpQuality: Double
     public var reduceAPNGColors: Bool
+    private var sampleEndTolerance = VideoInfo.timeTolerance
     public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
                 format: OutputFormat = .gif, colors: Int = 256, optimizePalette: Bool = true,
                 dither: DitherMethod = .ordered, webpLossless: Bool = false, webpQuality: Double = 80,
@@ -113,9 +114,17 @@ public struct ExportSettings: Sendable {
         // One sample per output interval, each played for a whole interval: a selection that is not a whole
         // number of intervals rounds up to the next (so its last frame is never cut short), and an End within
         // rounding of an interval boundary adds none.
-        let covering = ceil((duration - VideoInfo.timeTolerance) * rate)
+        let covering = ceil((duration - sampleEndTolerance) * rate)
         guard covering.isFinite else { return 1 }
         return Int(min(1e9, max(1, covering)))
+    }
+    /// Use the source timestamps to distinguish a real last sample from a rounded clip duration.
+    public func forVideo(_ info: VideoInfo) -> Self {
+        var settings = self
+        settings.sampleEndTolerance = end == info.duration && start.isFinite && start >= info.firstFrameTime && start < end
+            ? info.clipEndTolerance(start: start, rate: fps, aim: info.samplingAim(phase: info.framePhase(at: start)))
+            : VideoInfo.timeTolerance
+        return settings
     }
     /// Source samples to export, clamped to one past the frame limit so validation rejects
     /// oversized exports without building huge index arrays.

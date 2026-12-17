@@ -95,6 +95,45 @@ struct ExportTests {
         return folder
     }
 
+    @Test func shortFinalPictureSurvivesClipEndRounding() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let asset = AVURLAsset(url: try await fixture(in: folder, timescale: 1000))
+        let movie = AVMutableMovie()
+        movie.timescale = 1000
+        let end = CMTime(value: 1001, timescale: 1000)
+        try movie.insertTimeRange(CMTimeRange(start: .zero, end: end), of: asset, at: .zero, copySampleData: false)
+        let input = folder.appendingPathComponent("partial.mov")
+        try movie.writeHeader(to: input, fileType: .mov, options: .addMovieHeaderToDestination)
+        let info = try await VideoInfo.load(input)
+        #expect(abs(info.duration - 1.001) < VideoInfo.roundingSlack, "duration: \(info.duration), frame times: \(info.frameTimes)")
+        #expect(info.frameTimes.last == 1)
+        #expect(info.frameCount == 11)
+        #expect(info.frameIndex(at: info.duration) == 10)
+        let settings = ExportSettings(start: 0, end: info.duration, fps: info.frameRate, width: 40, height: 24, crop: Crop())
+        #expect(settings.forVideo(info).sourceFrameCount == 11)
+        let url = folder.appendingPathComponent("final.gif")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        #expect(CGImageSourceGetCount(source) == 11)
+        var ordinaryTrim = settings.forVideo(info)
+        ordinaryTrim.end = 1.0005
+        #expect(ordinaryTrim.sourceFrameCount == 10)
+        #expect(ordinaryTrim.forVideo(info).sourceFrameCount == 10)
+        let roundingOnly = VideoInfo(url: input, duration: info.duration, width: info.width, height: info.height,
+                                     fps: 10, frameTimes: Array(info.frameTimes.dropLast()))
+        #expect(roundingOnly.frameCount == 10)
+        #expect(settings.forVideo(roundingOnly).sourceFrameCount == 10)
+        let offRasterTail = VideoInfo(url: input, duration: info.duration, width: info.width, height: info.height,
+                                     fps: 10, frameTimes: info.frameTimes + [1.0005])
+        #expect(offRasterTail.frameCount == 11)
+        #expect(settings.forVideo(offRasterTail).sourceFrameCount == 11)
+        var stepped = settings
+        stepped.fps /= 2
+        #expect(stepped.forVideo(roundingOnly).sourceFrameCount == 5)
+        #expect(stepped.forVideo(info).sourceFrameCount == 6)
+    }
+
     @Test func testTrimCropResizeTimingAndLoop() async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }

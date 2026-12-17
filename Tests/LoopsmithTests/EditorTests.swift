@@ -271,6 +271,28 @@ import LoopsmithCore
         #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 6)
     }
 
+    @Test func endFieldDistinguishesTheLastTickFromAVeryShortClipTail() throws {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.0004, width: 80, height: 48, fps: 10,
+                             frameTimes: (0...10).map { Double($0) / 10 })
+        editor.info = info
+        editor.frameStep = 1
+        let tick = info.rasterTime(info.frameCount - 1)
+        let style = ContentView.endSecondsStyle(duration: info.duration, lastRasterTime: tick)
+        #expect(style.format(tick) != style.format(info.duration))
+        let longStyle = ContentView.endSecondsStyle(duration: 1000.000126, lastRasterTime: 1000.000123)
+        #expect(ContentView.trimSecondsWidth(duration: 1000.000126, lastRasterTime: 1000.000123, currentEnd: 1000.000126, style: longStyle) > 62)
+        let earlierStyle = ContentView.endSecondsStyle(duration: 1111.0001, lastRasterTime: 1111)
+        let boundaryWidth = ContentView.trimSecondsWidth(duration: 1111.0001, lastRasterTime: 1111, currentEnd: 1111.0001, style: earlierStyle)
+        let earlierWidth = ContentView.trimSecondsWidth(duration: 1111.0001, lastRasterTime: 1111, currentEnd: 1111 - 1.0 / 24, style: earlierStyle)
+        #expect(earlierWidth > boundaryWidth)
+        editor.setEnd(ContentView.endFieldTime(tick, duration: info.duration, style: style))
+        #expect(editor.endMarker == tick && editor.settings.sourceFrameCount == 10)
+        let displayedEnd = try style.parseStrategy.parse(style.format(info.duration))
+        editor.setEnd(ContentView.endFieldTime(displayedEnd, duration: info.duration, style: style))
+        #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 11)
+    }
+
     @Test func endStaysFixedWhenStartOrFrameStepChanges() {
         let editor = Editor()
         let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2, width: 80, height: 48, fps: 10,

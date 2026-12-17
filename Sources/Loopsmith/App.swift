@@ -452,11 +452,12 @@ final class Editor: ObservableObject {
     /// Steps down to about 1 fps.
     var maximumFrameStep: Int { max(1, Int((info?.frameRate ?? 30).rounded())) }
     var settings: ExportSettings {
-        ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
+        let settings = ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
                        format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
+        return info.map { settings.forVideo($0) } ?? settings
     }
     /// The source times the export samples, for the timeline's ticks; empty when they would be too many
     /// to draw.
