@@ -108,7 +108,7 @@ final class Editor: ObservableObject {
     let player = AVQueuePlayer()
     /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
-    private var looping = false
+    private var looperStatus: AnyCancellable?
     private var asset: AVURLAsset?
     private var timeObserver: Any?
     private var seekID = UUID()
@@ -120,7 +120,9 @@ final class Editor: ObservableObject {
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
     /// new item loads) and must not replace the requested time.
     private var aimedTime: CMTime?
+    private var currentItemObservation: AnyCancellable?
     private var itemStatus: AnyCancellable?
+    private var itemPlaybackFailure: AnyCancellable?
     @Published private(set) var start = 0.0
     /// End lands on a Frame step tick when edited and stays there when the grid changes.
     @Published private(set) var endMarker = 1.0
@@ -176,6 +178,21 @@ final class Editor: ObservableObject {
     private var importID = UUID()
     init() {
         player.isMuted = true
+        currentItemObservation = player.publisher(for: \.currentItem).sink { [weak self] item in
+            Task { @MainActor [weak self] in
+                guard let self, self.player.currentItem === item else { return }
+                self.observeStatus(of: item)
+            }
+        }
+        itemPlaybackFailure = NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)
+            .sink { [weak self] notification in
+                guard let item = notification.object as? AVPlayerItem else { return }
+                let detail = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+                Task { @MainActor [weak self, weak item] in
+                    guard let self, let item, self.player.currentItem === item else { return }
+                    self.playbackFailed(detail ?? item.error?.localizedDescription)
+                }
+            }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.seeking else { return }
@@ -192,6 +209,23 @@ final class Editor: ObservableObject {
     }
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
+    }
+    private func observeStatus(of item: AVPlayerItem?) {
+        itemStatus = item?.publisher(for: \.status).sink { [weak self, weak item] status in
+            guard status == .failed else { return }
+            Task { @MainActor [weak self, weak item] in
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.playbackFailed(item.error?.localizedDescription)
+            }
+        }
+    }
+    private func playbackFailed(_ detail: String?) {
+        if playing { playhead = shownTime }
+        playing = false; player.pause()
+        seekID = UUID(); seeking = false; aimedTime = nil
+        discardLoop()
+        player.removeAllItems()
+        error = "The video cannot be played: \(detail ?? "unknown error")"
     }
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
     /// position (the player already shows that frame).
@@ -215,12 +249,18 @@ final class Editor: ObservableObject {
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
         player.pause()
-        looper?.disableLooping(); looper = nil
-        resumeObservation = nil
+        discardLoop()
         let id = UUID(); seekID = id; seeking = false; aimedTime = nil
         player.removeAllItems()
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
-        looping = true
+        let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
+        looper = loop
+        looperStatus = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
+            guard status == .failed else { return }
+            Task { @MainActor [weak self, weak loop] in
+                guard let self, let loop, self.looper === loop else { return }
+                self.playbackFailed(loop.error?.localizedDescription)
+            }
+        }
         if let time, time > start, time < end {
             let resume = max(cutStart, info.playbackBoundary(at: time))
             let target = info.frameTime(resume, before: cutEnd)
@@ -245,11 +285,14 @@ final class Editor: ObservableObject {
             player.play()
         }
     }
+    private func discardLoop() {
+        looperStatus = nil; resumeObservation = nil
+        looper?.disableLooping(); looper = nil
+    }
     /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
-        guard looping else { return }
-        looping = false; looper?.disableLooping(); looper = nil
-        resumeObservation = nil
+        guard looper != nil else { return }
+        discardLoop()
         player.removeAllItems()
         if let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
     }
@@ -265,6 +308,7 @@ final class Editor: ObservableObject {
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
         playhead = target
+        if player.currentItem == nil, let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
         player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
@@ -476,15 +520,7 @@ final class Editor: ObservableObject {
                 cropAspectPreset = keepCropRatio ? .original : .free
                 let asset = AVURLAsset(url: url); self.asset = asset
                 let item = AVPlayerItem(asset: asset)
-                // Import decoded a frame, but playback can still fail (for example a damaged later part).
-                itemStatus = item.publisher(for: \.status).sink { [weak self] status in
-                    guard status == .failed else { return }
-                    Task { @MainActor [weak self] in
-                        guard let self, self.player.currentItem === item else { return }
-                        self.error = "The video cannot be played: \(item.error?.localizedDescription ?? "unknown error")"
-                    }
-                }
-                looping = false; looper?.disableLooping(); looper = nil
+                discardLoop()
                 player.removeAllItems(); player.insert(item, after: nil)
                 // The selection starts at the first frame; an empty edit before it would export as a held frame.
                 start = loaded.firstFrameTime

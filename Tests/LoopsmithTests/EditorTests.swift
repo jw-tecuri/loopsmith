@@ -378,6 +378,53 @@ import LoopsmithCore
         }
     }
 
+    @Test func activePlaybackFailureStopsTheLoopButRetiredItemsAreIgnored() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let original = try #require(editor.player.currentItem)
+        editor.setStart(0.3); editor.setEnd(1.5)
+        let start = editor.start, end = editor.endMarker
+        editor.togglePlayback()
+        try await eventually("the active loop item") { editor.player.currentItem != nil }
+        let replica = try #require(editor.player.currentItem)
+        #expect(replica !== original)
+
+        func fail(_ item: AVPlayerItem, message: String) {
+            let error = NSError(domain: "PlaybackTest", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+            NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item,
+                                            userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: error])
+        }
+        fail(original, message: "Retired item")
+        fail(replica, message: "Active decoder failed")
+        try await eventually("the active playback error") { editor.error != nil }
+        #expect(editor.error == "The video cannot be played: Active decoder failed")
+        #expect(!editor.playing && editor.player.rate == 0)
+        #expect(editor.start == start && editor.endMarker == end && editor.info != nil)
+
+        editor.error = nil
+        try await show(editor, 0.6)
+        editor.togglePlayback()
+        try await eventually("playback retry") { editor.player.currentItem != nil && editor.player.rate > 0 }
+        let retried = try #require(editor.player.currentItem)
+        #expect(retried !== replica)
+        fail(replica, message: "Late failure from the retired replica")
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(editor.playing && editor.error == nil)
+        editor.pause()
+    }
+
+    @Test func playerItemStatusFailureAfterImportIsReported() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let item = AVPlayerItem(url: folder.appendingPathComponent("missing.mov"))
+        editor.player.replaceCurrentItem(with: item)
+        try await eventually("a failed playback item and alert") { item.status == .failed && editor.error != nil }
+        #expect(editor.error?.hasPrefix("The video cannot be played:") == true)
+        #expect(!editor.playing && editor.info != nil)
+    }
+
     @Test func playbackResumesFromInsideTheSelection() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
