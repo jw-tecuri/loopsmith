@@ -420,6 +420,7 @@ final class Editor: ObservableObject {
                                   lockedAspect: keepCropRatio ? cropAspect : nil)
     }
     func resetCrop() {
+        if crop != Crop() { pause() }
         crop = Crop()
         if keepCropRatio { cropAspect = cropPixelAspect; cropAspectPreset = .original }
     }

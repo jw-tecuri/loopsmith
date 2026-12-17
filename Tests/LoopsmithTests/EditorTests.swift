@@ -80,6 +80,19 @@ import LoopsmithCore
         #expect(editor.height == 48)
     }
 
+    @Test func resetCropPausesOnlyWhenTheCropChanges() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        editor.playing = true
+        editor.resetCrop()
+        #expect(editor.playing)
+        editor.setPixelCrop(.width, 40)
+        editor.playing = true
+        editor.resetCrop()
+        #expect(!editor.playing && editor.crop == Crop())
+    }
+
     @Test func newerImportSupersedesOlderAndFailuresAreReported() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
