@@ -24,7 +24,6 @@ cleanup() {
   else
     rm -rf "$STAGE"
   fi
-  release_build_lock
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

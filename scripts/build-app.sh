@@ -14,11 +14,14 @@ source scripts/build-lock.sh
 mkdir -p dist
 STAGE="$(mktemp -d "$PWD/dist/.building.XXXXXX")"
 APP="$STAGE/Loopsmith.app"
+SOURCE="$PWD/dist/.build-source"
+SCRATCH="$PWD/.build"
+SOURCE_PREPARED=0
 cleanup() {
   # A failed or interrupted handoff puts the previous app back before the staging folder is removed.
   if [[ ! -e "$FINAL" && -e "$STAGE/previous.app" ]]; then mv "$STAGE/previous.app" "$FINAL"; fi
   rm -rf "$STAGE"
-  release_build_lock
+  if (( SOURCE_PREPARED )); then rm -rf "$SOURCE"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -31,30 +34,52 @@ TAG_VERSION=
 if [[ -n "$REVISION" ]]; then
   BUILD="$(git rev-list --count "$REVISION")"
   TAG_VERSION="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$REVISION" 2>/dev/null || true)"
-  SOURCE_STATUS="$(git status --porcelain --untracked-files=normal)"
-  if [[ -z "$SOURCE_STATUS" ]]; then BUILD_DIRTY=false; else BUILD_DIRTY=true; fi
+  BUILD_DIRTY=false
 fi
 # The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag or 0.6.0.
 VERSION="${LOOPSMITH_VERSION:-${TAG_VERSION#v}}"
 VERSION="${VERSION:-0.6.0}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Version %s is not of the form 1.2.3.\n' "$VERSION" >&2; exit 1; fi
-if (( CLEAN )); then swift package --scratch-path .build clean; fi
-swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-bash scripts/build-icon.sh
-cp .build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-mkdir -p "$APP/Contents/Resources/libwebp"
-cp Vendor/libwebp/COPYING Vendor/libwebp/AUTHORS Vendor/libwebp/PATENTS "$APP/Contents/Resources/libwebp/"
-BIN_DIR="$(swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache --show-bin-path)"
-cp "$BIN_DIR/Loopsmith" "$APP/Contents/MacOS/Loopsmith"
-if [[ -n "$REVISION" ]]; then
-  if [[ "$(git rev-parse --verify HEAD)" != "$REVISION" ]]; then
-    printf 'HEAD changed during the build; rebuild from a stable checkout.\n' >&2
-    exit 1
+# Keep the package path stable for SwiftPM's incremental cache, under the shared lock.
+SOURCE_PREPARED=1
+rm -rf "$SOURCE"
+mkdir -p "$SOURCE"
+inputs=(Package.swift Package.resolved Sources Tests Vendor Resources scripts/build-icon.sh)
+for input in "${inputs[@]}"; do
+  if [[ -L "$input" ]]; then printf 'Build input is a symbolic link: %s\n' "$input" >&2; exit 1; fi
+  if [[ -e "$input" ]]; then
+    mkdir -p "$SOURCE/$(dirname "$input")"
+    ditto --norsrc --noextattr "$input" "$SOURCE/$input"
   fi
-  SOURCE_STATUS="$(git status --porcelain --untracked-files=normal)"
-  if [[ -n "$SOURCE_STATUS" ]]; then BUILD_DIRTY=true; fi
+done
+if [[ -n "$(find "$SOURCE" -type l -print)" ]]; then
+  printf 'Symbolic links are not supported in the private build inputs.\n' >&2
+  exit 1
 fi
+if [[ -n "$REVISION" ]]; then
+  mkdir "$STAGE/committed"
+  git archive "$REVISION" | tar -xf - -C "$STAGE/committed"
+  for input in "${inputs[@]}"; do
+    committed="$STAGE/committed/$input"
+    snapshot="$SOURCE/$input"
+    if [[ -e "$committed" && -e "$snapshot" ]]; then
+      if git diff --no-index --quiet -- "$committed" "$snapshot"; then continue
+      elif [[ $? != 1 ]]; then printf 'Could not compare build input: %s\n' "$input" >&2; exit 1; fi
+      BUILD_DIRTY=true
+    elif [[ -e "$committed" || -e "$snapshot" ]]; then
+      BUILD_DIRTY=true
+    fi
+  done
+fi
+if (( CLEAN )); then swift package --package-path "$SOURCE" --scratch-path "$SCRATCH" clean; fi
+swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+bash "$SOURCE/scripts/build-icon.sh"
+cp "$SOURCE/.build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$APP/Contents/Resources/libwebp"
+cp "$SOURCE/Vendor/libwebp/"{COPYING,AUTHORS,PATENTS} "$APP/Contents/Resources/libwebp/"
+BIN_DIR="$(swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache" --show-bin-path)"
+cp "$BIN_DIR/Loopsmith" "$APP/Contents/MacOS/Loopsmith"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
