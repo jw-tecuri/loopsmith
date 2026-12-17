@@ -316,17 +316,18 @@ struct ContentView: View {
             note(model.dither.explanation)
         }
     }
-    /// Secondary 12-point explanation text used throughout the settings panel.
-    static func frameTimingReadout(delay: Double) -> String {
+    static func frameTimingReadout(delay: Double, locale: Locale = .autoupdatingCurrent) -> String {
+        let number = FloatingPointFormatStyle<Double>.number.locale(locale)
         let rate = 1 / delay
         if rate < 0.01 {
-            return "\(delay.formatted(.number.precision(.fractionLength(0...3)))) s per frame"
+            return "\(delay.formatted(number.precision(.fractionLength(0...3)))) s per frame"
         }
-        let fps = rate.formatted(.number.precision(.fractionLength(0...2)))
-        let milliseconds = (delay * 1000).formatted(.number.precision(.fractionLength(delay < 0.02 ? 0...1 : 0...0)))
+        let fps = rate.formatted(number.precision(.fractionLength(0...2)))
+        let milliseconds = (delay * 1000).formatted(number.precision(.fractionLength(delay < 0.02 ? 0...1 : 0...0)))
         return "\(fps) fps · \(milliseconds) ms per frame"
     }
 
+    /// Secondary 12-point explanation text used throughout the settings panel.
     func note(_ text: String) -> some View {
         Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
     }

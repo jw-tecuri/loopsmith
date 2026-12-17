@@ -1,4 +1,5 @@
 import Testing
+import Foundation
 import AppKit
 import AVFoundation
 import QuartzCore
@@ -26,8 +27,13 @@ import LoopsmithCore
     }
 
     @Test func slowFrameTimingReadoutNeverSaysZeroFPS() {
-        #expect(ContentView.frameTimingReadout(delay: 480) == "480 s per frame")
-        #expect(ContentView.frameTimingReadout(delay: 0.125) == "8 fps · 125 ms per frame")
+        let latin = Locale(identifier: "en_US_POSIX")
+        #expect(ContentView.frameTimingReadout(delay: 480, locale: latin) == "480 s per frame")
+        #expect(ContentView.frameTimingReadout(delay: 0.125, locale: latin) == "8 fps · 125 ms per frame")
+
+        let arabic = Locale(identifier: "ar_SA")
+        #expect(ContentView.frameTimingReadout(delay: 480, locale: arabic) == "٤٨٠ s per frame")
+        #expect(ContentView.frameTimingReadout(delay: 0.125, locale: arabic) == "٨ fps · ١٢٥ ms per frame")
     }
 
     @Test func linkedOutputSizeFollowsTheModelsOwnCropChanges() async throws {
