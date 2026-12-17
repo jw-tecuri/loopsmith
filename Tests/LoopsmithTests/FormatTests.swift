@@ -567,6 +567,21 @@ struct FormatTests {
         #expect(try !GIFValidation.complete(gif, frameCount: 1))
     }
 
+    @Test func automaticGIFAcceptsReadableClippedDeltaFrames() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("narrow.gif")
+        let settings = ExportSettings(start: 0, end: 0.1, fps: 30, width: 1, height: 2, crop: Crop(), format: .gif, colorMode: .automatic)
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        #expect(CGImageSourceGetCount(source) == 3)
+        for i in 0..<3 {
+            let frame = try #require(CGImageSourceCreateImageAtIndex(source, i, nil))
+            #expect(frame.width == 1 && frame.height == 2)
+        }
+    }
+
     @Test func automaticGIFDoesNotPublishMissingFrames() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -151,8 +151,19 @@ public actor AnimationExporter {
 
     private static func verifyAutomaticGIF(at url: URL, frameCount: Int) throws {
         try Task.checkCancellation()
-        guard let bytes = try? Data(contentsOf: url, options: .alwaysMapped),
-              try GIFValidation.complete(bytes, frameCount: frameCount) else { throw incompleteGIF }
+        guard let bytes = try? Data(contentsOf: url, options: .alwaysMapped) else { throw incompleteGIF }
+        var source: CGImageSource?
+        let complete = try GIFValidation.complete(bytes, frameCount: frameCount) { index in
+            if source == nil {
+                source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+            }
+            guard let source, CGImageSourceGetCount(source) == frameCount else { return false }
+            return autoreleasepool {
+                CGImageSourceCreateImageAtIndex(source, index, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil &&
+                    CGImageSourceGetStatusAtIndex(source, index) == .statusComplete
+            }
+        }
+        guard complete else { throw incompleteGIF }
     }
 
     /// APNG's animation control chunk must precede the first image data chunk.
