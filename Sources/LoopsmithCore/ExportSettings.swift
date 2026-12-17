@@ -163,7 +163,7 @@ public struct ExportSettings: Sendable {
         return max(round(minimumFrameDelay * scale), round(next * scale) - round(offset * scale))
     }
     func outputDelayTicks(outputIndex: Int, sourceIndex: Int) -> Double {
-        let pause = outputIndex == frameCount-1 ? round(Double(loopDelayMS) / 1000 * delayTicksPerSecond) : 0
+        let pause = outputIndex == frameCount-1 ? round(Double(loopDelayMS) * delayTicksPerSecond / 1000) : 0
         return frameDelayTicks(sourceIndex: sourceIndex) + pause
     }
     public func outputDelay(outputIndex: Int, sourceIndex: Int) -> Double {

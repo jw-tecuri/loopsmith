@@ -5,6 +5,15 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {
+    @Test func gifLoopDelayRoundsHalfTicksUp() {
+        var settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 40, height: 24, crop: Crop())
+        for delay in stride(from: 5, through: 59_995, by: 10) {
+            settings.loopDelayMS = delay
+            let ticks = settings.outputDelayTicks(outputIndex: 0, sourceIndex: 0)
+            #expect(ticks == Double(10 + (delay + 5) / 10))
+        }
+    }
+
     @Test func clipTailAtExactlyTheRoundingToleranceAgreesWithExport() {
         let url = URL(fileURLWithPath: "/unused.mov")
         let end = 2.202

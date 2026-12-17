@@ -125,19 +125,21 @@ public actor AnimationExporter {
         }
         try Task.checkCancellation()
         try gif?.finish()
-        if let automaticGIF {
-            let finished = CGImageDestinationFinalize(automaticGIF)
+        if let destination = automaticGIF ?? png {
+            let finished = CGImageDestinationFinalize(destination)
             try Task.checkCancellation()
-            guard finished else { throw LoopsmithError.incompleteAutomaticGIF }
+            if !finished {
+                if automaticGIF != nil { throw LoopsmithError.incompleteAutomaticGIF }
+                throw LoopsmithError.encoding("ImageIO could not finish the APNG")
+            }
         }
-        if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
         let outcome: AnimationExportOutcome
         if let webp {
             var animated: Int32 = 0
             guard LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path, &animated) != 0 else { throw webpError(webp) }
             outcome = animated != 0 ? .asRequested : .stillImage
         } else if png != nil {
-            outcome = try Self.pngContainsAnimation(at: temporary) ? .asRequested : .stillImage
+            outcome = try Self.verifyPNG(at: temporary, settings: settings)
         } else {
             outcome = .asRequested
         }
@@ -174,24 +176,52 @@ public actor AnimationExporter {
         guard complete else { throw LoopsmithError.incompleteAutomaticGIF }
     }
 
-    /// APNG's animation control chunk must precede the first image data chunk.
-    private static func pngContainsAnimation(at url: URL) throws -> Bool {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let error = LoopsmithError.encoding("Could not read the exported PNG header")
-        let signature = Data([137, 80, 78, 71, 13, 10, 26, 10])
-        guard try file.read(upToCount: signature.count) == signature else { throw error }
-        var offset = UInt64(signature.count)
-        while let header = try file.read(upToCount: 8), header.count == 8 {
-            let length = header.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-            let type = header.dropFirst(4)
-            if type.elementsEqual("acTL".utf8) {
-                guard length == 8 else { throw error }
-                return true
+    /// Walk chunk boundaries without decoding or copying the compressed frames. ImageIO can
+    /// finalize a single sample as a plain PNG, which has no timing or loop metadata.
+    static func verifyPNG(at url: URL, settings: ExportSettings) throws -> AnimationExportOutcome {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        let error = LoopsmithError.encoding("ImageIO wrote an incomplete PNG")
+        guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw error }
+        func word(at index: Int) -> Int {
+            data[index..<(index + 4)].reduce(0) { ($0 << 8) | Int($1) }
+        }
+        var offset = 8
+        var animated = false, hasImage = false, frameHasData = false
+        var defaultImageIsFrame = false
+        var frames = 0
+        while data.count - offset >= 12 {
+            try Task.checkCancellation()
+            let length = word(at: offset)
+            guard length <= data.count - offset - 12 else { throw error }
+            let type = String(decoding: data[(offset + 4)..<(offset + 8)], as: UTF8.self)
+            let payload = offset + 8
+            if offset == 8 {
+                guard type == "IHDR", length == 13, word(at: payload) == settings.width,
+                      word(at: payload + 4) == settings.height else { throw error }
             }
-            if type.elementsEqual("IDAT".utf8) { return false }
-            offset += 12 + UInt64(length) // Length, type, data, and CRC.
-            try file.seek(toOffset: offset)
+            offset += 12 + length // Length, type, data, and CRC.
+            switch type {
+            case "acTL":
+                guard !animated, !hasImage, length == 8, word(at: payload) == settings.frameCount else { throw error }
+                animated = true
+            case "fcTL":
+                guard animated, length == 26, frames == 0 || frameHasData else { throw error }
+                // The first fcTL may follow IDAT when the default image is a separate poster.
+                if frames == 0 { defaultImageIsFrame = !hasImage }
+                frames += 1
+                frameHasData = false
+            case "IDAT":
+                guard frames == 0 || (frames == 1 && defaultImageIsFrame) else { throw error }
+                if length > 0 { hasImage = true; frameHasData = true }
+            case "fdAT":
+                guard hasImage, frames > (defaultImageIsFrame ? 1 : 0), length >= 4 else { throw error }
+                if length > 4 { frameHasData = true }
+            case "IEND":
+                guard length == 0, offset == data.count, hasImage, frameHasData,
+                      (animated ? frames : 1) == settings.frameCount else { throw error }
+                return animated ? .asRequested : .stillImage
+            default: break
+            }
         }
         throw error
     }

@@ -187,6 +187,23 @@ struct FormatTests {
         }
     }
 
+    @Test func pngVerificationRejectsTruncationAndMissingFrames() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("animation.png")
+        var settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 40, height: 24, crop: Crop(), format: .apng)
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        settings.end = 0.4
+        #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        settings.end = 0.3
+        let png = try Data(contentsOf: url)
+        for prefix in [png.prefix(8), png.prefix(png.count / 2), png.dropLast(12)] {
+            try prefix.write(to: url)
+            #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        }
+    }
+
     private func pngChunkTypes(in data: Data) -> [String] {
         var kinds: [String] = [], offset = 8
         while offset + 12 <= data.count {
