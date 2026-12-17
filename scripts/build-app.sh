@@ -15,7 +15,7 @@ mkdir -p dist
 STAGE="$(mktemp -d "$PWD/dist/.building.XXXXXX")"
 APP="$STAGE/Loopsmith.app"
 SOURCE="$PWD/dist/.build-source"
-SCRATCH="$PWD/.build"
+SCRATCH="$PWD/.build/app-release"
 SOURCE_PREPARED=0
 cleanup() {
   # A failed or interrupted handoff puts the previous app back before the staging folder is removed.
@@ -71,8 +71,16 @@ if [[ -n "$REVISION" ]]; then
     fi
   done
 fi
-if (( CLEAN )); then swift package --package-path "$SOURCE" --scratch-path "$SCRATCH" clean; fi
+# SwiftPM can miss edits that preserve size and mtime. Reuse artifacts only for the same
+# snapshot contents and paths, and leave the cache unstamped if compilation fails or is interrupted.
+DIGEST="$(cd "$SOURCE" && find . -type f -exec shasum -a 256 -b {} + | LC_ALL=C sort | shasum -a 256 -b | cut -d ' ' -f 1)"
+STAMP="$SCRATCH/loopsmith-inputs.sha256"
+CACHED_DIGEST=
+if [[ -f "$STAMP" ]]; then CACHED_DIGEST="$(<"$STAMP")"; fi
+rm -f "$STAMP"
+if (( CLEAN )) || [[ "$CACHED_DIGEST" != "$DIGEST" ]]; then rm -rf "$SCRATCH"; fi
 swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache"
+printf '%s\n' "$DIGEST" > "$STAMP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bash "$SOURCE/scripts/build-icon.sh"
 cp "$SOURCE/.build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
