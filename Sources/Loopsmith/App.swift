@@ -230,9 +230,10 @@ final class Editor: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.playing, self.seekID == id else { return }
                     self.resumeObservation = nil
-                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
                         Task { @MainActor [weak self] in
                             guard let self, self.playing, self.seekID == id else { return }
+                            guard finished else { self.pause(); return }
                             self.seeking = false
                             self.player.play()
                         }
