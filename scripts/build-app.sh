@@ -27,7 +27,14 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 # Serialize use of shared build artifacts and the dist app bundle.
 acquire_build_lock
-REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+PROJECT_ROOT="$(pwd -P)"
+REVISION=""
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-prefix)" == "" ]]; then
+  GIT_TOP="$(git rev-parse --path-format=absolute --show-toplevel 2>/dev/null || true)"
+  if [[ -n "$GIT_TOP" && "$(cd "$GIT_TOP" && pwd -P)" == "$PROJECT_ROOT" ]]; then
+    REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+  fi
+fi
 BUILD=1
 BUILD_DIRTY=unknown
 TAG_VERSION=
