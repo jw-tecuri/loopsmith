@@ -40,6 +40,14 @@ struct TimingTests {
         #expect(settings.forVideo(video).sourceFrameCount == 11)
     }
 
+    @Test func roundedStartBeforeASourceTickDoesNotExportItsHeldTailPicture() {
+        let times = (0...9).map { 0.125 + Double($0) / 10 }
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.126, width: 40, height: 24, fps: 10, frameTimes: times)
+        let settings = ExportSettings(start: 0.1245, end: video.duration, fps: 5, width: 40, height: 24, crop: Crop())
+        #expect(settings.problem(duration: video.duration, firstFrameTime: video.firstFrameTime) == nil)
+        #expect(settings.forVideo(video).sourceFrameCount == 5)
+    }
+
     @Test func roundedStartDoesNotExportAHeldTailPictureAtALargerFrameStep() {
         let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.001, width: 40, height: 24, fps: 10,
                              frameTimes: (0..<10).map { Double($0) / 10 })
