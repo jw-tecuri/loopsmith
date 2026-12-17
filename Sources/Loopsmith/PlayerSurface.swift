@@ -5,6 +5,8 @@ import LoopsmithCore
 
 struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
+    let openingFrame: CGImage?
+    let loopEnd: Double
     let sourceSize: CGSize
     @Binding var crop: Crop
     let editing: Bool
@@ -12,8 +14,12 @@ struct PlayerSurface: NSViewRepresentable {
     let lockedCropRatio: Double?
     let beginCrop: () -> Void
     func makeNSView(context: Context) -> PlayerView { PlayerView() }
+    static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
+        view.setOpeningFrame(nil, loopEnd: 0)
+    }
     func updateNSView(_ view: PlayerView, context: Context) {
-        view.playerLayer.player = player
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
+        view.setOpeningFrame(openingFrame, loopEnd: loopEnd)
         view.sourceSize = sourceSize
         view.crop = crop
         view.editing = editing
@@ -32,6 +38,33 @@ struct PlayerSurface: NSViewRepresentable {
 
 final class PlayerView: NSView {
     let playerLayer = AVPlayerLayer()
+    private let openingLayer = CALayer()
+    private var loopEnd = 0.0
+    private var displayLink: CADisplayLink?
+
+    func setOpeningFrame(_ image: CGImage?, loopEnd: Double) {
+        self.loopEnd = loopEnd
+        openingLayer.contents = image
+        if image == nil {
+            openingLayer.isHidden = true
+            displayLink?.invalidate()
+            displayLink = nil
+        } else if displayLink == nil {
+            let link = self.displayLink(target: self, selector: #selector(updateOpeningFrame))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+    }
+
+    @objc private func updateOpeningFrame() {
+        guard let player = playerLayer.player, let displayLink else { return }
+        // The layer transaction takes effect on an upcoming refresh. Project the clock
+        // through the queue transition so the still clears before the second picture.
+        let lead = displayLink.targetTimestamp - CACurrentMediaTime() + displayLink.duration
+        let time = player.currentTime().seconds
+        openingLayer.isHidden = !(player.rate > 0 && time + lead >= loopEnd)
+    }
+
     let viewport = NSView()
     let overlay = CropOverlay()
     var sourceSize = CGSize(width: 16, height: 9)
@@ -46,6 +79,9 @@ final class PlayerView: NSView {
         viewport.wantsLayer = true
         viewport.layer?.masksToBounds = true
         viewport.layer?.addSublayer(playerLayer)
+        openingLayer.isHidden = true
+        openingLayer.actions = ["contents": NSNull(), "hidden": NSNull()]
+        viewport.layer?.addSublayer(openingLayer)
         playerLayer.videoGravity = .resize
         addSubview(viewport)
         addSubview(overlay)
@@ -71,6 +107,7 @@ final class PlayerView: NSView {
                                        y: -(1 - shown.y - shown.height) * fullHeight,
                                        width: fullWidth, height: fullHeight)
         }
+        openingLayer.frame = playerLayer.frame
         CATransaction.commit()
     }
 }

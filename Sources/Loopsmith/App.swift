@@ -108,6 +108,8 @@ final class Editor: ObservableObject {
     let player = AVQueuePlayer()
     /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
+    private var openingFrameTask: Task<Void, Never>?
+    @Published private(set) var openingFrame: CGImage?
     private var looperStatus: AnyCancellable?
     private var asset: AVURLAsset?
     private var timeObserver: Any?
@@ -180,12 +182,13 @@ final class Editor: ObservableObject {
     init() {
         player.isMuted = true
         observePlaybackSession()
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] _ in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.seeking else { return }
                 let time = self.player.currentTime()
                 guard time.seconds.isFinite, self.playing || time != self.aimedTime else { return }
-                self.playhead = self.playing ? self.shownTime : self.info?.frameStart(at: time.seconds) ?? time.seconds
+                let position = self.playing ? self.shownTime : self.info?.frameStart(at: time.seconds) ?? time.seconds
+                if self.playhead != position { self.playhead = position }
                 // The paused player never rests in an empty edit before the first frame (a backward step
                 // can land there); no frame-rate grid is needed to tell.
                 if !self.playing, let info = self.info, time.seconds < info.firstFrameTime - VideoInfo.timeTolerance {
@@ -258,6 +261,15 @@ final class Editor: ObservableObject {
         observePlaybackSession()
         let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
         looper = loop
+        // AVPlayerLayer can hold the previous item's last picture throughout the first
+        // frame of its successor. Keep one still for that interval across all wraps.
+        let first = info.frameTime(start, before: end, aim: info.positionAim)
+        openingFrameTask = Task { [weak self] in
+            let generator = VideoInfo.frameGenerator(for: asset)
+            let image = try? await generator.image(at: first).image
+            guard !Task.isCancelled else { return }
+            self?.openingFrame = image
+        }
         looperStatus = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
             guard status == .failed else { return }
             Task { @MainActor [weak self, weak loop] in
@@ -290,6 +302,9 @@ final class Editor: ObservableObject {
         }
     }
     private func discardLoop() {
+        openingFrameTask?.cancel()
+        openingFrameTask = nil
+        openingFrame = nil
         looperStatus = nil; resumeObservation = nil
         looper?.disableLooping(); looper = nil
     }

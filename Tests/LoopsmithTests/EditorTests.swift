@@ -394,6 +394,24 @@ import LoopsmithCore
         #expect(editor.currentFrame == 9)
     }
 
+    @Test func optionDragDrawsInsideTheFullFrameAndMovingKeepsPixelSize() throws {
+        let overlay = CropOverlay(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
+        overlay.sourceSize = overlay.bounds.size
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, option: Bool = false) throws -> NSEvent {
+            let point = overlay.convert(NSPoint(x: x, y: y), to: nil)
+            return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: option ? .option : [],
+                                                  timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                                  clickCount: 1, pressure: 1))
+        }
+        overlay.mouseDown(with: try mouse(.leftMouseDown, 81, 80, option: true))
+        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 603, 363, option: true))
+        #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 81, y: 80, width: 522, height: 283))
+        overlay.mouseUp(with: try mouse(.leftMouseUp, 603, 363, option: true))
+        overlay.mouseDown(with: try mouse(.leftMouseDown, 200, 200))
+        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 206, 203))
+        #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 87, y: 83, width: 522, height: 283))
+    }
+
     @Test func clickingAMarkerGrabsItWithoutChangingTheSelection() throws {
         let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 35))
         timeline.duration = 2

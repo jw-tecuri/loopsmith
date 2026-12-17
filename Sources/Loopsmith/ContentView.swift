@@ -98,7 +98,9 @@ struct ContentView: View {
     }
     @ViewBuilder var preview: some View {
         if let info = model.info {
-            PlayerSurface(player: model.player, sourceSize: CGSize(width: info.width, height: info.height),
+            PlayerSurface(player: model.player, openingFrame: model.openingFrame,
+                          loopEnd: info.playbackBoundary(at: model.selectionEnd),
+                          sourceSize: CGSize(width: info.width, height: info.height),
                           crop: $model.crop, editing: model.cropping, outputRatio: Double(model.width) / Double(max(1, model.height)),
                           lockedCropRatio: model.normalizedCropRatio, beginCrop: { model.pause() })
                 .frame(minHeight: 240).background(.black)
@@ -267,7 +269,9 @@ struct ContentView: View {
                 integerControl("Loop delay (ms)", value: $model.loopDelayMS, range: ExportSettings.loopDelayRangeMS)
                     .help("Hold the final output frame before restarting. Also holds the final frame on a single play.")
                 if model.settingsAreValid {
-                    note("\(model.settings.frameCount) frames · \(String(format: "%.2f", model.settings.outputDuration)) s per play")
+                    let settings = model.settings
+                    let unit = settings.frameCount == 1 ? "frame" : "frames"
+                    note("\(settings.frameCount) \(unit) · \(String(format: "%.2f", settings.outputDuration)) s per play")
                     if let fit = model.selectionFitNote { note(fit) }
                     if model.loopType != .normal {
                         note("\(model.loopType.rawValue) on export. Source preview stays forward-only.")
