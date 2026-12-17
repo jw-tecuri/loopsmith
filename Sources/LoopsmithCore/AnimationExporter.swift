@@ -124,7 +124,10 @@ public actor AnimationExporter {
         }
         try Task.checkCancellation()
         try gif?.finish()
-        if let automaticGIF, !CGImageDestinationFinalize(automaticGIF) { throw LoopsmithError.encoding("ImageIO could not finish the GIF") }
+        if let automaticGIF {
+            guard CGImageDestinationFinalize(automaticGIF) else { throw Self.incompleteGIF }
+            try Self.verifyAutomaticGIF(at: temporary, frameCount: settings.frameCount)
+        }
         if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
         let outcome: AnimationExportOutcome
         if let webp {
@@ -142,6 +145,14 @@ public actor AnimationExporter {
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
         await progress(1)
         return outcome
+    }
+
+    private static let incompleteGIF = LoopsmithError.encoding("ImageIO could not write a complete Automatic GIF. Try Custom GIF instead.")
+
+    private static func verifyAutomaticGIF(at url: URL, frameCount: Int) throws {
+        try Task.checkCancellation()
+        guard let bytes = try? Data(contentsOf: url, options: .alwaysMapped),
+              try GIFValidation.complete(bytes, frameCount: frameCount) else { throw incompleteGIF }
     }
 
     /// APNG's animation control chunk must precede the first image data chunk.

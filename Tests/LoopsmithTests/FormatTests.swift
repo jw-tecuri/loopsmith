@@ -550,6 +550,45 @@ struct FormatTests {
         #expect(data.prefix(4) == Data("RIFF".utf8))
     }
 
+    @Test func gifValidationRejectsInvalidLZWWithIntactContainer() throws {
+        var gif = Data("GIF89a".utf8)
+        gif.append(contentsOf: [2, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255]) // Canvas and two colors.
+        gif.append(contentsOf: [0x2C, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2]) // Image descriptor, minimum code size.
+        let payload = GIFWriter.lzw([0, 1], minimum: 2)
+        gif.append(UInt8(payload.count))
+        let payloadStart = gif.count
+        gif.append(payload)
+        gif.append(contentsOf: [0, 0x3B])
+        #expect(try GIFValidation.complete(gif, frameCount: 1))
+        #expect(try !GIFValidation.complete(gif, frameCount: 2))
+        gif[payloadStart] = (gif[payloadStart] & 0xC0) | 0x3C // Clear followed by undefined code 7.
+        let source = try #require(CGImageSourceCreateWithData(gif as CFData, nil))
+        #expect(CGImageSourceGetCount(source) == 1)
+        #expect(try !GIFValidation.complete(gif, frameCount: 1))
+    }
+
+    @Test func automaticGIFDoesNotPublishMissingFrames() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("thin.gif")
+        let original = Data("existing export".utf8)
+        try original.write(to: url)
+        let settings = ExportSettings(start: 0, end: 0.1, fps: 30, width: 40, height: 2, crop: Crop(), format: .gif, colorMode: .automatic)
+        #expect(settings.frameCount == 3)
+        do {
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            // ImageIO behavior can vary by OS; accepting a complete output is also correct.
+            let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+            #expect(CGImageSourceGetCount(source) == settings.frameCount)
+            for i in 0..<settings.frameCount { #expect(CGImageSourceCreateImageAtIndex(source, i, nil) != nil) }
+        } catch LoopsmithError.encoding(let detail) {
+            #expect(detail.contains("Custom GIF"))
+            #expect(try Data(contentsOf: url) == original)
+        }
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".loopsmith-") })
+    }
+
     @Test func cancellationPreservesDestinationsForNewFormats() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
