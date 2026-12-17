@@ -91,6 +91,30 @@ import LoopsmithCore
         editor.playing = true
         editor.resetCrop()
         #expect(!editor.playing && editor.crop == Crop())
+        editor.playing = true
+        editor.crop = Crop(width: 0.5)
+        #expect(!editor.playing)
+    }
+
+    @Test func cancelledImportKeepsThePreviousClipUsable() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let previous = try #require(editor.info)
+        let summary = editor.status
+        editor.load(folder.appendingPathComponent("cancelled.mov"))
+        editor.importTask?.cancel()
+        await editor.importTask?.value
+        #expect(editor.info?.url == previous.url && editor.status == summary)
+        #expect(editor.canExport && editor.error == nil)
+    }
+
+    @Test func narrowOutputPreviewKeepsTheExportAspect() {
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 500, height: 512))
+        view.outputRatio = 1.0 / 4096
+        view.layout()
+        #expect(view.viewport.frame.width == 0.125)
+        #expect(view.viewport.frame.height == 512)
     }
 
     @Test func newerImportSupersedesOlderAndFailuresAreReported() async throws {

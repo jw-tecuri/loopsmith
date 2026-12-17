@@ -234,9 +234,8 @@ final class Editor: ObservableObject {
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
     /// position (the player already shows that frame).
     func pause() {
-        let position = playing ? shownTime : nil
-        playing = false; player.pause(); stopLooping()
-        if let position { seek(position) }
+        if playing { seek(shownTime) }
+        else { player.pause() }
     }
     func togglePlayback() {
         guard let info, !busy else { return }
@@ -309,7 +308,9 @@ final class Editor: ObservableObject {
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
-        pause()
+        playing = false
+        player.pause()
+        stopLooping()
         let target = info.nearestFrameStart(seconds)
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
@@ -420,7 +421,6 @@ final class Editor: ObservableObject {
                                   lockedAspect: keepCropRatio ? cropAspect : nil)
     }
     func resetCrop() {
-        if crop != Crop() { pause() }
         crop = Crop()
         if keepCropRatio { cropAspect = cropPixelAspect; cropAspectPreset = .original }
     }
@@ -517,7 +517,11 @@ final class Editor: ObservableObject {
         importTask?.cancel()
         let id = UUID(); importID = id
         importTask = Task { [self] in
+            defer {
+                if importID == id { loading = false }
+            }
             do {
+                try Task.checkCancellation()
                 let loaded = try await VideoInfo.load(url)
                 try Task.checkCancellation()
                 guard importID == id else { return }
@@ -539,15 +543,17 @@ final class Editor: ObservableObject {
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
                 exported = nil; exportStatus = nil; exportOutcome = nil
                 status = Self.summary(loaded)
-            } catch is CancellationError { return }
-            catch {
+            } catch {
                 // A superseded import must not report its failure over the newer one.
                 guard importID == id else { return }
+                if Task.isCancelled || error is CancellationError {
+                    status = info.map(Self.summary) ?? "Open a video to get started."
+                    return
+                }
                 // The alert explains the failure; a clip that is still loaded keeps its summary.
                 self.error = error.localizedDescription
                 status = info.map(Self.summary) ?? "Could not open video."
             }
-            if importID == id { loading = false }
         }
     }
     /// Width was edited (or the lock turned on); with the lock on, height follows the crop's pixel
@@ -565,6 +571,7 @@ final class Editor: ObservableObject {
     }
     /// The crop changed; linked sizes follow it from the user's last chosen side.
     private func cropChanged() {
+        if playing { pause() }
         if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
     }
     func useCropSizeForOutput() {

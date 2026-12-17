@@ -53,7 +53,7 @@ final class PlayerView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layout() {
         super.layout()
-        let aspect = editing ? sourceSize.width / sourceSize.height : max(0.001, outputRatio)
+        let aspect = editing || outputRatio <= 0 ? sourceSize.width / sourceSize.height : outputRatio
         let w = min(bounds.width, bounds.height * aspect)
         let h = w / aspect
         let rect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
@@ -128,7 +128,8 @@ final class CropOverlay: NSView {
         shade.appendRect(rect); shade.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.5).setFill(); shade.fill()
         NSColor.systemOrange.setStroke()
-        let border = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1)); border.lineWidth = 2; border.stroke()
+        let borderRect = rect.width > 2 && rect.height > 2 ? rect.insetBy(dx: 1, dy: 1) : rect
+        let border = NSBezierPath(rect: borderRect); border.lineWidth = 2; border.stroke()
         NSColor.white.withAlphaComponent(0.3).setStroke()
         let grid = NSBezierPath()
         for fraction in [1.0 / 3, 2.0 / 3] {

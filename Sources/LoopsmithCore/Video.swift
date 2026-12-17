@@ -257,17 +257,26 @@ public struct VideoInfo: Sendable {
     static func frameTimes(of track: AVAssetTrack, segments: [AVAssetTrackSegment]) async throws -> [Double] {
         var media: [CMTime] = []
         if try await track.load(.canProvideSampleCursors), let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() {
-            repeat { media.append(cursor.presentationTimeStamp) } while cursor.stepInDecodeOrder(byCount: 1) == 1
+            repeat {
+                try Task.checkCancellation()
+                media.append(cursor.presentationTimeStamp)
+            } while cursor.stepInDecodeOrder(byCount: 1) == 1
         } else if let asset = track.asset, let reader = try? AVAssetReader(asset: asset) {
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            reader.add(output); reader.startReading()
+            guard reader.canAdd(output) else { throw LoopsmithError.undecodableVideo }
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? LoopsmithError.undecodableVideo }
+            defer { reader.cancelReading() }
             while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
                 if CMSampleBufferGetNumSamples(sample) > 0 { media.append(CMSampleBufferGetPresentationTimeStamp(sample)) }
             }
+            guard reader.status == .completed else { throw reader.error ?? LoopsmithError.undecodableVideo }
         }
         media = media.filter(\.isNumeric).sorted()
         var times: [Double] = []
         for segment in segments where !segment.isEmpty {
+            try Task.checkCancellation()
             let source = segment.timeMapping.source, target = segment.timeMapping.target
             let scale = source.duration.seconds > 0 ? target.duration.seconds / source.duration.seconds : 1
             if media.contains(where: { $0 <= source.start }) { times.append(target.start.seconds) }
