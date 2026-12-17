@@ -34,6 +34,13 @@ struct TimingTests {
         #expect(settings.forVideo(video).sourceFrameCount == 11)
     }
 
+    @Test func roundingDoesNotDropRealTailFramesAtHighSourceRates() {
+        let times = (0...10).map { Double($0) / 1000 }
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.0105,
+                              width: 40, height: 24, fps: 1000, frameTimes: times)
+        #expect(video.frameCount == 11)
+    }
+
     @Test func verifiedTailSampleWithinOneRequestTickOfCutoffIsNotRoundedAway() {
         let times = (0...10).map { Double($0) / 10 }
         let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.001, width: 40, height: 24, fps: 10, frameTimes: times)

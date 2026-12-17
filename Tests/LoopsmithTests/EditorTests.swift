@@ -393,6 +393,9 @@ import LoopsmithCore
         #expect(editedStart == 0.48 && editedEnd == 1.21)
         timeline.mouseDown(with: try mouse(.leftMouseDown, at: 100, y: 20))
         #expect(seek == 0.9)
+        timeline.duration = 0.0005
+        timeline.mouseDown(with: try mouse(.leftMouseDown, at: 110, y: 20))
+        #expect(seek == 0.00025)
     }
 
     @MainActor private struct PlaybackFrames {
@@ -432,28 +435,25 @@ import LoopsmithCore
         #expect(cut < info.frameTimes[7] && info.frameTimes[7] - cut < 1e-5)
 
         var output = PlaybackFrames(), order: [Int] = []
-        var lastClock = 0.0, wraps = 0
+        var lastClock = 0.0, wraps = 0, completeCycles = 0
         let expected = [67, 100, 133, 167, 200]
         let deadline = Date().addingTimeInterval(20)
-        func completeCycles() -> Int {
-            guard order.count >= expected.count else { return 0 }
-            return (0...(order.count - expected.count)).filter { offset in
-                Array(order[offset..<(offset + expected.count)]) == expected
-            }.count
-        }
-        while Date() < deadline && completeCycles() < 2 {
+        while Date() < deadline && completeCycles < 2 {
             if let time = output.next(in: editor.player) {
                 // The first buffer can be delivered with a time inside its display interval.
                 let tick = time * 1000 + 1e-6
                 let frame = [67, 100, 133, 167, 200, 233].last { Double($0) <= tick } ?? Int(tick)
-                if order.last != frame { order.append(frame) }
+                if order.last != frame {
+                    order.append(frame)
+                    if order.suffix(expected.count).elementsEqual(expected) { completeCycles += 1 }
+                }
             }
             let clock = editor.player.currentTime().seconds
             if clock < lastClock - 0.05 { wraps += 1 }
             lastClock = clock
             try await Task.sleep(nanoseconds: 2_000_000)
         }
-        #expect(completeCycles() >= 2, "displayed order: \(order), wraps: \(wraps)")
+        #expect(completeCycles >= 2, "displayed order: \(order), wraps: \(wraps)")
         #expect(order.allSatisfy(expected.contains), "displayed order: \(order)")
 
         editor.setEnd(info.rasterTime(3))

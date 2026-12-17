@@ -7,6 +7,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
 | 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
+| 2026-12-17 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (84 pass). Tested release publication with a mocked GitHub CLI for new, existing, and mismatched tags. |
 | 2026-12-11 | Apple Silicon | 27.2.1 (26B131) | Command Line Tools, Swift 6.4.2 | Automated tests (48 pass) and release build of an earlier trim revision that restored End when the grid changed |
 | 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (47 pass); release build; manual checks 4, 6, 8, 9, 13, 14 and 15, plus the pause and Set Start part of 2 and the opening part of 3 |
 | 2026-11-02 | GitHub `macos-14` runner | 14.8.9 | Xcode 16.2, Swift 6.0.3 | `.github/workflows/test.yml`: automated tests (41 pass) and release build (run 41540404261). The first run had failed to compile one test expression. |
@@ -17,6 +18,8 @@ macOS 14 is still the declared minimum. The table records a historical build and
 ## Automated
 
 `bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, frames presented between track ticks (a movie clock and edit-list offset independent of the track clock), samples taking the frame whose interval contains them (24 → 50 fps on exact and millisecond clocks, a 1 ms first frame, an explicit Start just before a boundary), same-rate exports taking every frame once on rounded clocks, stable cadence and correct late export samples after a one-tick timestamp outlier, lead-ins, sub-millisecond sample spacing, crop geometry, palettes and dithering, cancellation while frames are added (including after ImageIO has started writing its scratch file; cancelling during ImageIO's finalization is manual check 12), validation reasons and the ImageIO memory limit, the WebP byte budget (size refusal preserves the previous file and merged samples fit a small budget), and the editor model without a window (import supersession, undecodable files, linked output size, frame-based positions, Start and End snapping, fixed End markers, loop boundaries and sample order, the frame counter around boundaries with and without a lead-in, and pausing onto a frame start).
+
+Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor cases cover off-center trim marker grabs, sub-millisecond timeline positions, and playback when resetting a crop.
 
 ## Manual checks
 

@@ -32,6 +32,7 @@ final class TimelineView: NSView {
     private enum Drag { case start(offset: Double), end(offset: Double), playhead }
     private var drag = Drag.playhead
     private var trackWidth: Double { max(1, bounds.width - 20) }
+    private var trackDuration: Double { duration > 0 ? duration : 1 }
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,7 +40,7 @@ final class TimelineView: NSView {
         setAccessibilityLabel("Video timeline with draggable start and end markers")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    private func x(_ seconds: Double) -> Double { 10 + min(1, max(0, seconds / max(0.001, duration))) * trackWidth }
+    private func x(_ seconds: Double) -> Double { 10 + min(1, max(0, seconds / trackDuration)) * trackWidth }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.separatorColor.setFill()
         NSBezierPath(roundedRect: CGRect(x: 10, y: 17, width: trackWidth, height: 10), xRadius: 4, yRadius: 4).fill()
@@ -88,7 +89,7 @@ final class TimelineView: NSView {
     private func apply(_ point: CGPoint) {
         guard enabled else { return }
         func time(offset: Double) -> Double {
-            min(duration, max(0, (point.x - offset - 10) / trackWidth * max(0.001, duration)))
+            min(duration, max(0, (point.x - offset - 10) / trackWidth * trackDuration))
         }
         switch drag {
         case .start(let offset): onStart(time(offset: offset))

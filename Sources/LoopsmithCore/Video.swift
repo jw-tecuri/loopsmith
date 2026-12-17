@@ -96,7 +96,10 @@ public struct VideoInfo: Sendable {
     public var hasRasterEndTick: Bool { abs(rasterTime(frameCount) - duration) <= Self.roundedEndTolerance }
 
     static func rasterCount(span: Double, rate: Double) -> Double {
-        let count = ceil((span - roundedEndTolerance) * rate)
+        guard rate.isFinite, rate > 0 else { return 1 }
+        // Even at very high source rates, the rounding allowance can drop at most one sample.
+        let tolerance = min(roundedEndTolerance, 1 / rate)
+        let count = ceil((span - tolerance) * rate)
         return count.isFinite ? max(1, count) : 1
     }
 

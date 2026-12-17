@@ -561,6 +561,10 @@ struct FormatTests {
         gif.append(contentsOf: [0, 0x3B])
         #expect(try GIFValidation.complete(gif, width: 2, height: 1, frameCount: 1))
         #expect(try !GIFValidation.complete(gif, width: 2, height: 1, frameCount: 2))
+        var clippedFrame = gif
+        clippedFrame[6] = 1 // The image descriptor still covers two pixels.
+        #expect(try !GIFValidation.complete(clippedFrame, width: 1, height: 1, frameCount: 1))
+        #expect(try GIFValidation.complete(clippedFrame, width: 1, height: 1, frameCount: 1) { $0 == 0 })
         var wrongCanvas = gif
         wrongCanvas[6] = 3
         let payloadEnd = payloadStart + payload.count
