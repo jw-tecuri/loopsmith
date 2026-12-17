@@ -106,9 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
     let player = AVQueuePlayer()
-    /// Loops exactly the selection while playing (`loopSelection`). After a pause it stays, with looping
-    /// off, until the next play or load: releasing it would also remove the item on screen, which is then
-    /// free to seek and step anywhere in the clip.
+    /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
     private var looping = false
     private var asset: AVURLAsset?
@@ -125,7 +123,7 @@ final class Editor: ObservableObject {
     @Published private(set) var start = 0.0
     /// End lands on a Frame step tick when edited and stays there when the grid changes.
     @Published private(set) var endMarker = 1.0
-    /// While paused, always a frame start (`VideoInfo.nearestFrameStart`); during playback, the player's time.
+    /// The raster frame start for the displayed or pending position.
     @Published var playhead = 0.0
     /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
     /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
@@ -177,12 +175,12 @@ final class Editor: ObservableObject {
     private var importID = UUID()
     init() {
         player.isMuted = true
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] time in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.seeking, time.seconds.isFinite,
-                      self.playing || time != self.aimedTime else { return }
-                // A paused player shows one frame (after a step, at its start): the playhead names that start.
-                self.playhead = self.playing ? time.seconds : self.info?.frameStart(at: time.seconds) ?? time.seconds
+                guard let self, !self.seeking else { return }
+                let time = self.player.currentTime()
+                guard time.seconds.isFinite, self.playing || time != self.aimedTime else { return }
+                self.playhead = self.playing ? self.shownTime : self.info?.frameStart(at: time.seconds) ?? time.seconds
                 // The paused player never rests in an empty edit before the first frame (a backward step
                 // can land there); no frame-rate grid is needed to tell.
                 if !self.playing, let info = self.info, time.seconds < info.firstFrameTime - VideoInfo.timeTolerance {
@@ -197,9 +195,9 @@ final class Editor: ObservableObject {
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
     /// position (the player already shows that frame).
     func pause() {
-        let stopping = playing
+        let position = playing ? shownTime : nil
         playing = false; player.pause(); stopLooping()
-        if stopping, let info { seek(info.frameStart(at: shownTime)) }
+        if let position { seek(position) }
     }
     func togglePlayback() {
         guard let info, !busy else { return }
@@ -213,22 +211,29 @@ final class Editor: ObservableObject {
     private func loopSelection(resumingAt time: Double? = nil) {
         guard let info, let asset else { return }
         let end = selectionEnd
-        let range = CMTimeRange(start: info.frameTime(start), end: info.frameTime(end, before: end))
+        let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
+        let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
+        player.pause()
         looper?.disableLooping(); looper = nil
+        seekID = UUID(); seeking = false; aimedTime = nil
+        player.removeAllItems()
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
         looping = true
         if let time, time > start, time < end {
-            player.seek(to: info.frameTime(time, before: end), toleranceBefore: .zero, toleranceAfter: .zero)
+            let resume = max(cutStart, info.playbackBoundary(at: time))
+            player.seek(to: info.frameTime(resume, before: cutEnd), toleranceBefore: .zero, toleranceAfter: .zero)
+            playhead = info.playbackFrameStart(at: resume, in: start..<end)
+        } else {
+            playhead = start
         }
         player.play()
     }
-    /// Ends the loop on the item on screen and frees that item to seek and step anywhere in the clip.
+    /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
         guard looping else { return }
-        looping = false; looper?.disableLooping()
-        for item in player.items() where item !== player.currentItem { player.remove(item) }
-        player.currentItem?.forwardPlaybackEndTime = .invalid
-        player.currentItem?.reversePlaybackEndTime = .invalid
+        looping = false; looper?.disableLooping(); looper = nil
+        player.removeAllItems()
+        if let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
     }
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
@@ -313,12 +318,15 @@ final class Editor: ObservableObject {
         guard let info, !endIsBoundary else { return endMarker }
         return info.frameEnd(at: endMarker)
     }
-    /// The time of the frame on screen: the time a pending seek asked the player for, otherwise the
-    /// player's own time.
+    /// The displayed playback frame, the pending seek, or the paused player's position.
     private var shownTime: Double {
         if seeking, let aimedTime { return aimedTime.seconds }
         let time = player.currentTime().seconds
-        return time.isFinite ? time : playhead
+        let position = time.isFinite ? time : playhead
+        if playing, let info, selectionEnd > start {
+            return info.playbackFrameStart(at: position, in: start..<selectionEnd)
+        }
+        return position
     }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }

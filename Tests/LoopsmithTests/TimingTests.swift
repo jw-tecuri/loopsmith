@@ -43,6 +43,19 @@ struct TimingTests {
         #expect(VideoInfo.commonInterval([0.032, 0.033, 0.034], tolerance: 0.001) == (0.032 + 0.033) / 2)
     }
 
+    @Test func playbackClockStaysInRangeAndRespectsHeldPictures() {
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.3, width: 80, height: 48,
+                             fps: 30, frameTimes: [0, 0.033, 0.067, 0.1, 0.167, 0.2, 0.233, 0.267], frameTimeRounding: 0.001)
+        let start = info.rasterTime(2), end = info.rasterTime(3)
+        #expect(info.playbackBoundary(at: start) == 0.067)
+        #expect(info.playbackBoundary(at: info.rasterTime(4)) == info.rasterTime(4))
+        #expect(info.playbackBoundary(at: info.duration) == info.duration)
+        #expect(info.playbackFrameStart(at: 0.065, in: start..<end) == start)
+        #expect(info.playbackFrameStart(at: 0.102, in: start..<end) == start)
+        #expect(info.playbackFrameStart(at: 0.0669, in: 0..<0.3) == info.rasterTime(1))
+        #expect(info.playbackFrameStart(at: 0.2331, in: 0..<0.3) == info.rasterTime(7))
+    }
+
     @Test func validationNamesTheProblemAndLimitsImageIOMemory() throws {
         let gib = 1 << 30
         // 4,096 × 4,096 × 15,000 APNG frames would make ImageIO hold about 937.5 GiB.

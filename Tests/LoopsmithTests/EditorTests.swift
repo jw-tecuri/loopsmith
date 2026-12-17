@@ -302,6 +302,72 @@ import LoopsmithCore
         #expect(editedEnd == 1.4)
     }
 
+    @MainActor private struct PlaybackFrames {
+        var outputs: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
+
+        mutating func next(in player: AVQueuePlayer) -> Double? {
+            for item in player.items() where outputs[ObjectIdentifier(item)] == nil {
+                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+                item.add(output); outputs[ObjectIdentifier(item)] = output
+            }
+            guard let item = player.currentItem, let output = outputs[ObjectIdentifier(item)] else { return nil }
+            let now = output.itemTime(forHostTime: CACurrentMediaTime())
+            var display = CMTime.invalid
+            guard output.hasNewPixelBuffer(forItemTime: now),
+                  output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil, display.isNumeric else { return nil }
+            return display.seconds
+        }
+    }
+
+    @Test func playbackUsesRoundedPresentationTimesAtTheSeam() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, timescale: 1000) { index in
+            CMTime(value: Int64((Double(index) * 1000 / 30).rounded()), timescale: 1000)
+        })
+        let info = try #require(editor.info)
+        editor.frameStep = 1
+        editor.setStart(info.rasterTime(2)) // raster 66.667 ms, stored as 67 ms
+        editor.setEnd(info.rasterTime(7)) // raster 233.333 ms, stored as 233 ms
+        #expect(editor.settings.sourceFrameCount == 5)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        try await eventually("the looper item") { editor.player.currentItem?.forwardPlaybackEndTime.isNumeric == true }
+        let cut = try #require(editor.player.currentItem?.forwardPlaybackEndTime.seconds)
+        #expect(cut < info.frameTimes[7] && info.frameTimes[7] - cut < 1e-5)
+
+        var output = PlaybackFrames(), shown = Set<Int>()
+        var lastClock = 0.0, wraps = 0
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && (shown.count < 5 || wraps < 3) {
+            if let time = output.next(in: editor.player) {
+                // The first buffer can be delivered with a time inside its display interval.
+                let tick = time * 1000 + 1e-6
+                shown.insert([67, 100, 133, 167, 200, 233].last { Double($0) <= tick } ?? Int(tick))
+            }
+            let clock = editor.player.currentTime().seconds
+            if clock < lastClock - 0.05 { wraps += 1 }
+            lastClock = clock
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        #expect(wraps >= 3)
+        #expect(shown == [67, 100, 133, 167, 200])
+
+        editor.setEnd(info.rasterTime(3))
+        let stop = Date().addingTimeInterval(0.25)
+        while Date() < stop {
+            #expect(editor.currentFrame == 3)
+            editor.setSelectionEdge(.start)
+            #expect(editor.start == info.rasterTime(2))
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+        editor.pause()
+        #expect(editor.currentFrame == 3)
+        try await eventually("the paused rounded frame (player: \(editor.player.currentTime().seconds), playhead: \(editor.playhead), status: \(String(describing: editor.player.currentItem?.status)))") {
+            showing(editor, info.rasterTime(2))
+        }
+    }
+
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -313,25 +379,13 @@ import LoopsmithCore
         editor.togglePlayback()
         // The frames delivered for display, by presentation time, from every item the looper queued. The
         // player's clock may run a moment past End at the wrap; the frame at End must never be shown.
-        var outputs: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
+        var output = PlaybackFrames()
         var shown: [Double] = [], clock: [Double] = []
         func wraps() -> Int { zip(clock, clock.dropFirst()).filter { $1 < $0 - 0.1 }.count }
-        func nextDisplayedTime() -> Double? {
-            for item in editor.player.items() where outputs[ObjectIdentifier(item)] == nil {
-                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
-                item.add(output); outputs[ObjectIdentifier(item)] = output
-            }
-            guard let item = editor.player.currentItem, let output = outputs[ObjectIdentifier(item)] else { return nil }
-            let now = output.itemTime(forHostTime: CACurrentMediaTime())
-            var display = CMTime.invalid
-            guard output.hasNewPixelBuffer(forItemTime: now),
-                  output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil, display.isNumeric else { return nil }
-            return display.seconds
-        }
         // Until every selected frame was seen and the loop wrapped twice; slower under a loaded test run.
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline && (Set(shown.map { Int(($0 * 10).rounded()) }).count < 3 || wraps() < 2) {
-            if let time = nextDisplayedTime() { shown.append(time) }
+            if let time = output.next(in: editor.player) { shown.append(time) }
             clock.append(editor.player.currentTime().seconds)
             try await Task.sleep(nanoseconds: 2_000_000)
         }
@@ -345,7 +399,7 @@ import LoopsmithCore
         editor.loopCount = 1
         #expect(editor.playing && abs(editor.selectionEnd - 0.7) < 1e-9)
         try await eventually("the source loop including the End frame") {
-            guard let time = nextDisplayedTime() else { return false }
+            guard let time = output.next(in: editor.player) else { return false }
             return abs(time - 0.6) < VideoInfo.roundingSlack
         }
         editor.togglePlayback()

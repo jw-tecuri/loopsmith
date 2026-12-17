@@ -103,16 +103,44 @@ public struct VideoInfo: Sendable {
         let index = ((seconds - firstFrameTime) / frameInterval).rounded()
         return rasterTime(index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0)
     }
+    private func presentationIndex(after seconds: Double) -> Int {
+        var low = 0, high = frameTimes.count
+        while low < high {
+            let middle = (low + high) / 2
+            if frameTimes[middle] <= seconds { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+    /// A playback cut follows a nearby rounded presentation boundary, but stays inside a held picture
+    /// when there is no corresponding boundary. The actual clip end remains exclusive.
+    public func playbackBoundary(at seconds: Double) -> Double {
+        guard seconds < duration else { return duration }
+        let next = presentationIndex(after: seconds)
+        let earlier = next > 0 ? frameTimes[next - 1] : -.infinity
+        let later = next < frameTimes.count ? frameTimes[next] : .infinity
+        let nearest = seconds - earlier <= later - seconds ? earlier : later
+        let tolerance = min(frameTimeRounding + Self.roundingSlack, frameInterval / 2 - Self.roundingSlack)
+        return abs(nearest - seconds) <= tolerance ? nearest : seconds
+    }
+    /// Raster frame on the playback clock, accounting for boundaries rounded by the source clock.
+    /// A looper item's clock may run beyond the selection just before it wraps.
+    public func playbackFrameStart(at seconds: Double, in selection: Range<Double>) -> Double {
+        let first = frameIndex(at: selection.lowerBound)
+        let last = frameIndex(at: selection.upperBound - 2 * Self.roundingSlack)
+        var index = min(last, max(first, frameIndex(at: seconds)))
+        if index > first, seconds < playbackBoundary(at: rasterTime(index)) - Self.roundingSlack {
+            index -= 1
+        } else if index < last, seconds >= playbackBoundary(at: rasterTime(index + 1)) - Self.roundingSlack {
+            index += 1
+        }
+        return rasterTime(index)
+    }
     /// How far `seconds` lies into its frame, for `samplingAim`: measured from its raster frame, or from the
     /// real frame when that starts later (a Start taken from a clock-rounded frame time sits just before
     /// its raster point, but at the start of its frame).
     public func framePhase(at seconds: Double) -> Double {
-        var low = 0, high = frameTimes.count
-        while low < high {
-            let middle = (low + high) / 2
-            if frameTimes[middle] <= seconds + Self.roundingSlack { low = middle + 1 } else { high = middle }
-        }
-        let realStart = low > 0 ? frameTimes[low - 1] : firstFrameTime
+        let next = presentationIndex(after: seconds + Self.roundingSlack)
+        let realStart = next > 0 ? frameTimes[next - 1] : firstFrameTime
         return max(0, min(seconds - frameStart(at: seconds), seconds - realStart))
     }
     /// The time to request for the picture at a raster position: just under one tick of rounding later
