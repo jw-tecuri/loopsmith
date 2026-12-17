@@ -2,6 +2,8 @@ import Testing
 import Foundation
 import AppKit
 import AVFoundation
+import Combine
+import os
 import QuartzCore
 import LoopsmithCore
 @testable import Loopsmith
@@ -490,18 +492,18 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
         editor.setStart(0.3); editor.setEnd(7.5)
         try await show(editor, 3.0)
+        let player = editor.player
+        let first = OSAllocatedUnfairLock(initialState: Double?.none)
+        let observation = player.publisher(for: \.rate).compactMap { rate -> Double? in
+            guard rate > 0 else { return nil }
+            let clock = player.currentTime().seconds
+            return clock.isFinite ? clock : nil
+        }.first().sink { clock in first.withLock { $0 = clock } }
+        defer { observation.cancel(); editor.pause() }
         editor.togglePlayback()
-        defer { editor.pause() }
         #expect(editor.currentFrame == 31)
-        var first: Double?
-        try await eventually("the first advancing loop clock") {
-            guard editor.player.rate > 0 else { return false }
-            let clock = editor.player.currentTime().seconds
-            guard clock.isFinite else { return false }
-            first = clock
-            return true
-        }
-        let firstClock = try #require(first)
+        try await eventually("the loop clock when playback started") { first.withLock { $0 != nil } }
+        let firstClock = try #require(first.withLock { $0 })
         #expect((3.0 - VideoInfo.roundingSlack..<5.0).contains(firstClock))
     }
 
