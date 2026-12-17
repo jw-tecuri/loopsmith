@@ -96,7 +96,7 @@ struct GIFValidation {
                 if code == clear {
                     width = minimum + 1; next = stop + 1; previousLength = 0
                 } else if code == stop {
-                    return output == count && skip(blockLeft) && skipBlocks()
+                    return output == count && blockLeft == 0 && byte() == 0
                 } else {
                     let length: Int
                     if code < clear && code < colors { length = 1 }

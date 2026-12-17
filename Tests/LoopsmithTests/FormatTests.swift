@@ -561,10 +561,28 @@ struct FormatTests {
         gif.append(contentsOf: [0, 0x3B])
         #expect(try GIFValidation.complete(gif, frameCount: 1))
         #expect(try !GIFValidation.complete(gif, frameCount: 2))
+        let payloadEnd = payloadStart + payload.count
+        var extraInBlock = gif
+        extraInBlock[payloadStart - 1] += 1
+        extraInBlock.insert(0xFF, at: payloadEnd)
+        var extraBlock = gif
+        extraBlock.insert(contentsOf: [1, 0xFF], at: payloadEnd)
         gif[payloadStart] = (gif[payloadStart] & 0xC0) | 0x3C // Clear followed by undefined code 7.
-        let source = try #require(CGImageSourceCreateWithData(gif as CFData, nil))
-        #expect(CGImageSourceGetCount(source) == 1)
-        #expect(try !GIFValidation.complete(gif, frameCount: 1))
+        let folder = try ExportTests().directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let temporary = folder.appendingPathComponent("temporary.gif"), destination = folder.appendingPathComponent("existing.gif")
+        let original = Data("existing export".utf8)
+        try original.write(to: destination)
+        for malformed in [gif, extraInBlock, extraBlock] {
+            let source = try #require(CGImageSourceCreateWithData(malformed as CFData, nil))
+            #expect(CGImageSourceGetCount(source) == 1)
+            #expect(try !GIFValidation.complete(malformed, frameCount: 1))
+            try malformed.write(to: temporary)
+            #expect(throws: LoopsmithError.self) {
+                try AnimationExporter.publish(temporary, to: destination, automaticGIFFrameCount: 1)
+            }
+            #expect(try Data(contentsOf: destination) == original)
+        }
     }
 
     @Test func automaticGIFAcceptsReadableClippedDeltaFrames() async throws {

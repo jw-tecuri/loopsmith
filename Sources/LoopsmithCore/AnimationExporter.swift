@@ -126,7 +126,6 @@ public actor AnimationExporter {
         try gif?.finish()
         if let automaticGIF {
             guard CGImageDestinationFinalize(automaticGIF) else { throw Self.incompleteGIF }
-            try Self.verifyAutomaticGIF(at: temporary, frameCount: settings.frameCount)
         }
         if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
         let outcome: AnimationExportOutcome
@@ -139,12 +138,19 @@ public actor AnimationExporter {
         } else {
             outcome = .asRequested
         }
+        try Self.publish(temporary, to: url, automaticGIFFrameCount: automaticGIF == nil ? nil : settings.frameCount)
+        await progress(1)
+        return outcome
+    }
+
+    static func publish(_ temporary: URL, to url: URL, automaticGIFFrameCount: Int?) throws {
+        if let automaticGIFFrameCount {
+            try verifyAutomaticGIF(at: temporary, frameCount: automaticGIFFrameCount)
+        }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
-        await progress(1)
-        return outcome
     }
 
     private static let incompleteGIF = LoopsmithError.encoding("ImageIO could not write a complete Automatic GIF. Try Custom GIF instead.")
