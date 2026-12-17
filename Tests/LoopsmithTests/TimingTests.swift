@@ -36,6 +36,13 @@ struct TimingTests {
         // A tie between two durations takes the shorter one.
         #expect(VideoInfo.commonInterval([0.02, 0.02, 0.04, 0.04], tolerance: 0.001) == 0.02)
     }
+    @Test func dominantCadenceCanOverlapAShortOutlierWindow() {
+        let durations = [0.032, 0.035] + Array(repeating: 0.033, count: 6) + Array(repeating: 0.034, count: 3)
+        let interval = VideoInfo.commonInterval(durations, tolerance: 0.001)
+        #expect(abs((interval ?? 0) - 1.0 / 30) < 1e-9)
+        #expect(VideoInfo.commonInterval([0.032, 0.033, 0.034], tolerance: 0.001) == (0.032 + 0.033) / 2)
+    }
+
     @Test func validationNamesTheProblemAndLimitsImageIOMemory() throws {
         let gib = 1 << 30
         // 4,096 × 4,096 × 15,000 APNG frames would make ImageIO hold about 937.5 GiB.

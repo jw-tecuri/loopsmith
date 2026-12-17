@@ -50,21 +50,22 @@ public struct VideoInfo: Sendable {
         let constant = durations.allSatisfy { abs($0 - nominal) <= frameTimeRounding + Self.roundingSlack }
         frameInterval = constant ? nominal : max(1.0 / 240, Self.commonInterval(durations, tolerance: max(frameTimeRounding, 1e-4)) ?? nominal)
     }
-    /// The average of the largest group of `durations` that agree within `tolerance` (the clock's rounding:
-    /// 33 and 34 ms are both 30 fps on a millisecond clock); the shorter group on a tie.
+    /// The average of the largest window of `durations` whose endpoints agree within the clock tolerance;
+    /// ties favor shorter durations. Overlapping windows keep outliers from splitting the common cadence.
     static func commonInterval(_ durations: [Double], tolerance: Double) -> Double? {
-        var best: ArraySlice<Double> = [], group: ArraySlice<Double> = []
         let sorted = durations.filter { $0 > 0 }.sorted()
-        for (index, duration) in sorted.enumerated() {
-            if let first = group.first, duration - first > tolerance + roundingSlack {
-                if group.count > best.count { best = group }
-                group = sorted[index...index]
-            } else {
-                group = sorted[(index - group.count)...index]
+        let limit = tolerance + roundingSlack
+        var start = 0, bestStart = 0, bestCount = 0
+        for (end, duration) in sorted.enumerated() {
+            while start < end, duration - sorted[start] > limit { start += 1 }
+            let count = end - start + 1
+            if count > bestCount {
+                bestStart = start
+                bestCount = count
             }
         }
-        if group.count > best.count { best = group }
-        return best.isEmpty ? nil : best.reduce(0, +) / Double(best.count)
+        guard bestCount > 0 else { return nil }
+        return sorted[bestStart..<(bestStart + bestCount)].reduce(0, +) / Double(bestCount)
     }
 
     /// Durations and selection lengths within this many seconds of a whole number of frames count as that

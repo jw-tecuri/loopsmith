@@ -4,10 +4,10 @@ import ImageIO
 @testable import LoopsmithCore
 
 struct ExportTests {
-    /// 20 distinct 80 × 48 frames. `frameTime` and `timescale` set each frame's presentation time and the
-    /// track's clock (default: 10 fps, timescale chosen by AVFoundation).
+    /// 80 × 48 frames cycling through 20 distinct pictures. `frameTime` and `timescale` set presentation
+    /// times and the track clock (default: 20 frames at 10 fps, clock chosen by AVFoundation).
     func fixture(in folder: URL, rotated: Bool = false, timescale: CMTimeScale? = nil, pixelAspect: (Int, Int)? = nil,
-                 frameTime: (Int) -> CMTime = { CMTime(value: Int64($0), timescale: 10) }) async throws -> URL {
+                 frameCount: Int = 20, frameTime: (Int) -> CMTime = { CMTime(value: Int64($0), timescale: 10) }) async throws -> URL {
         let url = folder.appendingPathComponent(UUID().uuidString + ".mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         var output: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 80, AVVideoHeightKey: 48]
@@ -30,7 +30,7 @@ struct ExportTests {
         defer { if !written { writer.cancelWriting() } }
         try #require(writer.startWriting(), "\(String(describing: writer.error))")
         writer.startSession(atSourceTime: .zero)
-        for index in 0..<20 {
+        for index in 0..<frameCount {
             let deadline = Date().addingTimeInterval(10)
             while !input.isReadyForMoreMediaData {
                 try #require(writer.status == .writing, "\(String(describing: writer.error))")
@@ -52,13 +52,14 @@ struct ExportTests {
             ctx.fill(CGRect(x: 0, y: 24, width: 80, height: 24))
             ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
             ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 24))
-            ctx.setFillColor(CGColor(gray: CGFloat(index) / 20, alpha: 1))
-            ctx.fill(CGRect(x: index * 3, y: 20, width: 4, height: 8))
+            let pattern = index % 20
+            ctx.setFillColor(CGColor(gray: CGFloat(pattern) / 20, alpha: 1))
+            ctx.fill(CGRect(x: pattern * 3, y: 20, width: 4, height: 8))
             CVPixelBufferUnlockBaseAddress(pixel, [])
             try #require(adaptor.append(pixel, withPresentationTime: frameTime(index)), "\(String(describing: writer.error))")
         }
         input.markAsFinished()
-        writer.endSession(atSourceTime: frameTime(20)) // gives the last frame its full duration
+        writer.endSession(atSourceTime: frameTime(frameCount)) // gives the last frame its full duration
         await writer.finishWriting()
         try #require(writer.status == .completed, "\(String(describing: writer.error))")
         written = true

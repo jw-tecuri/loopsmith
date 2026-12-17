@@ -383,6 +383,41 @@ struct FormatTests {
         #expect(decoded == expected, "the last frame must be source frame 9, not frame 10 after End")
     }
 
+    @Test func roundedClockOutlierDoesNotShiftLateExportFrames() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func frameTime(_ index: Int) -> CMTime {
+            let tick = Int64((Double(index) * 1000 / 30).rounded())
+            // Shift the first 33 ms timestamp back by 1 ms, making a 32/35 ms pair.
+            return CMTime(value: index == 1 ? tick - 1 : tick, timescale: 1000)
+        }
+        let info = try await VideoInfo.load(helper.fixture(in: folder, timescale: 1000, frameCount: 320, frameTime: frameTime))
+        try #require(info.frameTimes.count == 320)
+        #expect(abs(info.frameTimes[1] - 0.032) < 1e-9)
+        #expect(abs(info.rasterTime(300) - 10.0) < 0.001)
+
+        let start = 298, count = 4
+        let settings = ExportSettings(start: info.rasterTime(start), end: info.rasterTime(start + count), fps: info.frameRate,
+                                      width: 80, height: 48, crop: Crop(), format: .webp, webpLossless: true)
+        let url = folder.appendingPathComponent("late.webp")
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let encoded = try Data(contentsOf: url)
+        let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
+        for index in 0..<count {
+            let sourceTime = frameTime(start + index)
+            let source = try await generator.image(at: info.frameTime(sourceTime.seconds)).image
+            let expected = try rgbaBytes(FrameProcessor.render(source, crop: Crop(), width: 80, height: 48))
+            var decoded = [UInt8](repeating: 0, count: expected.count)
+            let copied = decoded.withUnsafeMutableBufferPointer { output in
+                encoded.withUnsafeBytes { input in
+                    LoopsmithWebPCopyFrame(input.bindMemory(to: UInt8.self).baseAddress, encoded.count, Int32(index), output.baseAddress, output.count)
+                }
+            }
+            #expect(copied == 1)
+            #expect(decoded == expected, "export sample \(index) should match source frame \(start + index)")
+        }
+    }
+
     private actor WebPProgress {
         private(set) var value = 0.0
         func record(_ progress: Double) { value = progress }
