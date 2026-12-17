@@ -162,7 +162,7 @@ struct ExportTests {
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
         }
-        do { try await task.value; fail("Expected cancellation") }
+        do { _ = try await task.value; fail("Expected cancellation") }
         catch is CancellationError {} catch { fail("Unexpected error: \(error)") }
         equal(try Data(contentsOf: output), original)
         isFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("loopsmith") })

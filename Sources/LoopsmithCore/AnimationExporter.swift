@@ -4,6 +4,11 @@ import ImageIO
 import UniformTypeIdentifiers
 import CWebP
 
+public enum AnimationExportOutcome: Sendable {
+    case asRequested
+    case stillImage
+}
+
 public actor AnimationExporter {
     /// Progress reported once every frame is added when ImageIO still has to encode them all
     /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
@@ -19,8 +24,9 @@ public actor AnimationExporter {
     }
     /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
+    @discardableResult
     public func export(info: VideoInfo, settings: ExportSettings, to url: URL,
-                       progress: @Sendable (Double) async -> Void) async throws {
+                       progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
         // Its own error names the folder and the reason (permissions, a read-only volume, a full disk).
@@ -120,13 +126,43 @@ public actor AnimationExporter {
         try gif?.finish()
         if let automaticGIF, !CGImageDestinationFinalize(automaticGIF) { throw LoopsmithError.encoding("ImageIO could not finish the GIF") }
         if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
-        if let webp, LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path) == 0 {
-            throw webpError(webp)
+        let outcome: AnimationExportOutcome
+        if let webp {
+            var animated: Int32 = 0
+            guard LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path, &animated) != 0 else { throw webpError(webp) }
+            outcome = animated != 0 ? .asRequested : .stillImage
+        } else if png != nil {
+            outcome = try Self.pngContainsAnimation(at: temporary) ? .asRequested : .stillImage
+        } else {
+            outcome = .asRequested
         }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
         await progress(1)
+        return outcome
+    }
+
+    /// APNG's animation control chunk must precede the first image data chunk.
+    private static func pngContainsAnimation(at url: URL) throws -> Bool {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let error = LoopsmithError.encoding("Could not read the exported PNG header")
+        let signature = Data([137, 80, 78, 71, 13, 10, 26, 10])
+        guard try file.read(upToCount: signature.count) == signature else { throw error }
+        var offset = UInt64(signature.count)
+        while let header = try file.read(upToCount: 8), header.count == 8 {
+            let length = header.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            let type = header.dropFirst(4)
+            if type.elementsEqual("acTL".utf8) {
+                guard length == 8 else { throw error }
+                return true
+            }
+            if type.elementsEqual("IDAT".utf8) { return false }
+            offset += 12 + UInt64(length) // Length, type, data, and CRC.
+            try file.seek(toOffset: offset)
+        }
+        throw error
     }
 }

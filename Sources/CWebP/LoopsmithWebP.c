@@ -1,4 +1,5 @@
 #include "LoopsmithWebP.h"
+#include "webp/decode.h"
 #include "webp/encode.h"
 #include "webp/mux.h"
 #include <stdlib.h>
@@ -48,7 +49,7 @@ int LoopsmithWebPAdd(LoopsmithWebP *p, const uint8_t *rgba, int stride, int time
     WebPPictureFree(&frame);
     return ok;
 }
-int LoopsmithWebPFinish(LoopsmithWebP *p, int timestamp, const char *path) {
+int LoopsmithWebPFinish(LoopsmithWebP *p, int timestamp, const char *path, int *is_animated) {
     if (!WebPAnimEncoderAdd(p->encoder, NULL, timestamp, NULL)) { record_encoder_error(p); return 0; }
     WebPData data = {0};
     if (!WebPAnimEncoderAssemble(p->encoder, &data)) {
@@ -69,10 +70,17 @@ int LoopsmithWebPFinish(LoopsmithWebP *p, int timestamp, const char *path) {
         WebPDataClear(&data);
         return 0;
     }
+    WebPBitstreamFeatures features;
+    if (WebPGetFeatures(bytes, data.size, &features) != VP8_STATUS_OK) {
+        snprintf(p->error, sizeof(p->error), "could not read assembled WebP features");
+        WebPDataClear(&data);
+        return 0;
+    }
     FILE *f = fopen(path, "wb");
     int ok = 0;
     if (f) { ok = fwrite(data.bytes, 1, data.size, f) == data.size; if (fclose(f)) ok = 0; }
     if (!ok) snprintf(p->error, sizeof(p->error), "writing the file failed: %s", strerror(errno));
+    if (ok) *is_animated = features.has_animation;
     WebPDataClear(&data);
     return ok;
 }

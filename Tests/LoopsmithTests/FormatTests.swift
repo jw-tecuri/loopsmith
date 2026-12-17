@@ -115,7 +115,8 @@ struct FormatTests {
                 let original = try await generator.image(at: info.time(settings.start)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))
                 try Data("existing".utf8).write(to: url)
-                try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+                let outcome = try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+                #expect(outcome == .asRequested)
                 if format == .webp {
                     let data = try Data(contentsOf: url)
                     var w: Int32 = 0, h: Int32 = 0, frames: Int32 = 0, loops: Int32 = -1, duration: Int32 = 0
@@ -161,6 +162,39 @@ struct FormatTests {
                 }
             }
         }
+    }
+
+    @Test func oneSampleOutcomeMatchesAPNGAndWebPContainers() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for format in [OutputFormat.apng, .webp] {
+            let url = folder.appendingPathComponent("still.\(format.fileExtension)")
+            let settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 40, height: 24,
+                                          crop: Crop(), format: format, loopCount: 3, loopDelayMS: 200)
+            #expect(settings.frameCount == 1)
+            let outcome = try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            let data = try Data(contentsOf: url)
+            if format == .apng {
+                let chunks = pngChunkTypes(in: data)
+                #expect(chunks.contains("IDAT"))
+                // If ImageIO retains animation metadata, a one-frame APNG is not a still PNG.
+                #expect(outcome == (chunks.contains("acTL") ? .asRequested : .stillImage))
+            } else {
+                #expect(outcome == .stillImage)
+                #expect(data.dropFirst(8).prefix(4).elementsEqual("WEBP".utf8))
+            }
+        }
+    }
+
+    private func pngChunkTypes(in data: Data) -> [String] {
+        var kinds: [String] = [], offset = 8
+        while offset + 12 <= data.count {
+            let length = data[offset..<offset+4].reduce(0) { ($0 << 8) | Int($1) }
+            kinds.append(String(decoding: data[offset+4..<offset+8], as: UTF8.self))
+            offset += 12 + length
+        }
+        return kinds
     }
 
     @Test func slowTimeLapsePreservesTimingInEachEncoder() async throws {
@@ -509,7 +543,8 @@ struct FormatTests {
         // Sample only the first 10 fps source frame, 24 times. libwebp can retain it once.
         let settings = ExportSettings(start: 0, end: 0.1, fps: 240, width: 40, height: 24, crop: Crop(), format: .webp)
         #expect(settings.sourceFrameCount == 24)
-        try await AnimationExporter(webpByteLimit: 1024).export(info: info, settings: settings, to: url) { _ in }
+        let outcome = try await AnimationExporter(webpByteLimit: 1024).export(info: info, settings: settings, to: url) { _ in }
+        #expect(outcome == .stillImage)
         let data = try Data(contentsOf: url)
         #expect(data.count <= 1024)
         #expect(data.prefix(4) == Data("RIFF".utf8))
@@ -529,7 +564,7 @@ struct FormatTests {
                     if progress > cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 }
             }
-            do { try await task.value; Issue.record("Expected cancellation") } catch is CancellationError {}
+            do { _ = try await task.value; Issue.record("Expected cancellation") } catch is CancellationError {}
             #expect(try Data(contentsOf: url) == original)
             #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("loopsmith") })
         }

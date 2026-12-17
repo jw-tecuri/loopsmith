@@ -160,6 +160,7 @@ final class Editor: ObservableObject {
     @Published var error: String?
     @Published var exported: URL?
     @Published var exportedFormat: OutputFormat = .gif
+    @Published private(set) var exportOutcome: AnimationExportOutcome?
     /// Increments after each successful export, giving the preview a fresh view (even when the same
     /// path is exported again).
     @Published var exportSerial = 0
@@ -536,7 +537,7 @@ final class Editor: ObservableObject {
                 seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit
                 outputAnchor = .width(min(640, loaded.width))
                 (width, height) = outputAnchor.size(aspect: cropPixelAspect)
-                exported = nil; exportStatus = nil
+                exported = nil; exportStatus = nil; exportOutcome = nil
                 status = Self.summary(loaded)
             } catch is CancellationError { return }
             catch {
@@ -578,11 +579,17 @@ final class Editor: ObservableObject {
         panel.allowedContentTypes = [format.contentType]
         panel.nameFieldStringValue = info.url.deletingPathExtension().lastPathComponent + "." + format.fileExtension
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        export(to: url)
+    }
+    func export(to url: URL) {
+        guard let info, canExport else { return }
+        pause()
         let config = settings
-        exporting = true; progress = 0; exported = nil; exportStatus = "Encoding \(config.format.rawValue)…"
+        exporting = true; progress = 0; exported = nil; exportOutcome = nil
+        exportStatus = "Encoding \(config.format.rawValue)…"
         exportTask = Task {
             do {
-                try await AnimationExporter().export(info: info, settings: config, to: url) { value in
+                let outcome = try await AnimationExporter().export(info: info, settings: config, to: url) { value in
                     await MainActor.run {
                         self.progress = value
                         // ImageIO formats encode everything at the end; say so instead of sitting at 80%.
@@ -591,9 +598,10 @@ final class Editor: ObservableObject {
                         }
                     }
                 }
-                exported = url; exportedFormat = config.format
+                exportOutcome = outcome; exportedFormat = config.format; exported = url
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                exportStatus = "Saved \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
+                let saved = outcome == .stillImage ? "Still image saved:" : "Saved"
+                exportStatus = "\(saved) \(url.lastPathComponent) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"
                 exportSerial += 1
                 openWindow?(ExportPreviewWindow.id)
             } catch is CancellationError { exportStatus = "Export cancelled." }

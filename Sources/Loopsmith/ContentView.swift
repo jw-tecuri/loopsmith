@@ -63,7 +63,9 @@ struct ContentView: View {
                 Text(model.status).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if let status = model.exportStatus {
-                    Text(status).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                    Text(status).font(.system(size: 12)).lineLimit(1)
+                        .truncationMode(model.exportOutcome == .stillImage ? .tail : .middle)
+                        .help(status)
                 }
                 if model.exporting {
                     ProgressView(value: model.progress).frame(width: 90)
@@ -455,7 +457,12 @@ struct ExportPreviewWindow: View {
             if let url = model.exported {
                 // A new view per export, so re-exporting to the same path shows the new file.
                 AnimationPreview(url: url).id(model.exportSerial).frame(minWidth: 500, minHeight: 400)
-                Text("Exported \(model.exportedFormat.rawValue)").font(.system(size: 12)).foregroundStyle(.secondary)
+                if model.exportOutcome == .stillImage {
+                    Text("Saved as a still image. Frame timing and looping were not saved.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                } else {
+                    Text("Exported \(model.exportedFormat.rawValue)").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
             }
             Button("Done") { dismissWindow(id: Self.id) }.keyboardShortcut(.defaultAction)
         }.padding(20)

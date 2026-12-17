@@ -36,6 +36,32 @@ import LoopsmithCore
         #expect(ContentView.frameTimingReadout(delay: 0.125, locale: arabic) == "٨ fps · ١٢٥ ms per frame")
     }
 
+    @Test func editorDisclosesStillExportButClearsItForAnAnimation() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        editor.format = .webp
+        editor.frameStep = 1
+        let still = folder.appendingPathComponent("still.webp")
+        editor.setEnd(0.1)
+        editor.export(to: still)
+        await editor.exportTask?.value
+        #expect(editor.exported == still)
+        #expect(editor.exportOutcome == .stillImage)
+        #expect(editor.exportStatus?.hasPrefix("Still image saved:") == true)
+        #expect(editor.error == nil)
+
+        let animated = folder.appendingPathComponent("animated.webp")
+        editor.setEnd(0.5)
+        editor.export(to: animated)
+        #expect(editor.exportOutcome == nil)
+        await editor.exportTask?.value
+        #expect(editor.exported == animated)
+        #expect(editor.exportOutcome == .asRequested)
+        #expect(editor.exportStatus?.hasPrefix("Saved ") == true)
+        #expect(editor.error == nil)
+    }
+
     @Test func linkedOutputSizeFollowsTheModelsOwnCropChanges() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
