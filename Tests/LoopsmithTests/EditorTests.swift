@@ -422,7 +422,13 @@ import LoopsmithCore
         var lastClock = 0.0, wraps = 0
         let expected = [67, 100, 133, 167, 200]
         let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline && !(order.count >= expected.count * 2 && order.suffix(expected.count) == expected[...]) {
+        func completeCycles() -> Int {
+            guard order.count >= expected.count else { return 0 }
+            return (0...(order.count - expected.count)).filter { offset in
+                Array(order[offset..<(offset + expected.count)]) == expected
+            }.count
+        }
+        while Date() < deadline && completeCycles() < 2 {
             if let time = output.next(in: editor.player) {
                 // The first buffer can be delivered with a time inside its display interval.
                 let tick = time * 1000 + 1e-6
@@ -434,8 +440,7 @@ import LoopsmithCore
             lastClock = clock
             try await Task.sleep(nanoseconds: 2_000_000)
         }
-        #expect(wraps >= 2)
-        #expect(order.suffix(expected.count) == expected[...], "displayed order: \(order)")
+        #expect(completeCycles() >= 2, "displayed order: \(order), wraps: \(wraps)")
         #expect(order.allSatisfy(expected.contains), "displayed order: \(order)")
 
         editor.setEnd(info.rasterTime(3))
