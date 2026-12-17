@@ -25,6 +25,11 @@ import LoopsmithCore
         }
     }
 
+    @Test func slowFrameTimingReadoutNeverSaysZeroFPS() {
+        #expect(ContentView.frameTimingReadout(delay: 480) == "480 s per frame")
+        #expect(ContentView.frameTimingReadout(delay: 0.125) == "8 fps · 125 ms per frame")
+    }
+
     @Test func linkedOutputSizeFollowsTheModelsOwnCropChanges() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

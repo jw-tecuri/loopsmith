@@ -240,8 +240,8 @@ struct ContentView: View {
                     SpeedSlider(speed: $model.speedPercent).frame(height: 25)
                 }
                     .help("100% plays the exported frames at the source's pace. 200% halves each frame’s delay; 50% doubles it. The same frames are exported. Loop delay is unchanged; source preview stays at normal speed.")
-                let played = model.settings.playedFrameDelay
-                note("\(model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames") · \((1 / played).formatted(.number.precision(.fractionLength(0...2)))) fps · \((played * 1000).formatted(.number.precision(.fractionLength(played < 0.02 ? 0...1 : 0...0)))) ms per frame")
+                let step = model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames"
+                note("\(step) · \(Self.frameTimingReadout(delay: model.settings.playedFrameDelay))")
                 if model.settings.framesHeldAtMinimum {
                     let settings = model.settings
                     Text("At this speed frames would last \((settings.nominalFrameDelay * 1000).formatted(.number.precision(.fractionLength(0...1)))) ms, but \(model.format.rawValue) plays at least \(Int((settings.minimumFrameDelay * 1000).rounded())) ms per frame, so the animation plays at \(Int(settings.effectiveSpeedPercent.rounded()))%. Use a larger frame step for a faster result.")
@@ -317,6 +317,16 @@ struct ContentView: View {
         }
     }
     /// Secondary 12-point explanation text used throughout the settings panel.
+    static func frameTimingReadout(delay: Double) -> String {
+        let rate = 1 / delay
+        if rate < 0.01 {
+            return "\(delay.formatted(.number.precision(.fractionLength(0...3)))) s per frame"
+        }
+        let fps = rate.formatted(.number.precision(.fractionLength(0...2)))
+        let milliseconds = (delay * 1000).formatted(.number.precision(.fractionLength(delay < 0.02 ? 0...1 : 0...0)))
+        return "\(fps) fps · \(milliseconds) ms per frame"
+    }
+
     func note(_ text: String) -> some View {
         Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
     }
