@@ -120,7 +120,7 @@ final class Editor: ObservableObject {
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
     /// new item loads) and must not replace the requested time.
     private var aimedTime: CMTime?
-    private var currentItemObservation: AnyCancellable?
+    private var playbackSessionID = UUID()
     private var itemStatus: AnyCancellable?
     private var itemPlaybackFailure: AnyCancellable?
     @Published private(set) var start = 0.0
@@ -178,21 +178,7 @@ final class Editor: ObservableObject {
     private var importID = UUID()
     init() {
         player.isMuted = true
-        currentItemObservation = player.publisher(for: \.currentItem).sink { [weak self] item in
-            Task { @MainActor [weak self] in
-                guard let self, self.player.currentItem === item else { return }
-                self.observeStatus(of: item)
-            }
-        }
-        itemPlaybackFailure = NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)
-            .sink { [weak self] notification in
-                guard let item = notification.object as? AVPlayerItem else { return }
-                let detail = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
-                Task { @MainActor [weak self, weak item] in
-                    guard let self, let item, self.player.currentItem === item else { return }
-                    self.playbackFailed(detail ?? item.error?.localizedDescription)
-                }
-            }
+        observePlaybackSession()
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1.0 / 30, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.seeking else { return }
@@ -210,14 +196,30 @@ final class Editor: ObservableObject {
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
     }
-    private func observeStatus(of item: AVPlayerItem?) {
-        itemStatus = item?.publisher(for: \.status).sink { [weak self, weak item] status in
-            guard status == .failed else { return }
-            Task { @MainActor [weak self, weak item] in
-                guard let self, let item, self.player.currentItem === item else { return }
-                self.playbackFailed(item.error?.localizedDescription)
+    private func observePlaybackSession() {
+        let session = UUID(); playbackSessionID = session
+        let report: (String?) -> Void = { [weak self] detail in
+            Task { @MainActor [weak self] in
+                guard let self, self.playbackSessionID == session else { return }
+                self.playbackFailed(detail)
             }
         }
+        itemStatus = player.publisher(for: \.currentItem)
+            .map { [weak player] item -> AnyPublisher<String?, Never> in
+                guard let item else { return Empty().eraseToAnyPublisher() }
+                return item.publisher(for: \.status)
+                    .filter { [weak item] status in status == .failed && item != nil && player?.currentItem === item }
+                    .map { [weak item] _ in item?.error?.localizedDescription }
+                    .eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .sink(receiveValue: report)
+        itemPlaybackFailure = NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)
+            .sink { [weak player] notification in
+                guard let item = notification.object as? AVPlayerItem, player?.currentItem === item else { return }
+                let detail = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+                report(detail ?? item.error?.localizedDescription)
+            }
     }
     private func playbackFailed(_ detail: String?) {
         if playing { playhead = shownTime }
@@ -225,6 +227,7 @@ final class Editor: ObservableObject {
         seekID = UUID(); seeking = false; aimedTime = nil
         discardLoop()
         player.removeAllItems()
+        observePlaybackSession()
         error = "The video cannot be played: \(detail ?? "unknown error")"
     }
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
@@ -252,6 +255,7 @@ final class Editor: ObservableObject {
         discardLoop()
         let id = UUID(); seekID = id; seeking = false; aimedTime = nil
         player.removeAllItems()
+        observePlaybackSession()
         let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
         looper = loop
         looperStatus = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
@@ -294,6 +298,7 @@ final class Editor: ObservableObject {
         guard looper != nil else { return }
         discardLoop()
         player.removeAllItems()
+        observePlaybackSession()
         if let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
     }
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
@@ -521,7 +526,9 @@ final class Editor: ObservableObject {
                 let asset = AVURLAsset(url: url); self.asset = asset
                 let item = AVPlayerItem(asset: asset)
                 discardLoop()
-                player.removeAllItems(); player.insert(item, after: nil)
+                player.removeAllItems()
+                observePlaybackSession()
+                player.insert(item, after: nil)
                 // The selection starts at the first frame; an empty edit before it would export as a held frame.
                 start = loaded.firstFrameTime
                 frameStep = max(1, Int((loaded.frameRate / 15).rounded())) // about 15 fps

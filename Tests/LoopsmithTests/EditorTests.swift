@@ -411,7 +411,29 @@ import LoopsmithCore
         fail(replica, message: "Late failure from the retired replica")
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(editor.playing && editor.error == nil)
+
+        let beforePause = try #require(editor.player.currentItem)
+        fail(beforePause, message: "Failure from a playback session replaced by Pause")
         editor.pause()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(!editor.playing && editor.error == nil)
+    }
+
+    @Test func failureFromActiveItemSurvivesQueueAdvance() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await helper.fixture(in: folder)
+        let editor = try await loaded(url)
+        let first = try #require(editor.player.currentItem)
+        let next = AVPlayerItem(url: url)
+        editor.player.insert(next, after: first)
+        let error = NSError(domain: "PlaybackTest", code: 2, userInfo: [NSLocalizedDescriptionKey: "Active item before advance"])
+        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: first,
+                                        userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: error])
+        editor.player.advanceToNextItem()
+        #expect(editor.player.currentItem === next)
+        try await eventually("the active item failure after queue advance") { editor.error != nil }
+        #expect(editor.error == "The video cannot be played: Active item before advance")
     }
 
     @Test func playerItemStatusFailureAfterImportIsReported() async throws {
