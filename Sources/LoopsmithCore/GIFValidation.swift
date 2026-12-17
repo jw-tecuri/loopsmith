@@ -3,10 +3,12 @@ import Foundation
 /// Validates the GIF image blocks without retaining decoded frames. ImageIO can
 /// report a complete container and return an image even for invalid LZW data.
 struct GIFValidation {
-    static func complete(_ data: Data, frameCount: Int, acceptsClippedFrame: (Int) -> Bool = { _ in false }) throws -> Bool {
+    static func complete(_ data: Data, width: Int, height: Int, frameCount: Int,
+                         acceptsClippedFrame: (Int) -> Bool = { _ in false }) throws -> Bool {
         try data.withUnsafeBytes { bytes in
             var reader = Reader(bytes: bytes)
-            return try reader.validate(frameCount: frameCount, acceptsClippedFrame: acceptsClippedFrame)
+            return try reader.validate(width: width, height: height, frameCount: frameCount,
+                                       acceptsClippedFrame: acceptsClippedFrame)
         }
     }
 
@@ -39,10 +41,11 @@ struct GIFValidation {
             return false
         }
 
-        mutating func validate(frameCount: Int, acceptsClippedFrame: (Int) -> Bool) throws -> Bool {
+        mutating func validate(width canvasWidth: Int, height canvasHeight: Int, frameCount: Int,
+                               acceptsClippedFrame: (Int) -> Bool) throws -> Bool {
             let signature = String(decoding: bytes.prefix(6), as: UTF8.self)
             guard signature == "GIF87a" || signature == "GIF89a", skip(6),
-                  let canvasWidth = word(), let canvasHeight = word(), canvasWidth > 0, canvasHeight > 0,
+                  canvasWidth > 0, canvasHeight > 0, word() == canvasWidth, word() == canvasHeight,
                   let packed = byte(), skip(2) else { return false }
             let globalColors = packed & 128 != 0 ? 2 << (packed & 7) : 0
             guard skip(3 * globalColors) else { return false }
@@ -61,6 +64,7 @@ struct GIFValidation {
                           try verifyPixels(count: width * height, colors: localColors == 0 ? globalColors : localColors, minimum: minimum)
                     else { return false }
                     if left + width > canvasWidth || top + height > canvasHeight {
+                        // Some ImageIO deltas extend beyond the canvas. Check that the OS can display them.
                         guard acceptsClippedFrame(frames) else { return false }
                     }
                     frames += 1

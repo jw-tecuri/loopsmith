@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 
 public enum LoopsmithError: LocalizedError, Equatable {
-    case invalidVideo, undecodableVideo, imageProcessing, webpSizeLimit
+    case invalidVideo, undecodableVideo, imageProcessing, webpSizeLimit, incompleteAutomaticGIF
     /// Settings that cannot be exported, with the reason in words the user can act on (`ExportSettings.problem`).
     case invalidSettings(String)
     /// The file system or an encoder refused; the detail names the step and the underlying reason.
@@ -14,6 +14,7 @@ public enum LoopsmithError: LocalizedError, Equatable {
         case .invalidSettings(let reason): return reason
         case .imageProcessing: return "A video frame could not be cropped or resized."
         case .webpSizeLimit: return "The WebP export exceeds the size limit. Try smaller dimensions, fewer frames, or lossy WebP at lower quality."
+        case .incompleteAutomaticGIF: return "ImageIO could not write a complete Automatic GIF. Try Custom GIF instead."
         case .encoding(let detail): return "The animation could not be written: \(detail). Check the destination and available disk space."
         }
     }
@@ -87,34 +88,32 @@ public struct VideoInfo: Sendable {
     /// Number of raster frames from the first frame to the clip end, ignoring a container rounding tail
     /// unless it contains a raster sample that would show a new picture.
     public var frameCount: Int {
-        let tolerance = clipEndTolerance(start: firstFrameTime, rate: frameRate, aim: positionAim)
-        return Int(Self.rasterCount(span: duration - firstFrameTime, rate: frameRate, tolerance: tolerance))
+        Int(clipSampleCount(start: firstFrameTime, rate: frameRate, aim: positionAim))
     }
 
     private static let roundedEndTolerance = timeTolerance + 1 / Double(requestTimescale)
     /// Whether the raster boundary immediately after the final position can snap to the actual clip end.
     public var hasRasterEndTick: Bool { abs(rasterTime(frameCount) - duration) <= Self.roundedEndTolerance }
 
-    static func rasterCount(span: Double, rate: Double, tolerance: Double) -> Double {
-        let adjustedTolerance = tolerance == timeTolerance ? roundedEndTolerance : tolerance
-        let count = ceil((span - adjustedTolerance) * rate)
+    static func rasterCount(span: Double, rate: Double) -> Double {
+        let count = ceil((span - roundedEndTolerance) * rate)
         return count.isFinite ? max(1, count) : 1
     }
 
-    func clipEndTolerance(start: Double, rate: Double, aim: Double) -> Double {
-        let tolerance = Self.timeTolerance
-        guard rate.isFinite, rate > 0, !frameTimes.isEmpty else { return tolerance }
-        let count = Self.rasterCount(span: duration - start, rate: rate, tolerance: tolerance)
+    func clipSampleCount(start: Double, rate: Double, aim: Double) -> Double {
+        let count = Self.rasterCount(span: duration - start, rate: rate)
+        guard rate.isFinite, rate > 0, !frameTimes.isEmpty else { return count }
         let next = start + count / rate
-        guard next < duration - Self.roundingSlack else { return tolerance }
+        guard next < duration - Self.roundingSlack else { return count }
         // A larger frame step can land in the tail while a skipped source picture is still held.
-        // Keep the sample only when its picture starts at this tick, allowing for an early timestamp.
+        // Keep the sample only when its picture starts near this tick, allowing for the source clock.
         let previous = start + (count - 1) / rate
         let previousPicture = presentationIndex(after: frameTime(previous, aim: aim).seconds)
         let nextPicture = presentationIndex(after: frameTime(next, aim: aim).seconds)
-        guard nextPicture > previousPicture, nextPicture > 0 else { return tolerance }
-        guard frameTimes[nextPicture - 1] >= next - tolerance - Self.roundingSlack else { return tolerance }
-        return Self.roundingSlack
+        let tolerance = max(Self.timeTolerance, min(frameTimeRounding, frameInterval / 2))
+        guard nextPicture > previousPicture,
+              frameTimes[nextPicture - 1] >= next - tolerance - Self.roundingSlack else { return count }
+        return count + 1
     }
     /// 0-based raster frame at `seconds`.
     public func frameIndex(at seconds: Double) -> Int {

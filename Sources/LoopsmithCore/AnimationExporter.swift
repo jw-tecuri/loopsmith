@@ -22,7 +22,7 @@ public actor AnimationExporter {
         if LoopsmithWebPOutputLimitExceeded(encoder) != 0 { return .webpSizeLimit }
         return .encoding("WebP: " + String(cString: LoopsmithWebPError(encoder)))
     }
-    /// Encodes inside a hidden folder beside `url` and replaces `url` only after encoding succeeds.
+    /// Encodes inside a hidden folder beside `url` and replaces `url` after encoding and any verification succeed.
     /// Removing the whole folder also removes ImageIO's own scratch files after a cancel or error.
     @discardableResult
     public func export(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
@@ -126,7 +126,9 @@ public actor AnimationExporter {
         try Task.checkCancellation()
         try gif?.finish()
         if let automaticGIF {
-            guard CGImageDestinationFinalize(automaticGIF) else { throw Self.incompleteGIF }
+            let finished = CGImageDestinationFinalize(automaticGIF)
+            try Task.checkCancellation()
+            guard finished else { throw LoopsmithError.incompleteAutomaticGIF }
         }
         if let png, !CGImageDestinationFinalize(png) { throw LoopsmithError.encoding("ImageIO could not finish the APNG") }
         let outcome: AnimationExportOutcome
@@ -139,14 +141,14 @@ public actor AnimationExporter {
         } else {
             outcome = .asRequested
         }
-        try Self.publish(temporary, to: url, automaticGIFFrameCount: automaticGIF == nil ? nil : settings.frameCount)
+        try Self.publish(temporary, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
         await progress(1)
         return outcome
     }
 
-    static func publish(_ temporary: URL, to url: URL, automaticGIFFrameCount: Int?) throws {
-        if let automaticGIFFrameCount {
-            try verifyAutomaticGIF(at: temporary, frameCount: automaticGIFFrameCount)
+    static func publish(_ temporary: URL, to url: URL, automaticGIF: ExportSettings?) throws {
+        if let automaticGIF {
+            try verifyAutomaticGIF(at: temporary, settings: automaticGIF)
         }
         try Task.checkCancellation()
         if FileManager.default.fileExists(atPath: url.path) {
@@ -154,13 +156,12 @@ public actor AnimationExporter {
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
     }
 
-    private static let incompleteGIF = LoopsmithError.encoding("ImageIO could not write a complete Automatic GIF. Try Custom GIF instead.")
-
-    private static func verifyAutomaticGIF(at url: URL, frameCount: Int) throws {
+    private static func verifyAutomaticGIF(at url: URL, settings: ExportSettings) throws {
         try Task.checkCancellation()
-        guard let bytes = try? Data(contentsOf: url, options: .alwaysMapped) else { throw incompleteGIF }
+        let bytes = try Data(contentsOf: url, options: .alwaysMapped)
+        let frameCount = settings.frameCount
         var source: CGImageSource?
-        let complete = try GIFValidation.complete(bytes, frameCount: frameCount) { index in
+        let complete = try GIFValidation.complete(bytes, width: settings.width, height: settings.height, frameCount: frameCount) { index in
             if source == nil {
                 source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
             }
@@ -170,7 +171,7 @@ public actor AnimationExporter {
                     CGImageSourceGetStatusAtIndex(source, index) == .statusComplete
             }
         }
-        guard complete else { throw incompleteGIF }
+        guard complete else { throw LoopsmithError.incompleteAutomaticGIF }
     }
 
     /// APNG's animation control chunk must precede the first image data chunk.

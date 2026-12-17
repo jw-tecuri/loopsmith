@@ -559,8 +559,10 @@ struct FormatTests {
         let payloadStart = gif.count
         gif.append(payload)
         gif.append(contentsOf: [0, 0x3B])
-        #expect(try GIFValidation.complete(gif, frameCount: 1))
-        #expect(try !GIFValidation.complete(gif, frameCount: 2))
+        #expect(try GIFValidation.complete(gif, width: 2, height: 1, frameCount: 1))
+        #expect(try !GIFValidation.complete(gif, width: 2, height: 1, frameCount: 2))
+        var wrongCanvas = gif
+        wrongCanvas[6] = 3
         let payloadEnd = payloadStart + payload.count
         var extraInBlock = gif
         extraInBlock[payloadStart - 1] += 1
@@ -573,13 +575,14 @@ struct FormatTests {
         let temporary = folder.appendingPathComponent("temporary.gif"), destination = folder.appendingPathComponent("existing.gif")
         let original = Data("existing export".utf8)
         try original.write(to: destination)
-        for malformed in [gif, extraInBlock, extraBlock] {
+        let settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 2, height: 1, crop: Crop(), colorMode: .automatic)
+        for malformed in [gif, extraInBlock, extraBlock, wrongCanvas] {
             let source = try #require(CGImageSourceCreateWithData(malformed as CFData, nil))
             #expect(CGImageSourceGetCount(source) == 1)
-            #expect(try !GIFValidation.complete(malformed, frameCount: 1))
+            #expect(try !GIFValidation.complete(malformed, width: 2, height: 1, frameCount: 1))
             try malformed.write(to: temporary)
-            #expect(throws: LoopsmithError.self) {
-                try AnimationExporter.publish(temporary, to: destination, automaticGIFFrameCount: 1)
+            #expect(throws: LoopsmithError.incompleteAutomaticGIF) {
+                try AnimationExporter.publish(temporary, to: destination, automaticGIF: settings)
             }
             #expect(try Data(contentsOf: destination) == original)
         }
@@ -615,8 +618,7 @@ struct FormatTests {
             let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
             #expect(CGImageSourceGetCount(source) == settings.frameCount)
             for i in 0..<settings.frameCount { #expect(CGImageSourceCreateImageAtIndex(source, i, nil) != nil) }
-        } catch LoopsmithError.encoding(let detail) {
-            #expect(detail.contains("Custom GIF"))
+        } catch LoopsmithError.incompleteAutomaticGIF {
             #expect(try Data(contentsOf: url) == original)
         }
         #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".loopsmith-") })

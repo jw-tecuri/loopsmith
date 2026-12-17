@@ -25,6 +25,15 @@ struct TimingTests {
         #expect(settings.forVideo(video).sourceFrameCount == 15)
     }
 
+    @Test func coarseSourceClockCanPlaceTheFinalPictureMoreThanTwoMillisecondsEarly() {
+        let times = (0...10).map { (Double($0) * 100 / 30).rounded() / 100 }
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 10.0 / 30 + 0.001,
+                              width: 40, height: 24, fps: 30, frameTimes: times, frameTimeRounding: 0.01)
+        let settings = ExportSettings(start: 0, end: video.duration, fps: 30, width: 40, height: 24, crop: Crop())
+        #expect(video.frameCount == 11)
+        #expect(settings.forVideo(video).sourceFrameCount == 11)
+    }
+
     @Test func verifiedTailSampleWithinOneRequestTickOfCutoffIsNotRoundedAway() {
         let times = (0...10).map { Double($0) / 10 }
         let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.001, width: 40, height: 24, fps: 10, frameTimes: times)

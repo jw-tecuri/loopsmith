@@ -4,6 +4,8 @@ Investigated 2026-11-01 on **macOS 27.2, build 26B123; ImageIO 2851.1.8** (the e
 
 Loopsmith's Automatic mode passes its cropped/resized, opaque sRGB frames to `CGImageDestination` as GIF images, supplies playback timing and looping metadata, and finalizes the destination. Loopsmith supplies no custom palette or dithering option in this mode.
 
+Before replacing the destination, Loopsmith checks the canvas dimensions, frame count, and compressed pixel stream of each frame. If an ImageIO delta extends beyond the canvas, Loopsmith also checks that ImageIO decodes that frame. If verification fails, the existing destination is preserved and the app suggests Custom GIF.
+
 ## Findings
 
 **The palette is adaptive and shared across frames.** All 17 controlled GIFs had a global color table and no local frame palettes. Adding a blue scene to a red scene changed the global palette. Adding a second complex scene also changed the first scene's decoded pixels. Reversing the two scenes preserved their shared palette; repeating one scene eight times changed the palette again. This demonstrates that multiple frames and their frequency influence the result. It does not establish Apple's exact internal sampling policy.
