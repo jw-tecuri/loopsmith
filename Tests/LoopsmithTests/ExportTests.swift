@@ -139,32 +139,32 @@ struct ExportTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let input = try await fixture(in: folder)
         let info = try await VideoInfo.load(input)
-        equal(info.width, 80); equal(info.height, 48)
+        #expect(info.width == 80 && info.height == 48)
         let output = folder.appendingPathComponent("output.gif")
         let settings = ExportSettings(start: 0.2, end: 1.4, fps: 15, width: 40, height: 12,
                                       crop: Crop(x: 0, y: 0, width: 1, height: 0.5))
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
-        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
-        equal(CGImageSourceGetCount(source), 18)
-        let first = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        equal(first.width, 40); equal(first.height, 12)
+        let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        #expect(CGImageSourceGetCount(source) == 18)
+        let first = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(first.width == 40 && first.height == 12)
         let props = CGImageSourceCopyProperties(source, nil)! as NSDictionary
         let gif = props[kCGImagePropertyGIFDictionary] as! NSDictionary
-        equal((gif[kCGImagePropertyGIFLoopCount] as? NSNumber)?.intValue, 0)
+        #expect((gif[kCGImagePropertyGIFLoopCount] as? NSNumber)?.intValue == 0)
         var duration = 0.0
         for index in 0..<CGImageSourceGetCount(source) {
             let frame = CGImageSourceCopyPropertiesAtIndex(source, index, nil)! as NSDictionary
             let metadata = frame[kCGImagePropertyGIFDictionary] as! NSDictionary
             duration += (metadata[kCGImagePropertyGIFUnclampedDelayTime] as! NSNumber).doubleValue
         }
-        equal(duration, 1.2, accuracy: 0.011)
+        #expect(abs(duration - 1.2) <= 0.011)
         // Top-half crop must stay top-half: the fixture is red on top, blue on bottom.
         let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(first, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
-        greater(bytes[0], 180)
-        less(bytes[2], 70)
+        #expect(bytes[0] > 180)
+        #expect(bytes[2] < 70)
     }
 
     @Test func testPortraitAndSinglePlayback() async throws {
@@ -172,20 +172,20 @@ struct ExportTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let input = try await fixture(in: folder, rotated: true)
         let info = try await VideoInfo.load(input)
-        equal(info.width, 48); equal(info.height, 80)
+        #expect(info.width == 48 && info.height == 80)
         let output = folder.appendingPathComponent("portrait.gif")
         // Also exercise successful replacement of an existing destination.
         try Data("previous output".utf8).write(to: output)
         let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 24, height: 40, crop: Crop(), loopCount: 1)
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
-        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
-        let image = try unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        equal(image.width, 24); equal(image.height, 40)
+        let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 24 && image.height == 40)
         // ImageIO reports an implicit loop count of 1 even with no loop extension.
         // Inspect the file itself: absent loop extensions mean a single playback.
         let data = try Data(contentsOf: output)
-        isNil(data.range(of: Data("NETSCAPE2.0".utf8)))
-        isNil(data.range(of: Data("ANIMEXTS1.0".utf8)))
+        #expect(data.range(of: Data("NETSCAPE2.0".utf8)) == nil)
+        #expect(data.range(of: Data("ANIMEXTS1.0".utf8)) == nil)
     }
 
     @Test func testCancellationPreservesExistingFile() async throws {
@@ -201,19 +201,19 @@ struct ExportTests {
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
         }
-        do { _ = try await task.value; fail("Expected cancellation") }
-        catch is CancellationError {} catch { fail("Unexpected error: \(error)") }
-        equal(try Data(contentsOf: output), original)
-        isFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("loopsmith") })
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: output) == original)
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(!remaining.contains { $0.hasPrefix(".loopsmith-") })
     }
 
     @Test func testInvalidSettings() throws {
         for crop in [Crop(x: -0.1), Crop(width: 0), Crop(x: 0.5, width: 0.7)] {
-            throwsError { try ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20,
-                                                   crop: crop).validate(duration: 2) }
+            let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: crop)
+            #expect(throws: LoopsmithError.self) { try settings.validate(duration: 2) }
         }
-        throwsError { try ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20,
-                                               crop: Crop()).validate(duration: 2) }
+        let reversed = ExportSettings(start: 2, end: 1, fps: 10, width: 20, height: 20, crop: Crop())
+        #expect(throws: LoopsmithError.self) { try reversed.validate(duration: 2) }
     }
 
     @Test(arguments: [DitherMethod.ordered, .sierra, .floydSteinberg])
@@ -228,10 +228,10 @@ struct ExportTests {
         #expect(settings.frameCount == 8)
         #expect(abs(settings.outputDuration - 1.6) < 0.001)
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
-        let source = try unwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
         #expect(CGImageSourceGetCount(source) == 8)
         let frames = try (0..<8).map { index -> Data in
-            let image = try unwrap(CGImageSourceCreateImageAtIndex(source, index, nil))
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, index, nil))
             let context = CGContext(data: nil, width: 80, height: 48, bitsPerComponent: 8, bytesPerRow: 320,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             context.draw(image, in: CGRect(x: 0, y: 0, width: 80, height: 48))
@@ -264,33 +264,4 @@ struct ExportTests {
         settings.end = 1000
         #expect(throws: LoopsmithError.self) { try settings.validate(duration: 1000) }
     }
-}
-
-// Compact assertions for the media checks; each reports failures at the caller's line.
-private func equal<T: Equatable>(_ a: T, _ b: T, _ message: String = "", sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(a == b, "\(message): \(a) != \(b)", sourceLocation: sourceLocation)
-}
-private func equal(_ a: Double, _ b: Double, accuracy: Double, sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(abs(a - b) <= accuracy, sourceLocation: sourceLocation)
-}
-private func unwrap<T>(_ value: T?, sourceLocation: SourceLocation = #_sourceLocation) throws -> T {
-    try #require(value, sourceLocation: sourceLocation)
-}
-private func greater<T: Comparable>(_ a: T, _ b: T, sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(a > b, sourceLocation: sourceLocation)
-}
-private func less<T: Comparable>(_ a: T, _ b: T, sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(a < b, sourceLocation: sourceLocation)
-}
-private func isNil<T>(_ value: T?, sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(value == nil, sourceLocation: sourceLocation)
-}
-private func isFalse(_ value: Bool, sourceLocation: SourceLocation = #_sourceLocation) {
-    #expect(!value, sourceLocation: sourceLocation)
-}
-private func fail(_ message: String, sourceLocation: SourceLocation = #_sourceLocation) {
-    Issue.record("\(message)", sourceLocation: sourceLocation)
-}
-private func throwsError(sourceLocation: SourceLocation = #_sourceLocation, _ body: () throws -> Void) {
-    do { try body(); Issue.record("Expected an error", sourceLocation: sourceLocation) } catch {}
 }

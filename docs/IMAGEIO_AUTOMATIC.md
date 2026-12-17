@@ -37,6 +37,8 @@ Only frames submitted for the export are inputs to this path, so Loopsmith's tri
 
 ## Evidence and reproduction
 
+On 2026-12-17, a repeat run on macOS 27.3 (26C62), ImageIO 2851.2.5, matched all 17 stored samples in every field except encoding time.
+
 - [Raw measurements](investigations/imageio-automatic-2026-11-01.json): palettes, hashes, pixel error, used-color counts, frame rectangles, and spatial-mapping measurements for all fixtures.
 - [Observed native routines](investigations/imageio-profile-symbols-2026-11-01.txt).
 - Generator/inspector: `scripts/investigate-imageio.swift`. Uses synthetic inputs only. Media outputs and the full process sample are in ignored `test-media/imageio-investigation/`.

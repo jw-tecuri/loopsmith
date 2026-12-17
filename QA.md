@@ -7,6 +7,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
 | 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
+| 2026-12-17 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Whole-project review (88 tests passed). Regenerated all three QA clips in a temporary checkout and reproduced the 17 ImageIO samples. |
 | 2026-12-17 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (84 pass). Tested release publication with a mocked GitHub CLI for new, existing, and mismatched tags. |
 | 2026-12-11 | Apple Silicon | 27.2.1 (26B131) | Command Line Tools, Swift 6.4.2 | Automated tests (48 pass) and release build of an earlier trim revision that restored End when the grid changed |
 | 2026-11-02 | Apple M3, 24 GB | 27.0.1 (26A434) | Xcode, Swift 6.4.2 | Automated tests (47 pass); release build; manual checks 4, 6, 8, 9, 13, 14 and 15, plus the pause and Set Start part of 2 and the opening part of 3 |
@@ -51,6 +52,10 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 15 | Speed range | landscape | Use Normal, loop count 0, frame step 2, and GIF. Set Start to 0 and End to 0.6 s. Check the rate note around 200%, then drag Speed to each end. | Around 200%, the note shows about "30 fps · 33 ms per frame". 800% shows "50 fps · 20 ms per frame", the orange note (8.3 ms frames held at 20 ms, plays at 333%) and 9 frames · 0.18 s; 12.5% shows 12,5% (or 12.5%), 4.80 s, and no note. |
 
 # Testing history
+
+## Whole-project review — 2026-12-17
+
+Added coverage for truncated PNG output, mismatched APNG frame counts, GIF loop delays halfway between centiseconds, cancelling an active import, crop changes during playback, and a 1 × 4096 preview. Regenerating the three QA clips produced byte-identical files.
 
 ## Native UI smoke test — 2026-11-01
 
