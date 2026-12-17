@@ -114,14 +114,12 @@ public struct ExportSettings: Sendable {
         // One sample per output interval, each played for a whole interval: a selection that is not a whole
         // number of intervals rounds up to the next (so its last frame is never cut short), and an End within
         // rounding of an interval boundary adds none.
-        let covering = ceil((duration - sampleEndTolerance) * rate)
-        guard covering.isFinite else { return 1 }
-        return Int(min(1e9, max(1, covering)))
+        return Int(min(1e9, VideoInfo.rasterCount(span: duration, rate: rate, tolerance: sampleEndTolerance)))
     }
     /// Use the source timestamps to distinguish a real last sample from a rounded clip duration.
     public func forVideo(_ info: VideoInfo) -> Self {
         var settings = self
-        settings.sampleEndTolerance = end == info.duration && start.isFinite && start >= info.firstFrameTime && start < end
+        settings.sampleEndTolerance = end == info.duration && start.isFinite && start >= Self.earliestStart(info.firstFrameTime) && start < end
             ? info.clipEndTolerance(start: start, rate: fps, aim: info.samplingAim(phase: info.framePhase(at: start)))
             : VideoInfo.timeTolerance
         return settings
@@ -190,7 +188,7 @@ public struct ExportSettings: Sendable {
     public func problem(duration: Double, firstFrameTime: Double = 0, memoryLimit: Int = ExportSettings.imageIOMemoryLimit) -> String? {
         let first = max(0, firstFrameTime)
         // The tolerance admits a Start rounded just below a first frame after 0, never a negative one.
-        guard start.isFinite, end.isFinite, start >= max(0, first - VideoInfo.timeTolerance), end > start, end <= duration + 0.001 else {
+        guard start.isFinite, end.isFinite, start >= Self.earliestStart(first), end > start, end <= duration + 0.001 else {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
             return "Set End on or after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }
@@ -222,6 +220,8 @@ public struct ExportSettings: Sendable {
         }
         return nil
     }
+    private static func earliestStart(_ firstFrameTime: Double) -> Double { max(0, firstFrameTime - VideoInfo.timeTolerance) }
+
     private var timingProblem: String? {
         let limit = maximumFrameDelayTicks, scale = delayTicksPerSecond
         func frameLimitProblem() -> String {

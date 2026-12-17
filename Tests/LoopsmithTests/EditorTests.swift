@@ -271,6 +271,17 @@ import LoopsmithCore
         #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 6)
     }
 
+    @Test func endSnappingKeepsTheBoundaryAtTheRoundingTolerance() {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.562, width: 80, height: 48, fps: 25,
+                             frameTimes: (0..<14).map { Double($0) / 25 })
+        editor.info = info
+        editor.frameStep = 1
+        editor.setEnd(0.560)
+        #expect(editor.endMarker == info.duration)
+        #expect(editor.settings.sourceFrameCount == 14)
+    }
+
     @Test func endFieldDistinguishesTheLastTickFromAVeryShortClipTail() throws {
         let editor = Editor()
         let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.0004, width: 80, height: 48, fps: 10,

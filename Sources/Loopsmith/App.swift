@@ -362,9 +362,7 @@ final class Editor: ObservableObject {
         if seconds >= info.duration {
             position = info.duration
         } else {
-            let rasterEnd = info.rasterTime(info.frameCount)
-            let hasEndTick = abs(rasterEnd - info.duration) <= VideoInfo.timeTolerance
-            let lastIndex = hasEndTick ? info.frameCount : info.frameCount - 1
+            let lastIndex = info.hasRasterEndTick ? info.frameCount : info.frameCount - 1
             let firstIndex = info.frameIndex(at: start)
             let maxSteps = (lastIndex - firstIndex) / frameStep
             let interval = Double(frameStep) * info.frameInterval

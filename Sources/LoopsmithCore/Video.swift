@@ -88,20 +88,31 @@ public struct VideoInfo: Sendable {
     /// unless it contains a raster sample that would show a new picture.
     public var frameCount: Int {
         let tolerance = clipEndTolerance(start: firstFrameTime, rate: frameRate, aim: positionAim)
-        return max(1, Int(ceil((duration - firstFrameTime - tolerance) / frameInterval)))
+        return Int(Self.rasterCount(span: duration - firstFrameTime, rate: frameRate, tolerance: tolerance))
+    }
+
+    private static let roundedEndTolerance = timeTolerance + 1 / Double(requestTimescale)
+    /// Whether the raster boundary immediately after the final position can snap to the actual clip end.
+    public var hasRasterEndTick: Bool { abs(rasterTime(frameCount) - duration) <= Self.roundedEndTolerance }
+
+    static func rasterCount(span: Double, rate: Double, tolerance: Double) -> Double {
+        let adjustedTolerance = tolerance == timeTolerance ? roundedEndTolerance : tolerance
+        let count = ceil((span - adjustedTolerance) * rate)
+        return count.isFinite ? max(1, count) : 1
     }
 
     func clipEndTolerance(start: Double, rate: Double, aim: Double) -> Double {
         let tolerance = Self.timeTolerance
-        let span = duration - start
-        let count = ceil((span - tolerance) * rate)
-        guard rate.isFinite, rate > 0, count.isFinite, count >= 1, !frameTimes.isEmpty else { return tolerance }
+        guard rate.isFinite, rate > 0, !frameTimes.isEmpty else { return tolerance }
+        let count = Self.rasterCount(span: duration - start, rate: rate, tolerance: tolerance)
         let next = start + count / rate
         guard next < duration - Self.roundingSlack else { return tolerance }
-        let previous = start + (count - 1) / rate
+        // Compare with the preceding source tick as well as the preceding output sample. A large
+        // Frame step can skip an ordinary picture without making that held picture new in the tail.
+        let previous = max(start + (count - 1) / rate, next - frameInterval)
         let previousPicture = presentationIndex(after: frameTime(previous, aim: aim).seconds)
         let nextPicture = presentationIndex(after: frameTime(next, aim: aim).seconds)
-        guard nextPicture > previousPicture, frameTimes[nextPicture - 1] >= duration - tolerance - Self.roundingSlack else { return tolerance }
+        guard nextPicture > previousPicture else { return tolerance }
         return Self.roundingSlack
     }
     /// 0-based raster frame at `seconds`.

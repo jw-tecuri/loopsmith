@@ -5,6 +5,41 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {
+    @Test func clipTailAtExactlyTheRoundingToleranceAgreesWithExport() {
+        let url = URL(fileURLWithPath: "/unused.mov")
+        let end = 2.202
+        let times = (0..<55).map { Double($0) / 25 }
+        let settings = ExportSettings(start: 0, end: end, fps: 25, width: 40, height: 24, crop: Crop())
+        for (frameTimes, expected) in [(times, 55), (times + [2.2], 56)] {
+            let video = VideoInfo(url: url, duration: end, width: 40, height: 24, fps: 25, frameTimes: frameTimes)
+            #expect(video.frameCount == expected)
+            #expect(settings.forVideo(video).sourceFrameCount == expected)
+        }
+    }
+
+    @Test func earlyPresentationForTheFinalRasterTickIsNotRoundedAway() {
+        let times = (0..<14).map { Double($0) / 25 } + [0.559]
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.562, width: 40, height: 24, fps: 25, frameTimes: times)
+        let settings = ExportSettings(start: 0, end: video.duration, fps: 25, width: 40, height: 24, crop: Crop())
+        #expect(video.frameCount == 15)
+        #expect(settings.forVideo(video).sourceFrameCount == 15)
+    }
+
+    @Test func verifiedTailSampleWithinOneRequestTickOfCutoffIsNotRoundedAway() {
+        let times = (0...10).map { Double($0) / 10 }
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.001, width: 40, height: 24, fps: 10, frameTimes: times)
+        let settings = ExportSettings(start: 0.000998999, end: video.duration, fps: 10, width: 40, height: 24, crop: Crop())
+        #expect(settings.forVideo(video).sourceFrameCount == 11)
+    }
+
+    @Test func validRoundedLeadInStartStillIncludesTheLastPicture() {
+        let times = (0...10).map { 0.125 + Double($0) / 10 }
+        let video = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.126, width: 40, height: 24, fps: 10, frameTimes: times)
+        let settings = ExportSettings(start: 0.1249995, end: video.duration, fps: 10, width: 40, height: 24, crop: Crop())
+        #expect(settings.problem(duration: video.duration, firstFrameTime: video.firstFrameTime) == nil)
+        #expect(settings.forVideo(video).sourceFrameCount == 11)
+    }
+
     @Test func rasterFollowsTheMostCommonFrameInterval() {
         func info(_ frameTimes: [Double], fps: Double, duration: Double, rounding: Double = 0) -> VideoInfo {
             VideoInfo(url: URL(fileURLWithPath: "/dev/null"), duration: duration, width: 1, height: 1, fps: fps,
