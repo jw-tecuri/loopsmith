@@ -303,14 +303,16 @@ import LoopsmithCore
     }
 
     @MainActor private struct PlaybackFrames {
-        var outputs: [ObjectIdentifier: AVPlayerItemVideoOutput] = [:]
+        var outputs: [AVPlayerItem: AVPlayerItemVideoOutput] = [:]
 
         mutating func next(in player: AVQueuePlayer) -> Double? {
-            for item in player.items() where outputs[ObjectIdentifier(item)] == nil {
+            let items = Set(player.items())
+            outputs = outputs.filter { items.contains($0.key) }
+            for item in items where outputs[item] == nil {
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
-                item.add(output); outputs[ObjectIdentifier(item)] = output
+                item.add(output); outputs[item] = output
             }
-            guard let item = player.currentItem, let output = outputs[ObjectIdentifier(item)] else { return nil }
+            guard let item = player.currentItem, let output = outputs[item] else { return nil }
             let now = output.itemTime(forHostTime: CACurrentMediaTime())
             var display = CMTime.invalid
             guard output.hasNewPixelBuffer(forItemTime: now),
@@ -354,18 +356,47 @@ import LoopsmithCore
         #expect(shown == [67, 100, 133, 167, 200])
 
         editor.setEnd(info.rasterTime(3))
-        let stop = Date().addingTimeInterval(0.25)
-        while Date() < stop {
+        var trimmed: [Double] = []
+        lastClock = 0; wraps = 0
+        let trimDeadline = Date().addingTimeInterval(10)
+        while Date() < trimDeadline && (trimmed.count < 3 || wraps < 3) {
+            if let time = output.next(in: editor.player) { trimmed.append(time) }
+            let clock = editor.player.currentTime().seconds
+            if clock < lastClock - 0.015 { wraps += 1 }
+            lastClock = clock
             #expect(editor.currentFrame == 3)
             editor.setSelectionEdge(.start)
             #expect(editor.start == info.rasterTime(2))
             try await Task.sleep(nanoseconds: 2_000_000)
         }
+        #expect(wraps >= 3 && trimmed.count >= 3)
+        #expect(trimmed.allSatisfy { $0 >= 0.067 - 1e-9 && $0 < 0.100 }, "trimmed output: \(trimmed)")
         editor.pause()
         #expect(editor.currentFrame == 3)
         try await eventually("the paused rounded frame (player: \(editor.player.currentTime().seconds), playhead: \(editor.playhead), status: \(String(describing: editor.player.currentItem?.status)))") {
             showing(editor, info.rasterTime(2))
         }
+    }
+
+    @Test func playbackResumesFromInsideTheSelection() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        editor.setStart(0.3); editor.setEnd(7.5)
+        try await show(editor, 3.0)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        #expect(editor.currentFrame == 31)
+        var first: Double?
+        try await eventually("the first advancing loop clock") {
+            guard editor.player.rate > 0 else { return false }
+            let clock = editor.player.currentTime().seconds
+            guard clock.isFinite else { return false }
+            first = clock
+            return true
+        }
+        let firstClock = try #require(first)
+        #expect((3.0 - VideoInfo.roundingSlack..<5.0).contains(firstClock))
     }
 
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {

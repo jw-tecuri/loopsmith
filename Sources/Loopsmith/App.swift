@@ -112,6 +112,7 @@ final class Editor: ObservableObject {
     private var asset: AVURLAsset?
     private var timeObserver: Any?
     private var seekID = UUID()
+    private var resumeObservation: AnyCancellable?
     /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
     /// rather than the player's reports on the way there.
     private var seeking = false
@@ -215,30 +216,46 @@ final class Editor: ObservableObject {
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
         player.pause()
         looper?.disableLooping(); looper = nil
-        seekID = UUID(); seeking = false; aimedTime = nil
+        resumeObservation = nil
+        let id = UUID(); seekID = id; seeking = false; aimedTime = nil
         player.removeAllItems()
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
         looping = true
         if let time, time > start, time < end {
             let resume = max(cutStart, info.playbackBoundary(at: time))
-            player.seek(to: info.frameTime(resume, before: cutEnd), toleranceBefore: .zero, toleranceAfter: .zero)
+            let target = info.frameTime(resume, before: cutEnd)
+            seeking = true
             playhead = info.playbackFrameStart(at: resume, in: start..<end)
+            resumeObservation = player.publisher(for: \.currentItem).compactMap { $0 }.first().sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.playing, self.seekID == id else { return }
+                    self.resumeObservation = nil
+                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.playing, self.seekID == id else { return }
+                            self.seeking = false
+                            self.player.play()
+                        }
+                    }
+                }
+            }
         } else {
             playhead = start
+            player.play()
         }
-        player.play()
     }
     /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
         guard looping else { return }
         looping = false; looper?.disableLooping(); looper = nil
+        resumeObservation = nil
         player.removeAllItems()
         if let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
     }
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
         guard playing else { return }
-        if selectionEnd > start { loopSelection(resumingAt: player.currentTime().seconds) } else { pause() }
+        if selectionEnd > start { loopSelection(resumingAt: seeking ? playhead : player.currentTime().seconds) } else { pause() }
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
@@ -320,7 +337,7 @@ final class Editor: ObservableObject {
     }
     /// The displayed playback frame, the pending seek, or the paused player's position.
     private var shownTime: Double {
-        if seeking, let aimedTime { return aimedTime.seconds }
+        if seeking { return playing ? playhead : aimedTime?.seconds ?? playhead }
         let time = player.currentTime().seconds
         let position = time.isFinite ? time : playhead
         if playing, let info, selectionEnd > start {
