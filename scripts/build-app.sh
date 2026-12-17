@@ -8,36 +8,36 @@ case "$#:${1:-}" in
   1:--clean) CLEAN=1 ;;
   *) printf 'Usage: bash scripts/build-app.sh [--clean]\n' >&2; exit 2 ;;
 esac
-# The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag (0.6.0 before the
-# first one). The build number is the commit count, so it grows with every commit on main.
-VERSION="${LOOPSMITH_VERSION:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//' || true)}"
-VERSION="${VERSION:-0.6.0}"
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Version %s is not of the form 1.2.3.\n' "$VERSION" >&2; exit 1; fi
-BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+source scripts/build-lock.sh
 # Assemble and sign a fresh bundle in a staging folder of its own beside the previous app, so a failed
 # step never leaves a broken or half-built app.
 mkdir -p dist
 STAGE="$(mktemp -d "$PWD/dist/.building.XXXXXX")"
 APP="$STAGE/Loopsmith.app"
-LOCK="$PWD/dist/.build.lock"
-LOCKED=0
 cleanup() {
   # A failed or interrupted handoff puts the previous app back before the staging folder is removed.
   if [[ ! -e "$FINAL" && -e "$STAGE/previous.app" ]]; then mv "$STAGE/previous.app" "$FINAL"; fi
   rm -rf "$STAGE"
-  if (( LOCKED )); then rmdir "$LOCK"; fi
+  release_build_lock
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# Serialize clean, compile, icon generation, and handoff because they share build artifacts.
-for (( attempt = 0; ; attempt++ )); do
-  if mkdir "$LOCK" 2>/dev/null; then LOCKED=1; break; fi
-  if (( attempt >= 600 )); then
-    printf 'Another build has held %s for a minute; remove it if no build is running.\n' "$LOCK" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
+# Serialize use of shared build artifacts and the dist app bundle.
+acquire_build_lock
+REVISION="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+BUILD=1
+BUILD_DIRTY=unknown
+TAG_VERSION=
+if [[ -n "$REVISION" ]]; then
+  BUILD="$(git rev-list --count "$REVISION")"
+  TAG_VERSION="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$REVISION" 2>/dev/null || true)"
+  SOURCE_STATUS="$(git status --porcelain --untracked-files=normal)"
+  if [[ -z "$SOURCE_STATUS" ]]; then BUILD_DIRTY=false; else BUILD_DIRTY=true; fi
+fi
+# The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag or 0.6.0.
+VERSION="${LOOPSMITH_VERSION:-${TAG_VERSION#v}}"
+VERSION="${VERSION:-0.6.0}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Version %s is not of the form 1.2.3.\n' "$VERSION" >&2; exit 1; fi
 if (( CLEAN )); then swift package --scratch-path .build clean; fi
 swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -47,6 +47,14 @@ mkdir -p "$APP/Contents/Resources/libwebp"
 cp Vendor/libwebp/COPYING Vendor/libwebp/AUTHORS Vendor/libwebp/PATENTS "$APP/Contents/Resources/libwebp/"
 BIN_DIR="$(swift build -c release --arch arm64 --scratch-path .build --cache-path .build/cache --show-bin-path)"
 cp "$BIN_DIR/Loopsmith" "$APP/Contents/MacOS/Loopsmith"
+if [[ -n "$REVISION" ]]; then
+  if [[ "$(git rev-parse --verify HEAD)" != "$REVISION" ]]; then
+    printf 'HEAD changed during the build; rebuild from a stable checkout.\n' >&2
+    exit 1
+  fi
+  SOURCE_STATUS="$(git status --porcelain --untracked-files=normal)"
+  if [[ -n "$SOURCE_STATUS" ]]; then BUILD_DIRTY=true; fi
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -59,6 +67,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$BUILD</string>
+<key>LoopsmithBuildRevision</key><string>${REVISION:-unknown}</string>
+<key>LoopsmithBuildDirty</key><string>$BUILD_DIRTY</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

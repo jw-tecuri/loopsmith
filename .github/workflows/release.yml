@@ -48,7 +48,8 @@ jobs:
         run: LOOPSMITH_VERSION="$VERSION" bash scripts/build-app.sh
       - name: Package
         env:
-          RELEASE_SOURCE: "[this workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) of commit ${{ github.sha }}"
+          RELEASE_EXPECTED_REVISION: ${{ github.sha }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/package-release.sh
       - name: Publish the release
         env:
