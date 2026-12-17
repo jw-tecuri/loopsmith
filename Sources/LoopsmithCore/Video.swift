@@ -107,12 +107,13 @@ public struct VideoInfo: Sendable {
         let count = Self.rasterCount(span: duration - start, rate: rate, tolerance: tolerance)
         let next = start + count / rate
         guard next < duration - Self.roundingSlack else { return tolerance }
-        // Compare with the preceding source tick as well as the preceding output sample. A large
-        // Frame step can skip an ordinary picture without making that held picture new in the tail.
-        let previous = max(start + (count - 1) / rate, next - frameInterval)
+        // A larger frame step can land in the tail while a skipped source picture is still held.
+        // Keep the sample only when its picture starts at this tick, allowing for an early timestamp.
+        let previous = start + (count - 1) / rate
         let previousPicture = presentationIndex(after: frameTime(previous, aim: aim).seconds)
         let nextPicture = presentationIndex(after: frameTime(next, aim: aim).seconds)
-        guard nextPicture > previousPicture else { return tolerance }
+        guard nextPicture > previousPicture, nextPicture > 0 else { return tolerance }
+        guard frameTimes[nextPicture - 1] >= next - tolerance - Self.roundingSlack else { return tolerance }
         return Self.roundingSlack
     }
     /// 0-based raster frame at `seconds`.
