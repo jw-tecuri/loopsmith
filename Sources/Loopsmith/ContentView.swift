@@ -102,7 +102,7 @@ struct ContentView: View {
                 let spacing: CGFloat = 5
                 let groupGap: CGFloat = 6
                 let gaps = 6 * spacing + 2 * groupGap
-                let side = min(44, max(0, (geometry.size.width - gaps) / 7.5))
+                let side = min(44, max(22, (geometry.size.width - gaps) / 7.5))
                 HStack(spacing: spacing) {
                     setMarkerButton(.start, side: side)
                     playbackButton("Go to Start", side: side, icon: "arrow.left.to.line") { model.seek(model.start) }
@@ -118,17 +118,25 @@ struct ContentView: View {
                         .padding(.leading, groupGap)
                     setMarkerButton(.end, side: side)
                 }
-                .buttonStyle(PlaybackButtonStyle())
+                .buttonStyle(PlaybackButtonStyle(side: side))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }.frame(height: 44)
             if let info = model.info {
-                HStack(spacing: 12) {
-                    Text("\(model.currentFrame) / \(model.videoFrameCount) frames")
-                    Text(String(format: "%.2f / %.2f s", model.playhead, info.duration))
-                        .foregroundStyle(.secondary)
+                let seconds = String(format: "%.2f", model.playhead)
+                let duration = String(format: "%.2f", info.duration)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text("\(model.currentFrame) / \(model.videoFrameCount) frames")
+                        Text("\(seconds) / \(duration) s").foregroundStyle(.secondary)
+                    }
+                    // Scale both values together so neither half truncates first.
+                    let frames = "\(model.currentFrame)/\(model.videoFrameCount) f"
+                    let time = Text("\(seconds)/\(duration) s").foregroundStyle(.secondary)
+                    Text("\(frames)  \(time)").minimumScaleFactor(0.7)
                 }
                 .font(.system(size: 12, design: .monospaced))
-                .lineLimit(1).minimumScaleFactor(0.75)
+                .lineLimit(1)
+                .frame(height: 15)
                 .controlHelp("Source frame on screen and its start time. Positions and the selection always land on frames.")
             }
         }
@@ -164,11 +172,14 @@ struct ContentView: View {
     }
 
     private struct PlaybackButtonStyle: ButtonStyle {
+        let side: CGFloat
         @Environment(\.isEnabled) private var enabled
 
         func makeBody(configuration: Configuration) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: side / 5, style: .continuous)
             configuration.label
+                .fixedSize()
+                .scaleEffect(max(0.75, side / 44))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.primary.opacity(configuration.isPressed ? 0.18 : 0.065), in: shape)
                 .overlay(shape.strokeBorder(.primary.opacity(0.1)))
