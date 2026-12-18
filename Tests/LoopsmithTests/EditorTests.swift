@@ -486,6 +486,11 @@ import LoopsmithCore
         scroll([], x: 110, dy: 0, command: false, momentum: .ended)
         scroll(.began, x: 110, dy: -200)
         #expect(view.visibleWindow == nil)
+        view.enabled = false
+        #expect(!interacting)
+        let disabledScroll = view.scroll(at: .zero, delta: CGPoint(x: 0, y: 80), precise: true,
+                                         command: true, phase: .changed, momentum: [])
+        #expect(!disabledScroll && !interacting && view.visibleWindow == nil)
     }
 
     @Test func zoomedTimelineFollowsOnlyWhenThePlayheadLeavesTheWindow() {
@@ -881,6 +886,31 @@ import LoopsmithCore
             editor.player.currentItem !== second && (2.8..<3.2).contains(editor.player.currentTime().seconds)
         }
         #expect(editor.settings.sourceFrameCount == 4)
+    }
+
+    @Test func changingTheSelectionDuringAPausedTailReplacesTheQueuedLoop() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 60))
+        editor.setStart(0.5); editor.setEnd(1.5)
+        try await show(editor, 0.5)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        try await eventually("a playing loop replica") { editor.player.rate > 0 && editor.player.currentItem != nil }
+        try await show(editor, 3)
+        let item = try #require(editor.player.currentItem)
+        editor.togglePlayback()
+        try await eventually("playing past End") { editor.playhead > 3 }
+        editor.pause()
+        editor.setStart(0.2); editor.setEnd(0.8)
+        editor.togglePlayback()
+        try await eventually("resuming the tail") { editor.player.rate > 0 && editor.playhead > 3 }
+        #expect(editor.player.currentItem === item)
+        try await eventually("the replacement selection after the tail") {
+            editor.player.currentItem !== item && (0.2..<0.8).contains(editor.player.currentTime().seconds)
+        }
+        let loopItem = try #require(editor.player.currentItem)
+        #expect(abs(loopItem.forwardPlaybackEndTime.seconds - 0.8) < 1e-5)
     }
 
     @Test func playbackResumesFromInsideTheSelection() async throws {

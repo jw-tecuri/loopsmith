@@ -109,8 +109,7 @@ final class Editor: ObservableObject {
     /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
     private var loopRange: Range<Double>?
-    // A disabled looper removes its last replica on deinit. Keep it alive while
-    // that item finishes the source once, ahead of the normal selection loop.
+    /// The one-off pass from beyond End to the end of the source.
     private var tail: (item: AVPlayerItem, owner: AVPlayerLooper?)?
     private var playingTail: Bool { tail != nil && player.currentItem === tail?.item }
     private var openingFrameTask: Task<Void, Never>?
@@ -271,14 +270,14 @@ final class Editor: ObservableObject {
         let playTail = time >= end
         // Releasing the replica's original looper can detach the displayed item,
         // even after disableLooping(). Keep its owner until the tail finishes.
-        let previous = playTail ? (playingTail ? tail?.owner : looper) : nil
+        let owner = playingTail ? tail?.owner : looper
         discardLoop()
         let id = UUID(); seekID = id; seeking = false; aimedTime = nil
         if playTail {
             let item = player.currentItem ?? AVPlayerItem(asset: asset)
             if player.currentItem == nil { player.insert(item, after: nil) }
             item.forwardPlaybackEndTime = info.time(info.duration)
-            tail = (item, previous)
+            tail = (item, owner)
         } else {
             player.removeAllItems()
         }

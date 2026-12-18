@@ -43,7 +43,7 @@ struct ContentView: View {
                 if let status = model.exportStatus {
                     Text(status).font(.system(size: 12)).lineLimit(1)
                         .truncationMode(model.exportOutcome == .stillImage ? .tail : .middle)
-                        .help(status)
+                        .controlHelp(status)
                 }
                 if model.exporting {
                     ProgressView(value: model.progress).frame(width: 90)
@@ -228,6 +228,7 @@ struct ContentView: View {
             Text(label).font(.system(size: 12)).frame(width: 12)
             TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { if $0 != model.pixelCrop(field) { model.setPixelCrop(field, $0) } }), format: .number.grouping(.never))
                 .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
+                .controlHelp("Crop \(label) in source pixels. Editing this value turns on Crop.")
         }
     }
     // Numeric TextFields also call their setter with the unchanged (displayed) value when focus
@@ -240,7 +241,7 @@ struct ContentView: View {
                     TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: 57)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
                     TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: 57)
-                }
+                }.controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
             }.frame(height: 22)
             HStack(spacing: 6) {
                 Toggle(isOn: $model.linked) {

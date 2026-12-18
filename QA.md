@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-18 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Timeline and playback review. All 100 automated tests passed. Release build and signature verification passed. Manual GUI checks pending. |
 | 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
 | 2026-12-17 | Apple Silicon, 16 GB | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Release GUI pass, checks 1–16. Check 6 used an outside drag in the GUI and an AppKit event test for Option-drag. All 89 automated tests passed. |
 | 2026-12-17 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Whole-project review (88 tests passed). Regenerated all three QA clips in a temporary checkout and reproduced the 17 ImageIO samples. |
@@ -21,7 +22,7 @@ macOS 14 is still the declared minimum. The table records a historical build and
 
 `bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, frames presented between track ticks (a movie clock and edit-list offset independent of the track clock), samples taking the frame whose interval contains them (24 → 50 fps on exact and millisecond clocks, a 1 ms first frame, an explicit Start just before a boundary), same-rate exports taking every frame once on rounded clocks, stable cadence and correct late export samples after a one-tick timestamp outlier, lead-ins, sub-millisecond sample spacing, crop geometry, palettes and dithering, cancellation while frames are added (including after ImageIO has started writing its scratch file; cancelling during ImageIO's finalization is manual check 12), validation reasons and the ImageIO memory limit, the WebP byte budget (size refusal preserves the previous file and merged samples fit a small budget), and the editor model without a window (import supersession, undecodable files, linked output size, frame-based positions, Start and End snapping, fixed End markers, loop boundaries and sample order, the frame counter around boundaries with and without a lead-in, and pausing onto a frame start).
 
-Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor cases cover off-center trim marker grabs, sub-millisecond timeline positions, and playback when resetting a crop.
+Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
 
 ## Manual checks
 
@@ -31,7 +32,7 @@ Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and
 - `portrait.mp4`: the same stream, tagged with a 90° rotation.
 - `lead-in.mp4`: the same video starting 1.523 s after its audio, so it has an empty edit before the first frame.
 
-Use the system decimal separator in numeric fields (for example, enter `1,533` for `1.533` in a German locale). Save test exports in a new disposable folder.
+Use the frame counter and arrow keys to reach exact positions, then click the green S or red E button to set the corresponding marker. Save test exports in a new disposable folder.
 
 When driving the app by script, the timeline and crop overlay need real mouse events (CGEvent); System Events clicks do not reach them. CGEvents posted with a modifier flag keep that modifier for later events unless the flags are reset.
 
@@ -54,8 +55,14 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 15 | Speed range | landscape | Use Normal, loop count 0, frame step 2, and GIF. Set Start to 0 and End to 0.6 s. Check the rate note around 200%, then drag Speed to each end. | Around 200%, the note shows about "30 fps · 33 ms per frame". 800% shows "50 fps · 20 ms per frame", the orange note (8.3 ms frames held at 20 ms, plays at 333%) and 9 frames · 0.18 s; 12.5% shows 12,5% (or 12.5%), 4.80 s, and no note. |
 | 16 | Clip boundary | landscape | Use Normal, loop count 0, and step 1. Drag **E** all the way right, then click Go to End and Set End. Change to step 7, move End earlier, then drag E fully right again. | The first selection keeps all 180 frames after Go to End and Set End. At step 7, dragging to the edge restores the hollow tick to 6 s, even though 6 s is off the step grid, and the export has 26 samples. |
 | 17 | Play outside selection | landscape | Set Start at frame 31 and End at frame 47 in Normal with loop count 0. Play from frame 10, then from frame 60. Pause and resume outside the range each time. | Playback resumes at the displayed frame. From 10 it wraps at End. From 60 it runs to the end of the file. Both then loop the selection with unchanged trim markers. |
+| 18 | Zoom and follow | landscape | Set Start at frame 31 and End at frame 47. Zoom to the selection. Pan with the gray thumb, then click the magnifying glass twice. Pinch or use ⌘ and vertical scrolling to zoom in again. Play or step across a visible edge. | The first click refits the selection and the second shows the whole clip. The view follows the playhead at the same zoom level. Neither marker changes. |
+| 19 | Hover and playback | landscape | Hover over each marker and drag. During playback hover over Pause, a picker and a numeric field for a second each. Switch windows with a tooltip visible. Pause and resume several times, then step across both markers after three loops. | Frame numbers appear immediately and follow the drag. Button and settings help waits a second and disappears on window switch. Buttons show a pointing hand and text fields retain their text cursor. No black flash appears during pauses or steps. |
 
 # Testing history
+
+## Timeline and playback review — 2026-12-18
+
+The export safety limit also truncated visible timeline ticks after 15,000 samples. The timeline now calculates only the visible subset using the requested sample count. Cancelling an import also used to reset zoom. Timeline navigation now follows the loaded asset. Regression tests cover both cases and changing the queued loop while paused beyond End.
 
 ## Release GUI pass — 2026-12-17
 

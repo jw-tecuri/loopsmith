@@ -153,7 +153,18 @@ private struct TimelineTrack: NSViewRepresentable {
 }
 
 final class TimelineView: NSView {
-    var enabled = true
+    var enabled = true {
+        didSet {
+            guard enabled != oldValue else { return }
+            if !enabled {
+                scrollZoomAnchor = nil
+                draggedMarker = nil
+                overviewOffset = nil
+                onInteraction(false)
+            }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
     /// `selectionEnd` ends the highlighted range.
     var duration = 1.0, start = 0.0, endMarker = 1.0, selectionEnd = 1.0, playhead = 0.0
     var endIsBoundary = false
@@ -203,6 +214,7 @@ final class TimelineView: NSView {
         onMarkerChange(marker(at: point))
     }
     override func magnify(with event: NSEvent) {
+        guard enabled else { return }
         onInteraction(event.phase == .began || event.phase == .changed)
         zoom(by: exp(event.magnification), at: convert(event.locationInWindow, from: nil))
     }
@@ -218,6 +230,7 @@ final class TimelineView: NSView {
     /// must neither zoom farther nor turn into a pan when Command is released.
     func scroll(at point: CGPoint, delta: CGPoint, precise: Bool, command: Bool,
                 phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Bool {
+        guard enabled else { return false }
         if momentum.isEmpty && (phase.isEmpty || phase == .began || phase == .mayBegin) {
             scrollZoomAnchor = nil
         }
@@ -362,7 +375,9 @@ final class TimelineView: NSView {
         draggedMarker = nil
         mouseMoved(with: event)
     }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func resetCursorRects() {
+        if enabled { addCursorRect(bounds, cursor: .pointingHand) }
+    }
     private func apply(_ point: CGPoint) {
         guard enabled else { return }
         if let overviewOffset {

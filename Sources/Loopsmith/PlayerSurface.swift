@@ -18,7 +18,11 @@ struct PlayerSurface: NSViewRepresentable {
     func updateNSView(_ view: PlayerView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
         view.setOpeningFrame(openingFrame)
-        let cursorChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
+        // The playhead publishes on every frame. Only geometry changes require layout.
+        let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
+        let enabled = context.environment.isEnabled
+        let cursorChanged = geometryChanged || view.overlay.enabled != enabled
+        if geometryChanged || view.outputRatio != outputRatio { view.needsLayout = true }
         view.sourceSize = sourceSize
         view.crop = crop
         view.editing = editing
@@ -26,10 +30,9 @@ struct PlayerSurface: NSViewRepresentable {
         view.overlay.crop = crop
         view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
-        view.overlay.enabled = context.environment.isEnabled
+        view.overlay.enabled = enabled
         view.overlay.lockedRatio = lockedCropRatio
-        view.needsLayout = true
-        view.overlay.needsDisplay = true
+        if geometryChanged { view.overlay.needsDisplay = true }
         if cursorChanged { view.window?.invalidateCursorRects(for: view.overlay) }
     }
 }
@@ -140,6 +143,7 @@ final class CropOverlay: NSView {
          (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.left, CGPoint(x: r.minX, y: r.midY))]
     }
     override func resetCursorRects() {
+        guard enabled else { return }
         registerCursorRect(bounds, cursor: .crosshair)
         registerCursorRect(selection.insetBy(dx: 7, dy: 7), cursor: .openHand)
         for (handle, p) in handles(selection) {

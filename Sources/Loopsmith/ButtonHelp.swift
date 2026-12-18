@@ -128,6 +128,10 @@ final class ButtonHoverView: NSView {
     override func mouseEntered(with event: NSEvent) {
         guard enabled, pending == nil else { return }
         if #unavailable(macOS 15), pointingHand { NSCursor.pointingHand.set() }
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                                                   name: NSWindow.didResignKeyNotification, object: window)
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
             self?.dismiss()
             return event
@@ -138,6 +142,8 @@ final class ButtonHoverView: NSView {
         }
     }
 
+    @objc private func windowResignedKey(_ notification: Notification) { dismiss() }
+
     override func mouseExited(with event: NSEvent) { dismiss() }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -147,6 +153,7 @@ final class ButtonHoverView: NSView {
 
     func dismiss() {
         guard let task = pending else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
         task.cancel()
         pending = nil
         Task { @MainActor [onVisibility] in onVisibility(false) }
