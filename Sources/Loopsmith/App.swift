@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import Observation
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
@@ -102,6 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Only views that read the playhead need to update at playback frequency.
+@Observable private final class PlaybackPosition {
+    var seconds = 0.0
+}
+
 @MainActor
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
@@ -134,8 +140,12 @@ final class Editor: ObservableObject {
     @Published private(set) var start = 0.0
     /// End lands on a Frame step tick when edited and stays there when the grid changes.
     @Published private(set) var endMarker = 1.0
+    private let position = PlaybackPosition()
     /// The raster frame start for the displayed or pending position.
-    @Published var playhead = 0.0
+    var playhead: Double {
+        get { position.seconds }
+        set { position.seconds = newValue }
+    }
     /// Linked output sizes follow the crop without interrupting source playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
     @Published var width = 640

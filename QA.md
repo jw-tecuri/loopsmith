@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Playback and export performance. All 105 automated tests passed. Compared release exports and offscreen playback against the previous version. |
 | 2026-12-18 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Timeline and playback review. All 100 automated tests passed. Release build and signature verification passed. Manual GUI checks pending. |
 | 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
 | 2026-12-17 | Apple Silicon, 16 GB | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Release GUI pass, checks 1–16. Check 6 used an outside drag in the GUI and an AppKit event test for Option-drag. All 89 automated tests passed. |
@@ -59,6 +60,14 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 19 | Hover and playback | landscape | Hover over each marker and drag. During playback hover over Pause, a picker and a numeric field for a second each. Switch windows with a tooltip visible. Pause and resume several times, then step across both markers after three loops. | Frame numbers appear immediately and follow the drag. Button and settings help waits a second and disappears on window switch. Buttons show a pointing hand and text fields retain their text cursor. No black flash appears during pauses or steps. |
 
 # Testing history
+
+## Playback and export performance — 2026-12-19
+
+Used optimized Swift builds on the same Mac. Compared with `b0609f4` using two exports per case at 640 × 360 and 15 fps. On the six-second landscape clip, custom GIF averaged 3.93 s before and 1.35 s after, WebP 3.17 s and 1.71 s, and APNG 2.69 s and 1.41 s. Final files matched byte for byte for these formats, Automatic GIF, reverse and palindrome custom GIF, and custom GIF and WebP from a synthetic 1080p H.264 clip. These timings are local measurements and can vary by source and hardware.
+
+AVFoundation rejected batches containing several requests for one held picture. The exporter groups those requests by presentation interval. A test with a 10 fps file and a denser timestamp list reproduced a batch decode failure. Retrying individual times produced the expected pixels for all 16 output samples. Tests also check dense samples, rotated variable-rate footage across a palindrome turnaround, the source pixel budget, cancellation during palette and output passes, and GIF code-width changes and table resets.
+
+During two four-second offscreen playback intervals, the timeline and readout each updated about 120 times. The export settings panel went from about 120 evaluations to zero. Process CPU averaged about 39% of one core before and 26% after. This test measures editor work. Use manual checks 13 and 17–19 to assess visible playback.
 
 ## Timeline and playback review — 2026-12-18
 

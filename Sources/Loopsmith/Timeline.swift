@@ -74,7 +74,7 @@ struct Timeline: View {
             let target = scale.zoomButtonTarget(start: model.start, end: model.selectionEnd)
             let showFullVideo = scale.window != nil && target == nil
             HStack(spacing: 4) {
-                TimelineTrack(model: model, marker: $navigation.marker, window: $navigation.window,
+                TimelineTrack(model: model, playhead: model.playhead, marker: $navigation.marker, window: $navigation.window,
                               onInteraction: { navigation.interacting = $0 })
                     .overlay(alignment: .topLeading) {
                         if let marker = navigation.marker, !model.busy {
@@ -127,6 +127,7 @@ struct Timeline: View {
 
 private struct TimelineTrack: NSViewRepresentable {
     @ObservedObject var model: Editor
+    let playhead: Double
     @Binding var marker: TimelineMarker?
     @Binding var window: ClosedRange<Double>?
     let onInteraction: (Bool) -> Void
@@ -137,7 +138,7 @@ private struct TimelineTrack: NSViewRepresentable {
         view.visibleWindow = window
         view.onWindowChange = { window = $0 }
         view.onInteraction = onInteraction
-        view.start = model.start; view.endMarker = model.endMarker; view.selectionEnd = model.selectionEnd; view.playhead = model.playhead
+        view.start = model.start; view.endMarker = model.endMarker; view.selectionEnd = model.selectionEnd; view.playhead = playhead
         view.endIsBoundary = model.endIsBoundary
         view.sampleRate = model.outputFrameRate
         view.samples = { model.sampleTimes(in: $0) }
@@ -146,7 +147,7 @@ private struct TimelineTrack: NSViewRepresentable {
         view.onEnd = { model.pause(); model.setEnd($0) }
         view.enabled = context.environment.isEnabled
         let endLabel = model.endIsBoundary ? "End boundary" : "End frame"
-        view.setAccessibilityValue(String(format: "%.2f seconds, Start %.2f, %@ %.2f", model.playhead, model.start, endLabel, model.endMarker))
+        view.setAccessibilityValue(String(format: "%.2f seconds, Start %.2f, %@ %.2f", playhead, model.start, endLabel, model.endMarker))
         view.onMarkerChange = { if marker != $0 { marker = $0 } }
         view.needsDisplay = true
     }

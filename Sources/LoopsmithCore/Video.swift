@@ -134,7 +134,8 @@ public struct VideoInfo: Sendable {
         let index = ((seconds - firstFrameTime) / frameInterval).rounded()
         return rasterTime(index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0)
     }
-    private func presentationIndex(after seconds: Double) -> Int {
+    /// Upper bound in the sorted presentation timestamps. Times in one held picture share a bound.
+    func presentationIndex(after seconds: Double) -> Int {
         var low = 0, high = frameTimes.count
         while low < high {
             let middle = (low + high) / 2

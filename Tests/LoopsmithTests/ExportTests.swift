@@ -188,7 +188,16 @@ struct ExportTests {
         #expect(data.range(of: Data("ANIMEXTS1.0".utf8)) == nil)
     }
 
-    @Test func testCancellationPreservesExistingFile() async throws {
+    @Test func sourceBatchReservesTheFirstPictureAndAccountsForRowStride() {
+        #expect(AnimationExporter.batchSize(bytesPerRow: 960 * 4, height: 540) == 12)
+        #expect(AnimationExporter.batchSize(bytesPerRow: 1920 * 4, height: 1080) == 11)
+        #expect(AnimationExporter.batchSize(bytesPerRow: 3840 * 4, height: 2160) == 2)
+        #expect(AnimationExporter.batchSize(bytesPerRow: 4096 * 4, height: 2160) == 1)
+        #expect(AnimationExporter.batchSize(bytesPerRow: 7680 * 4, height: 4320) == 1)
+    }
+
+    @Test(arguments: [0.05, 0.5])
+    func testCancellationPreservesExistingFile(cancelAt: Double) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder))
@@ -197,8 +206,8 @@ struct ExportTests {
         try original.write(to: output)
         let task = Task {
             try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
-                width: 40, height: 24, crop: Crop()), to: output) { _ in
-                    withUnsafeCurrentTask { $0?.cancel() }
+                width: 40, height: 24, crop: Crop()), to: output) { progress in
+                    if progress >= cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 }
         }
         await #expect(throws: CancellationError.self) { try await task.value }

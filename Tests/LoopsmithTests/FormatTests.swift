@@ -472,6 +472,41 @@ struct FormatTests {
         #expect(info.width != 80) // the pixel aspect is applied
     }
 
+    @Test func exportsWithoutPresentationMetadataUseIndividualSampleTimes() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await helper.fixture(in: folder)
+        let info = VideoInfo(url: url, duration: 2, width: 80, height: 48, fps: 10, frameTimes: [])
+        let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 80, height: 48, crop: Crop(), format: .apng)
+        try await checkSampling(info, settings, frameStarts: [0, 0.1, 0.2], expected: [0, 1, 2], in: folder)
+    }
+
+    @Test func denseRequestsCanRecoverWhenBatchDecodingFails() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await helper.fixture(in: folder)
+        // Report separate pictures for samples that actually share a frame. This
+        // exercises decoders that reject such a batch but accept individual times.
+        let times = (0..<40).map { Double($0) / 20 }
+        let info = VideoInfo(url: url, duration: 2, width: 80, height: 48, fps: 20, frameTimes: times)
+        let settings = ExportSettings(start: 0, end: 0.8, fps: 20, width: 80, height: 48, crop: Crop(), format: .apng)
+        try await checkSampling(info, settings, frameStarts: times, expected: (0..<16).map { $0 / 2 * 2 }, in: folder)
+    }
+
+    @Test func rotatedHeldPicturesKeepTheirOrderAcrossBatches() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder, rotated: true) { index in
+            CMTime(value: Int64(index < 8 ? index : index + 4), timescale: 10)
+        })
+        // Frame 7 spans five output samples. The turnaround also repeats requests within a batch.
+        let settings = ExportSettings(start: 0, end: 2, fps: 10, width: 48, height: 80,
+                                      crop: Crop(), format: .apng, loopType: .palindrome)
+        let forward = Array(0...7) + [7, 7, 7, 7] + Array(8...15)
+        let expected = forward + forward.dropFirst().dropLast().reversed()
+        try await checkSampling(info, settings, frameStarts: info.frameTimes, expected: expected, in: folder)
+    }
+
     @Test func denseSamplesStayInsideTheSelection() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -574,7 +609,7 @@ struct FormatTests {
         let payload = GIFWriter.lzw([0, 1], minimum: 2)
         gif.append(UInt8(payload.count))
         let payloadStart = gif.count
-        gif.append(payload)
+        gif.append(contentsOf: payload)
         gif.append(contentsOf: [0, 0x3B])
         #expect(try GIFValidation.complete(gif, width: 2, height: 1, frameCount: 1))
         #expect(try !GIFValidation.complete(gif, width: 2, height: 1, frameCount: 2))

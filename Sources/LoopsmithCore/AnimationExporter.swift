@@ -18,6 +18,13 @@ public actor AnimationExporter {
     public init() { webpByteLimit = Int(ProcessInfo.processInfo.physicalMemory / 4) }
     init(webpByteLimit: Int) { self.webpByteLimit = webpByteLimit }
 
+    /// Budget 96 MiB of source pixels including the retained first frame.
+    /// Always allow one more frame, even when a single source image exceeds the budget.
+    static func batchSize(bytesPerRow: Int, height: Int) -> Int {
+        let capacity = (96 * 1024 * 1024) / max(1, bytesPerRow) / max(1, height)
+        return min(12, max(1, capacity - 1))
+    }
+
     private func webpError(_ encoder: OpaquePointer) -> LoopsmithError {
         if LoopsmithWebPOutputLimitExceeded(encoder) != 0 { return .webpSizeLimit }
         return .encoding("WebP: " + String(cString: LoopsmithWebPError(encoder)))
@@ -39,11 +46,53 @@ public actor AnimationExporter {
         // Every sample takes the frame containing its time, aimed only by the file's own frame-time rounding,
         // measured from Start's raster frame (`VideoInfo.samplingAim`). Sample 0 is decoded once.
         let aim = info.samplingAim(phase: info.framePhase(at: settings.start))
-        let startImage = try await generator.image(at: info.frameTime(settings.start, before: settings.end, aim: aim)).image
-        func image(_ index: Int) async throws -> CGImage {
+        func requestTime(_ index: Int) -> CMTime {
+            info.frameTime(settings.start + settings.sourceOffset(index), before: settings.end, aim: aim)
+        }
+        try Task.checkCancellation()
+        let startTime = requestTime(0)
+        let startImage = try await generator.image(at: startTime).image
+        let firstPicture = info.presentationIndex(after: startTime.seconds)
+        let batchSize = Self.batchSize(bytesPerRow: startImage.bytesPerRow, height: startImage.height)
+        var useBatches = batchSize > 1 && !info.frameTimes.isEmpty
+        var batch = [Int: CGImage]()
+        // Multiple requests in the same held picture can fail in AVFoundation's
+        // batch decoder. Request it once, then reuse it in the original sample order.
+        func image(at position: Int, in order: [Int]) async throws -> CGImage {
             try Task.checkCancellation()
-            if index == 0 { return startImage }
-            return try await generator.image(at: info.frameTime(settings.start + settings.sourceOffset(index), before: settings.end, aim: aim)).image
+            let time = requestTime(order[position])
+            if time == startTime { return startImage }
+            if !useBatches {
+                return try await generator.image(at: time).image
+            }
+            let picture = info.presentationIndex(after: time.seconds)
+            if picture == firstPicture { return startImage }
+            if let cached = batch[picture] { return cached }
+
+            batch.removeAll(keepingCapacity: true)
+            var requests = [Int: CMTime]()
+            for index in order[position...].prefix(batchSize) {
+                let request = requestTime(index)
+                let key = info.presentationIndex(after: request.seconds)
+                if key != firstPicture && requests[key] == nil { requests[key] = request }
+            }
+            // Decode in chronological order even on reverse and palindrome passes.
+            for await result in generator.images(for: requests.values.sorted()) {
+                try Task.checkCancellation()
+                switch result {
+                case let .success(requested, frame, _):
+                    batch[info.presentationIndex(after: requested.seconds)] = frame
+                case .failure: useBatches = false
+                }
+            }
+            try Task.checkCancellation()
+            if useBatches, let frame = batch[picture] { return frame }
+            // A decoder may reject overlapping requests even after grouping by
+            // timestamp. Finish this export with individual exact requests. A
+            // failure at an individual time still propagates to the caller.
+            useBatches = false
+            batch.removeAll()
+            return try await generator.image(at: time).image
         }
         var palette: IndexedPalette?
         if settings.usesPalette {
@@ -51,9 +100,9 @@ public actor AnimationExporter {
                 var histogram = PaletteHistogram()
                 let samples = min(60, settings.sourceFrameCount)
                 let scale = min(1, 160.0/Double(max(settings.width,settings.height)))
-                for sample in 0..<samples {
-                    let index = samples == 1 ? 0 : sample*(settings.sourceFrameCount-1)/(samples-1)
-                    let frame = try await image(index)
+                let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
+                for sample in indices.indices {
+                    let frame = try await image(at: sample, in: indices)
                     try autoreleasepool {
                         let small = try FrameProcessor.render(frame, crop: settings.crop,
                             width: max(1,Int(Double(settings.width)*scale)), height: max(1,Int(Double(settings.height)*scale)))
@@ -95,8 +144,9 @@ public actor AnimationExporter {
         var timestamp = 0
         let base = settings.usesPalette && settings.optimizePalette ? 0.2 : 0
         let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
-        for (outputIndex, sourceIndex) in settings.frameIndices.enumerated() {
-            let frame = try await image(sourceIndex)
+        let order = settings.frameIndices
+        for (outputIndex, sourceIndex) in order.enumerated() {
+            let frame = try await image(at: outputIndex, in: order)
             try Task.checkCancellation()
             let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
             let delay = delayTicks / settings.delayTicksPerSecond
@@ -123,6 +173,7 @@ public actor AnimationExporter {
             if webp != nil { timestamp += Int(delayTicks) }
             await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(settings.frameCount))
         }
+        batch.removeAll()
         try Task.checkCancellation()
         try gif?.finish()
         if let destination = automaticGIF ?? png {

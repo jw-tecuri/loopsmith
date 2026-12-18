@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import AVFoundation
 import Combine
+import Observation
 import os
 import QuartzCore
 import LoopsmithCore
@@ -26,6 +27,24 @@ import LoopsmithCore
             try #require(Date() < deadline, "timed out waiting for \(what())")
             try await Task.sleep(nanoseconds: 5_000_000)
         }
+    }
+
+    @Test func playheadChangesOnlyNotifyPositionReaders() {
+        let editor = Editor()
+        let positionChanged = OSAllocatedUnfairLock(initialState: false)
+        let editorChanged = OSAllocatedUnfairLock(initialState: false)
+        let subscription = editor.objectWillChange.sink { editorChanged.withLock { $0 = true } }
+        defer { subscription.cancel() }
+        withObservationTracking {
+            _ = editor.playhead
+        } onChange: {
+            positionChanged.withLock { $0 = true }
+        }
+        editor.playhead = 1
+        #expect(positionChanged.withLock { $0 })
+        #expect(!editorChanged.withLock { $0 })
+        editor.playing = true
+        #expect(editorChanged.withLock { $0 })
     }
 
     @Test func slowFrameTimingReadoutNeverSaysZeroFPS() {

@@ -28,19 +28,23 @@ final class GIFWriter {
         let minimum = max(2,bits)
         frame.append(UInt8(minimum))
         let encoded = Self.lzw(indices, minimum: minimum)
+        frame.reserveCapacity(frame.count + encoded.count + encoded.count / 255 + 2)
         for offset in stride(from: 0, to: encoded.count, by: 255) {
             let end = min(offset+255, encoded.count)
-            frame.append(UInt8(end-offset)); frame.append(encoded[offset..<end])
+            frame.append(UInt8(end-offset)); frame.append(contentsOf: encoded[offset..<end])
         }
         frame.append(0)
         try handle.write(contentsOf: frame)
     }
     func finish() throws { try handle.write(contentsOf: Data([0x3B])); try handle.synchronize(); try handle.close() }
     deinit { try? handle.close() }
-    static func lzw(_ pixels: [UInt8], minimum: Int) -> Data {
+    static func lzw(_ pixels: [UInt8], minimum: Int) -> [UInt8] {
         let clear = 1<<minimum, end = clear+1
-        var next = end+1, size = minimum+1, dictionary = [Int:Int]()
-        var data = Data(), buffer: UInt32 = 0, count = 0
+        var next = end+1, size = minimum+1
+        // GIF codes are at most 12 bits. At most 4096 entries in 8192 slots
+        // keep linear probes short. A zero slot is empty (new codes start above 0).
+        var dictionary = [UInt32](repeating: 0, count: 8192)
+        var data = [UInt8](), buffer: UInt32 = 0, count = 0
         func emit(_ code: Int) {
             buffer |= UInt32(code) << count; count += size
             while count >= 8 { data.append(UInt8(buffer & 255)); buffer >>= 8; count -= 8 }
@@ -49,14 +53,26 @@ final class GIFWriter {
         if let first = pixels.first {
             var prefix = Int(first)
             for byte in pixels.dropFirst() {
-                let key = prefix<<8 | Int(byte)
-                if let code = dictionary[key] { prefix = code; continue }
+                // Pack the 20-bit (prefix, byte) key above the 12-bit code.
+                let key = UInt32(prefix << 8 | Int(byte))
+                // Use the high 13 bits of a multiplicative hash for the initial slot.
+                var slot = Int((key &* 0x9E3779B1) >> 19)
+                while dictionary[slot] != 0 && dictionary[slot] >> 12 != key {
+                    slot = (slot + 1) & 8191
+                }
+                if dictionary[slot] != 0 {
+                    prefix = Int(dictionary[slot] & 0xFFF)
+                    continue
+                }
                 emit(prefix)
                 if next < 4096 {
-                    dictionary[key] = next; next += 1
+                    dictionary[slot] = (key << 12) | UInt32(next)
+                    next += 1
                     if next > (1<<size), size < 12 { size += 1 }
                 } else {
-                    emit(clear); dictionary.removeAll(keepingCapacity: true); next = end+1; size = minimum+1
+                    emit(clear)
+                    dictionary.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+                    next = end+1; size = minimum+1
                 }
                 prefix = Int(byte)
             }

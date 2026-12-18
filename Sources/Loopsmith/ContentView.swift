@@ -121,6 +121,14 @@ struct ContentView: View {
                 .buttonStyle(PlaybackButtonStyle(side: side))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }.frame(height: 44)
+            PositionReadout(model: model)
+        }
+    }
+
+    private struct PositionReadout: View {
+        @ObservedObject var model: Editor
+
+        var body: some View {
             if let info = model.info {
                 let seconds = String(format: "%.2f", model.playhead)
                 let duration = String(format: "%.2f", info.duration)
