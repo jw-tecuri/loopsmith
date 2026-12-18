@@ -108,10 +108,17 @@ final class Editor: ObservableObject {
     let player = AVQueuePlayer()
     /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
+    private var loopRange: Range<Double>?
+    // A disabled looper removes its last replica on deinit. Keep it alive while
+    // that item finishes the source once, ahead of the normal selection loop.
+    private var tail: (item: AVPlayerItem, owner: AVPlayerLooper?)?
+    private var playingTail: Bool { tail != nil && player.currentItem === tail?.item }
     private var openingFrameTask: Task<Void, Never>?
     @Published private(set) var openingFrame: CGImage?
     private var looperStatus: AnyCancellable?
     private var asset: AVURLAsset?
+    /// Reset timeline navigation only when a new clip actually replaces the old one.
+    var clipID: ObjectIdentifier? { asset.map(ObjectIdentifier.init) }
     private var timeObserver: Any?
     private var seekID = UUID()
     private var resumeObservation: AnyCancellable?
@@ -130,8 +137,7 @@ final class Editor: ObservableObject {
     @Published private(set) var endMarker = 1.0
     /// The raster frame start for the displayed or pending position.
     @Published var playhead = 0.0
-    /// The model keeps its own invariants, whichever code changes a value: linked output sizes follow the
-    /// crop, turning the output lock on re-links the height, and editing the crop pauses playback.
+    /// Linked output sizes follow the crop without interrupting source playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
     @Published var width = 640
     @Published var height = 360
@@ -149,7 +155,7 @@ final class Editor: ObservableObject {
     @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
     @Published var confirmingCropReset = false
-    @Published var cropping = false { didSet { if cropping != oldValue { pause() } } }
+    @Published var cropping = false
     @Published var cropAspectPreset: CropAspectPreset = .free
     var keepCropRatio: Bool { cropAspectPreset != .free }
     @Published var cropAspect = 16.0 / 9
@@ -185,6 +191,7 @@ final class Editor: ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.seeking else { return }
+                if self.tail != nil && !self.playingTail { self.tail = nil }
                 let time = self.player.currentTime()
                 guard time.seconds.isFinite, self.playing || time != self.aimedTime else { return }
                 let position = self.playing ? self.shownTime : self.info?.frameStart(at: time.seconds) ?? time.seconds
@@ -245,22 +252,41 @@ final class Editor: ObservableObject {
         if playing { pause(); return }
         guard start >= 0, selectionEnd > start, selectionEnd <= info.duration + 0.001 else { return }
         playing = true
-        loopSelection(resumingAt: playhead)
+        let afterEnd = playhead >= selectionEnd
+        if loopRange == start..<selectionEnd, player.currentItem != nil, looper?.status != .failed,
+           playingTail == afterEnd {
+            player.play()
+        } else {
+            loopSelection(resumingAt: playhead)
+        }
     }
-    /// Plays the source range used for export. AVPlayerLooper queues copies of the item from Start to
-    /// the exclusive end, so playback wraps without a seek. Playback resumes at `time` within the range.
-    private func loopSelection(resumingAt time: Double? = nil) {
+    /// Only the first pass may start outside the selection. All queued replicas
+    /// start at Start and wrap at the exclusive end, without a seek at the seam.
+    private func loopSelection(resumingAt time: Double) {
         guard let info, let asset else { return }
         let end = selectionEnd
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
         player.pause()
+        let playTail = time >= end
+        // Releasing the replica's original looper can detach the displayed item,
+        // even after disableLooping(). Keep its owner until the tail finishes.
+        let previous = playTail ? (playingTail ? tail?.owner : looper) : nil
         discardLoop()
         let id = UUID(); seekID = id; seeking = false; aimedTime = nil
-        player.removeAllItems()
+        if playTail {
+            let item = player.currentItem ?? AVPlayerItem(asset: asset)
+            if player.currentItem == nil { player.insert(item, after: nil) }
+            item.forwardPlaybackEndTime = info.time(info.duration)
+            tail = (item, previous)
+        } else {
+            player.removeAllItems()
+        }
         observePlaybackSession()
-        let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range)
+        let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range,
+                                  existingItemsOrdering: .loopingItemsFollowExistingItems)
         looper = loop
+        loopRange = start..<end
         // AVPlayerLayer can hold the previous item's last picture throughout the first
         // frame of its successor. Keep one still for that interval across all wraps.
         let first = info.frameTime(start, before: end, aim: info.positionAim)
@@ -274,14 +300,22 @@ final class Editor: ObservableObject {
             guard status == .failed else { return }
             Task { @MainActor [weak self, weak loop] in
                 guard let self, let loop, self.looper === loop else { return }
-                self.playbackFailed(loop.error?.localizedDescription)
+                // A failed loop can report after Pause. Recover the paused frame
+                // on a plain item instead of surfacing a stale playback error.
+                if self.playing {
+                    self.playbackFailed(loop.error?.localizedDescription)
+                } else {
+                    self.stopLooping()
+                    self.seek(self.playhead)
+                }
             }
         }
-        if let time, time > start, time < end {
-            let resume = max(cutStart, info.playbackBoundary(at: time))
-            let target = info.frameTime(resume, before: cutEnd)
+        if time != start {
+            let limit = playTail ? info.duration : end
+            let resume = info.playbackBoundary(at: time)
+            let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
             seeking = true
-            playhead = info.playbackFrameStart(at: resume, in: start..<end)
+            playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
             resumeObservation = player.publisher(for: \.currentItem).compactMap { $0 }.first().sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, self.playing, self.seekID == id else { return }
@@ -307,6 +341,8 @@ final class Editor: ObservableObject {
         openingFrame = nil
         looperStatus = nil; resumeObservation = nil
         looper?.disableLooping(); looper = nil
+        loopRange = nil
+        tail = nil
     }
     /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
@@ -319,14 +355,23 @@ final class Editor: ObservableObject {
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
         guard playing else { return }
-        if selectionEnd > start { loopSelection(resumingAt: seeking ? playhead : player.currentTime().seconds) } else { pause() }
+        guard selectionEnd > start else { pause(); return }
+        let time = seeking ? playhead : player.currentTime().seconds
+        loopSelection(resumingAt: (start..<selectionEnd).contains(time) ? time : start)
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
+        let wasPlaying = playing
         playing = false
         player.pause()
-        stopLooping()
         let target = info.nearestFrameStart(seconds)
+        // Keep the decoded item attached when stepping across either marker.
+        if looper != nil, player.currentItem != nil, looper?.status != .failed {
+            resumeObservation = nil
+            if wasPlaying { observePlaybackSession() }
+        } else {
+            stopLooping()
+        }
         let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
         playhead = target
@@ -406,14 +451,16 @@ final class Editor: ObservableObject {
         let time = player.currentTime().seconds
         let position = time.isFinite ? time : playhead
         if playing, let info, selectionEnd > start {
-            return info.playbackFrameStart(at: position, in: start..<selectionEnd)
+            let limit = playingTail ? info.duration : selectionEnd
+            return info.playbackFrameStart(at: position, in: info.firstFrameTime..<limit)
         }
         return position
     }
     /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
     var videoFrameCount: Int { info?.frameCount ?? 1 }
     /// 1-based number of the frame on screen, from the file's frame times.
-    var currentFrame: Int { (info?.frameIndex(at: playhead) ?? 0) + 1 }
+    func frameNumber(at time: Double) -> Int { (info?.frameIndex(at: time) ?? 0) + 1 }
+    var currentFrame: Int { frameNumber(at: playhead) }
     var normalizedCropRatio: Double? {
         guard keepCropRatio, let info else { return nil }
         return cropAspect * Double(info.height) / Double(info.width)
@@ -431,7 +478,7 @@ final class Editor: ObservableObject {
     }
     func setPixelCrop(_ field: CropPixelField, _ value: Int) {
         guard let info else { return }
-        pause(); cropping = true
+        cropping = true
         crop = crop.settingPixels(field, value: value, sourceWidth: info.width, sourceHeight: info.height,
                                   lockedAspect: keepCropRatio ? cropAspect : nil)
     }
@@ -443,7 +490,7 @@ final class Editor: ObservableObject {
         guard let info else { return }
         cropAspectPreset = preset
         guard preset != .free else { return }
-        pause(); cropping = true
+        cropping = true
         if preset == .current {
             // Lock exactly the exported pixels; refitting a fractional crop to its rounded ratio could shift an edge.
             crop = crop.snappedToPixels(width: info.width, height: info.height)
@@ -473,12 +520,21 @@ final class Editor: ObservableObject {
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         return info.map { settings.forVideo($0) } ?? settings
     }
-    /// The source times the export samples, for the timeline's ticks; empty when they would be too many
-    /// to draw.
-    var sampleTimes: [Double] {
+    var sampleTimes: [Double] { sampleTimes(in: nil) }
+    /// Limit work to the visible ticks even when a long selection has millions of samples.
+    func sampleTimes(in window: ClosedRange<Double>?) -> [Double] {
         let settings = settings
-        guard info != nil, settings.end > settings.start, settings.sourceFrameCount <= 2_000 else { return [] }
-        return (0..<settings.sourceFrameCount).map { settings.start + settings.sourceOffset($0) }
+        guard info != nil, settings.end > settings.start else { return [] }
+        var first = 0, limit = settings.requestedSourceFrameCount
+        if let window {
+            first = max(0, Int(((window.lowerBound - start) * settings.fps).rounded(.down)))
+            limit = min(limit, Int(((window.upperBound - start) * settings.fps).rounded(.up)) + 1)
+        }
+        guard first < limit, limit - first <= 2_000 else { return [] }
+        return (first..<limit).compactMap { index in
+            let time = settings.start + settings.sourceOffset(index)
+            return window?.contains(time) == false ? nil : time
+        }
     }
     var selectionFitNote: String? {
         guard let info, settingsAreValid else { return nil }
@@ -586,7 +642,6 @@ final class Editor: ObservableObject {
     }
     /// The crop changed; linked sizes follow it from the user's last chosen side.
     private func cropChanged() {
-        if playing { pause() }
         if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
     }
     func useCropSizeForOutput() {

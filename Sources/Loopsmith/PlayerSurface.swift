@@ -6,20 +6,19 @@ import LoopsmithCore
 struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
     let openingFrame: CGImage?
-    let loopEnd: Double
     let sourceSize: CGSize
     @Binding var crop: Crop
     let editing: Bool
     let outputRatio: Double
     let lockedCropRatio: Double?
-    let beginCrop: () -> Void
     func makeNSView(context: Context) -> PlayerView { PlayerView() }
     static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
-        view.setOpeningFrame(nil, loopEnd: 0)
+        view.setOpeningFrame(nil)
     }
     func updateNSView(_ view: PlayerView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
-        view.setOpeningFrame(openingFrame, loopEnd: loopEnd)
+        view.setOpeningFrame(openingFrame)
+        let cursorChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         view.sourceSize = sourceSize
         view.crop = crop
         view.editing = editing
@@ -27,23 +26,20 @@ struct PlayerSurface: NSViewRepresentable {
         view.overlay.crop = crop
         view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
-        view.overlay.onBegin = beginCrop
         view.overlay.enabled = context.environment.isEnabled
         view.overlay.lockedRatio = lockedCropRatio
         view.needsLayout = true
         view.overlay.needsDisplay = true
-        view.window?.invalidateCursorRects(for: view.overlay)
+        if cursorChanged { view.window?.invalidateCursorRects(for: view.overlay) }
     }
 }
 
 final class PlayerView: NSView {
     let playerLayer = AVPlayerLayer()
     private let openingLayer = CALayer()
-    private var loopEnd = 0.0
     private var displayLink: CADisplayLink?
 
-    func setOpeningFrame(_ image: CGImage?, loopEnd: Double) {
-        self.loopEnd = loopEnd
+    func setOpeningFrame(_ image: CGImage?) {
         openingLayer.contents = image
         if image == nil {
             openingLayer.isHidden = true
@@ -61,6 +57,8 @@ final class PlayerView: NSView {
         // The layer transaction takes effect on an upcoming refresh. Project the clock
         // through the queue transition so the still clears before the second picture.
         let lead = displayLink.targetTimestamp - CACurrentMediaTime() + displayLink.duration
+        // The first pass may run to the end of the video instead of the trim boundary.
+        let loopEnd = player.currentItem?.forwardPlaybackEndTime.seconds ?? .infinity
         let time = player.currentTime().seconds
         openingLayer.isHidden = !(player.rate > 0 && time + lead >= loopEnd)
     }
@@ -119,7 +117,6 @@ final class CropOverlay: NSView {
     /// Source pixels, so a move keeps the exported pixel size (`Crop.moved`).
     var sourceSize = CGSize(width: 16, height: 9)
     var onChange: (Crop) -> Void = { _ in }
-    var onBegin: () -> Void = {}
     private var original = Crop()
     private var origin = CGPoint.zero
     private enum Drag { case move, resize(CropHandle), draw }
@@ -184,7 +181,6 @@ final class CropOverlay: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
-        onBegin()
         origin = convert(event.locationInWindow, from: nil)
         original = crop
         if event.modifierFlags.contains(.option) { drag = .draw }

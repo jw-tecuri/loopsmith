@@ -80,20 +80,31 @@ import LoopsmithCore
         #expect(editor.height == 48)
     }
 
-    @Test func resetCropPausesOnlyWhenTheCropChanges() async throws {
+    @Test func cropEditsAndModeChangesPreservePlayback() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let editor = try await loaded(helper.fixture(in: folder))
-        editor.playing = true
-        editor.resetCrop()
-        #expect(editor.playing)
-        editor.setPixelCrop(.width, 40)
-        editor.playing = true
-        editor.resetCrop()
-        #expect(!editor.playing && editor.crop == Crop())
-        editor.playing = true
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        editor.togglePlayback()
+        defer { editor.pause() }
+        try await eventually("source playback") { editor.player.rate > 0 && editor.playhead > 0 }
+        let item = try #require(editor.player.currentItem)
+        let before = editor.playhead
+        editor.cropping = true
         editor.crop = Crop(width: 0.5)
-        #expect(!editor.playing)
+        #expect(editor.playing && editor.pixelCrop(.width) == 40)
+        try await eventually("playback during crop editing") { editor.playhead > before }
+        editor.setPixelCrop(.width, 32)
+        editor.setCropAspect(.square)
+        editor.cropping = false
+        #expect(editor.playing && editor.player.rate > 0)
+        #expect(editor.player.currentItem === item && editor.width == editor.height)
+        editor.resetCrop()
+        #expect(editor.playing && editor.crop == Crop())
+        editor.pause()
+        editor.cropping = true
+        editor.crop = Crop(width: 0.5)
+        editor.cropping = false
+        #expect(!editor.playing && editor.player.rate == 0)
     }
 
     @Test func cancelledImportKeepsThePreviousClipUsable() async throws {
@@ -102,10 +113,15 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder))
         let previous = try #require(editor.info)
         let summary = editor.status
+        let clip = try #require(editor.clipID)
         editor.load(folder.appendingPathComponent("cancelled.mov"))
         editor.importTask?.cancel()
         await editor.importTask?.value
         #expect(editor.info?.url == previous.url && editor.status == summary)
+        #expect(editor.clipID == clip)
+        editor.load(previous.url)
+        await editor.importTask?.value
+        #expect(editor.clipID != clip)
         #expect(editor.canExport && editor.error == nil)
     }
 
@@ -296,15 +312,15 @@ import LoopsmithCore
         #expect(editor.selectionFitNote == "Loops evenly")
     }
 
-    @Test func onlyTheFormattedClipDurationSelectsTheBoundaryFromTheEndField() {
+    @Test func draggingEndToTheClipDurationSelectsTheBoundary() {
         let editor = Editor()
         let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2.0515, width: 80, height: 48, fps: 10,
                              frameTimes: (0..<21).map { Double($0) / 10 })
         editor.info = info
         editor.frameStep = 4
-        editor.setEnd(ContentView.endFieldTime(2.051, duration: info.duration))
+        editor.setEnd(2.051)
         #expect(editor.endMarker == 2.0 && editor.settings.sourceFrameCount == 5)
-        editor.setEnd(ContentView.endFieldTime(2.052, duration: info.duration))
+        editor.setEnd(info.duration)
         #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 6)
     }
 
@@ -319,26 +335,29 @@ import LoopsmithCore
         #expect(editor.settings.sourceFrameCount == 14)
     }
 
-    @Test func endFieldDistinguishesTheLastTickFromAVeryShortClipTail() throws {
+    @Test func markerFrameNumbersMatchTheCounterThroughTheClipBoundary() {
         let editor = Editor()
         let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1.0004, width: 80, height: 48, fps: 10,
                              frameTimes: (0...10).map { Double($0) / 10 })
         editor.info = info
         editor.frameStep = 1
         let tick = info.rasterTime(info.frameCount - 1)
-        let style = ContentView.endSecondsStyle(duration: info.duration, lastRasterTime: tick)
-        #expect(style.format(tick) != style.format(info.duration))
-        let longStyle = ContentView.endSecondsStyle(duration: 1000.000126, lastRasterTime: 1000.000123)
-        #expect(ContentView.trimSecondsWidth(duration: 1000.000126, lastRasterTime: 1000.000123, currentEnd: 1000.000126, style: longStyle) > 62)
-        let earlierStyle = ContentView.endSecondsStyle(duration: 1111.0001, lastRasterTime: 1111)
-        let boundaryWidth = ContentView.trimSecondsWidth(duration: 1111.0001, lastRasterTime: 1111, currentEnd: 1111.0001, style: earlierStyle)
-        let earlierWidth = ContentView.trimSecondsWidth(duration: 1111.0001, lastRasterTime: 1111, currentEnd: 1111 - 1.0 / 24, style: earlierStyle)
-        #expect(earlierWidth > boundaryWidth)
-        editor.setEnd(ContentView.endFieldTime(tick, duration: info.duration, style: style))
+        let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
+        timeline.duration = info.duration
+        #expect(editor.frameNumber(at: editor.start) == 1)
+        editor.setEnd(tick)
         #expect(editor.endMarker == tick && editor.settings.sourceFrameCount == 10)
-        let displayedEnd = try style.parseStrategy.parse(style.format(info.duration))
-        editor.setEnd(ContentView.endFieldTime(displayedEnd, duration: info.duration, style: style))
+        #expect(editor.frameNumber(at: editor.endMarker) == 11)
+        editor.setEnd(info.duration)
         #expect(editor.endMarker == info.duration && editor.settings.sourceFrameCount == 11)
+        #expect(editor.frameNumber(at: editor.endMarker) == 11)
+        editor.setStart(tick)
+        editor.setEnd(tick)
+        timeline.start = editor.start
+        timeline.endMarker = editor.endMarker
+        #expect(timeline.marker(at: NSPoint(x: 188, y: 5)) == .start)
+        #expect(timeline.marker(at: NSPoint(x: 213, y: 5)) == .end)
+        #expect(editor.frameNumber(at: editor.start) == 11)
     }
 
     @Test func endStaysFixedWhenStartOrFrameStepChanges() {
@@ -412,6 +431,143 @@ import LoopsmithCore
         #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 87, y: 83, width: 522, height: 283))
     }
 
+    @Test func timelineZoomPreservesThePointerAndClampsToTheVideo() throws {
+        let full = TimelineScale(duration: 3600, frameInterval: 1.0 / 30, window: nil)
+        #expect(full.fit(start: 0, end: 3600) == nil)
+        #expect(full.fit(start: 100, end: 102) == 99.75...102.25)
+        #expect(full.fit(start: 0, end: 2) == 0...2.5)
+        #expect(full.fit(start: 3598, end: 3600) == 3597.5...3600)
+        let range = try #require(full.zoom(by: 4, anchor: 0.25))
+        let zoomed = TimelineScale(duration: full.duration, frameInterval: full.frameInterval, window: range)
+        #expect(zoomed.x(900, width: 820) == full.x(900, width: 820))
+        #expect(zoomed.zoom(by: 0.25, anchor: 0.25) == nil)
+        let closest = try #require(zoomed.zoom(by: 1e6, anchor: 0.5))
+        #expect(abs(closest.upperBound - closest.lowerBound - 4.0 / 30) < 1e-9)
+        #expect(zoomed.handle(.end, start: 900, end: 2100, playhead: 900, width: 820) == nil)
+    }
+
+    @Test func trackpadZoomStaysAnchoredAndStopsBeforeMomentum() throws {
+        let view = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
+        view.duration = 100
+        var interacting = false
+        view.onInteraction = { interacting = $0 }
+        func scroll(_ phase: NSEvent.Phase, x: CGFloat, dy: CGFloat, command: Bool = true,
+                    momentum: NSEvent.Phase = []) {
+            let handled = view.scroll(at: CGPoint(x: x, y: 20), delta: CGPoint(x: 2, y: dy),
+                                      precise: true, command: command, phase: phase, momentum: momentum)
+            #expect(handled)
+        }
+
+        scroll(.began, x: 60, dy: 0)
+        scroll(.changed, x: 70, dy: 1) // Mostly horizontal, with a little vertical drift.
+        #expect(view.visibleWindow == nil)
+        scroll(.changed, x: 80, dy: 10)
+        let intermediate = try #require(view.visibleWindow)
+        #expect(intermediate.lowerBound > 0 && intermediate.lowerBound < 12.5)
+        for _ in 0..<17 { scroll(.changed, x: 80, dy: 10) }
+        let zoom = try #require(view.visibleWindow)
+        #expect(interacting)
+        #expect(abs(zoom.lowerBound - 12.5) < 1e-8 && abs(zoom.upperBound - 62.5) < 1e-8)
+        scroll(.changed, x: 80, dy: 8, command: false)
+        scroll(.ended, x: 80, dy: 0, command: false)
+        #expect(!interacting)
+        scroll([], x: 80, dy: 50, momentum: .began)
+        scroll([], x: 80, dy: 15, command: false, momentum: .changed)
+        scroll([], x: 80, dy: 0, command: false, momentum: .ended)
+        #expect(view.visibleWindow == zoom && !interacting)
+
+        scroll(.began, x: 110, dy: 0, command: false)
+        let panned = try #require(view.visibleWindow)
+        #expect(panned.lowerBound < zoom.lowerBound)
+        scroll(.ended, x: 110, dy: 0, command: false)
+        scroll([], x: 110, dy: 0, command: false, momentum: .changed)
+        let afterMomentum = try #require(view.visibleWindow)
+        #expect(afterMomentum.lowerBound < panned.lowerBound)
+        scroll([], x: 110, dy: 0, command: false, momentum: .ended)
+        scroll(.began, x: 110, dy: -200)
+        #expect(view.visibleWindow == nil)
+    }
+
+    @Test func zoomedTimelineFollowsOnlyWhenThePlayheadLeavesTheWindow() {
+        let scale = TimelineScale(duration: 100, frameInterval: 0.1, window: 40...50)
+        #expect(scale.following(45, forward: true) == scale.window)
+        #expect(scale.following(50, forward: true) == scale.window)
+        #expect(scale.following(51, forward: true) == 50...60)
+        #expect(scale.following(39, forward: false) == 30...40)
+        #expect(scale.following(10, forward: true) == 9...19)
+        #expect(scale.following(0, forward: false) == 0...10)
+        #expect(scale.following(99.9, forward: true) == 90...100)
+        let full = TimelineScale(duration: 100, frameInterval: 0.1, window: nil)
+        #expect(full.following(50, forward: true) == nil)
+    }
+
+    @Test func zoomButtonRefitsBeforeShowingTheFullVideo() {
+        func target(_ window: ClosedRange<Double>?) -> ClosedRange<Double>? {
+            TimelineScale(duration: 100, frameInterval: 1.0 / 30, window: window)
+                .zoomButtonTarget(start: 40, end: 60)
+        }
+        let fitted = target(nil)
+        #expect(fitted == 37.5...62.5)
+        #expect(target(50...75) == fitted)
+        #expect(target(45...55) == fitted)
+        #expect(target(fitted) == nil)
+    }
+
+    @Test func zoomedTimelineSeeksPansAndResetsWithoutEditingMarkers() throws {
+        let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
+        timeline.duration = 100
+        timeline.visibleWindow = 40...60
+        timeline.start = 45; timeline.endMarker = 55
+        var seek: Double?, editedStart: Double?
+        timeline.onSeek = { seek = $0 }
+        timeline.onStart = { editedStart = $0 }
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, clicks: Int = 1) throws -> NSEvent {
+            let point = timeline.convert(NSPoint(x: x, y: y), to: nil)
+            return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                  windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        var tooltip: TimelineMarker?
+        timeline.onMarkerChange = { tooltip = $0 }
+        timeline.playhead = timeline.start
+        timeline.mouseMoved(with: try mouse(.mouseMoved, 60, 6))
+        #expect(tooltip == .start)
+        timeline.mouseMoved(with: try mouse(.mouseMoved, 60, 26))
+        #expect(tooltip == .playhead)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, 60, 26))
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, 110, -5))
+        timeline.mouseExited(with: try mouse(.leftMouseDragged, 110, -5))
+        #expect(tooltip == .playhead && seek == 50)
+        timeline.mouseUp(with: try mouse(.leftMouseUp, 110, -5))
+        #expect(tooltip == nil)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, 110, 34))
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, 230, 34))
+        timeline.mouseUp(with: try mouse(.leftMouseUp, 230, 34))
+        #expect(timeline.visibleWindow == 80...100)
+        #expect(seek == 50 && editedStart == nil)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, 110, 20, clicks: 2))
+        #expect(timeline.visibleWindow == nil)
+        #expect(seek == 50)
+        timeline.start = 50; timeline.endMarker = 50
+        #expect(timeline.marker(at: NSPoint(x: 98, y: 6)) == .start)
+        #expect(timeline.marker(at: NSPoint(x: 122, y: 6)) == .end)
+        timeline.mouseDown(with: try mouse(.leftMouseDown, 98, 6))
+        #expect(editedStart == nil)
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, 96, 6))
+        #expect(editedStart == 49)
+    }
+
+    @Test func timelineZoomShowsTicksForLongSelections() {
+        let editor = Editor()
+        editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 3000, width: 80, height: 48, fps: 10,
+                                frameTimes: (0..<30000).map { Double($0) / 10 })
+        editor.frameStep = 1
+        editor.setEnd(3000)
+        #expect(editor.sampleTimes.isEmpty)
+        let ticks = editor.sampleTimes(in: 2000...2001)
+        #expect(ticks.count == 11 && ticks.first == 2000 && ticks.last == 2001)
+        #expect(editor.sampleTimes(in: 2000.09...2000.11) == [2000.1])
+    }
+
     @Test func clickingAMarkerGrabsItWithoutChangingTheSelection() throws {
         let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 35))
         timeline.duration = 2
@@ -425,14 +581,27 @@ import LoopsmithCore
             return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
                                                   windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
+        var tooltip: TimelineMarker?
+        timeline.onMarkerChange = { tooltip = $0 }
+        timeline.mouseMoved(with: try mouse(.mouseMoved, at: 60))
+        #expect(tooltip == .start)
+        timeline.mouseMoved(with: try mouse(.mouseMoved, at: 100))
+        #expect(tooltip == nil)
         timeline.mouseDown(with: try mouse(.leftMouseDown, at: 122))
+        #expect(tooltip == .end)
         #expect(editedEnd == nil)
-        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 123))
+        timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 123, y: -30))
+        timeline.mouseExited(with: try mouse(.leftMouseDragged, at: 123, y: -30))
+        #expect(tooltip == .end)
         #expect(editedEnd == 1.21 && editedStart == nil)
+        timeline.mouseUp(with: try mouse(.leftMouseUp, at: 123, y: -30))
+        #expect(tooltip == nil)
         timeline.mouseDown(with: try mouse(.leftMouseDown, at: 67))
         #expect(editedStart == nil)
         timeline.mouseDragged(with: try mouse(.leftMouseDragged, at: 65))
         #expect(editedStart == 0.48 && editedEnd == 1.21)
+        timeline.mouseUp(with: try mouse(.leftMouseUp, at: 65))
+        #expect(tooltip == .start)
         timeline.mouseDown(with: try mouse(.leftMouseDown, at: 100, y: 20))
         #expect(seek == 0.9)
         timeline.duration = 0.0005
@@ -470,6 +639,7 @@ import LoopsmithCore
         editor.setStart(info.rasterTime(2)) // raster 66.667 ms, stored as 67 ms
         editor.setEnd(info.rasterTime(7)) // raster 233.333 ms, stored as 233 ms
         #expect(editor.settings.sourceFrameCount == 5)
+        try await show(editor, editor.start)
         editor.togglePlayback()
         defer { editor.pause() }
         try await eventually("the looper item") { editor.player.currentItem?.forwardPlaybackEndTime.isNumeric == true }
@@ -559,7 +729,8 @@ import LoopsmithCore
         fail(beforePause, message: "Failure from a playback session replaced by Pause")
         editor.pause()
         try await Task.sleep(nanoseconds: 50_000_000)
-        #expect(!editor.playing && editor.error == nil)
+        #expect(!editor.playing)
+        #expect(editor.error == nil, "Pause error \(editor.error ?? "none")")
     }
 
     @Test func failureFromActiveItemSurvivesQueueAdvance() async throws {
@@ -588,6 +759,128 @@ import LoopsmithCore
         try await eventually("a failed playback item and alert") { item.status == .failed && editor.error != nil }
         #expect(editor.error?.hasPrefix("The video cannot be played:") == true)
         #expect(!editor.playing && editor.info != nil)
+    }
+
+    @Test(arguments: [-1.0, 1.0]) func steppingAcrossMarkersAfterLoopingKeepsThePicture(direction: Double) async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        editor.setStart(0.5); editor.setEnd(0.9)
+        let layer = AVPlayerLayer(player: editor.player)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        try await eventually("the first loop picture") { layer.isReadyForDisplay && editor.player.rate > 0 }
+        for _ in 0..<3 {
+            let item = try #require(editor.player.currentItem)
+            try await eventually("the next loop picture") {
+                editor.player.currentItem != nil && editor.player.currentItem !== item && layer.isReadyForDisplay
+            }
+        }
+        editor.pause()
+        try await show(editor, direction < 0 ? editor.start : 0.8)
+        let item = try #require(editor.player.currentItem)
+        let lostFrame = OSAllocatedUnfairLock(initialState: false)
+        let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
+            if !ready { lostFrame.withLock { $0 = true } }
+        }
+        var frames = PlaybackFrames()
+        func waitForPicture(_ seconds: Double) async throws {
+            try await eventually("decoded picture at \(seconds) s") {
+                guard showing(editor, seconds), let time = frames.next(in: editor.player) else { return false }
+                return abs(time - seconds) < VideoInfo.roundingSlack
+            }
+        }
+        try await waitForPicture(direction < 0 ? 0.5 : 0.8)
+        editor.step(direction)
+        try await waitForPicture(direction < 0 ? 0.4 : 0.9)
+        #expect(editor.player.currentItem === item)
+        #expect(!editor.playing && editor.currentFrame == (direction < 0 ? 5 : 10))
+        if direction > 0 {
+            editor.step(1)
+            try await waitForPicture(1.0)
+            #expect(editor.player.currentItem === item)
+        }
+        #expect(!lostFrame.withLock { $0 })
+        let outside = editor.playhead
+        editor.togglePlayback()
+        #expect(editor.playhead == outside)
+        try await eventually("resuming outside the loop") {
+            editor.player.rate > 0 && editor.player.currentTime().seconds >= outside - VideoInfo.roundingSlack
+        }
+        observation.cancel()
+        #expect(!lostFrame.withLock { $0 })
+        try await eventually("wrapping again at End") {
+            editor.player.currentItem !== item && (0.5..<0.9).contains(editor.player.currentTime().seconds)
+        }
+    }
+
+    @Test func repeatedPlayPauseKeepsTheDecodedItemAttached() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        editor.setStart(0.3); editor.setEnd(7.5)
+        let layer = AVPlayerLayer(player: editor.player)
+        try await show(editor, 1)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        try await eventually("video ready") { layer.isReadyForDisplay && editor.player.currentTime().seconds > 1.1 }
+        let lostFrame = OSAllocatedUnfairLock(initialState: false)
+        let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
+            if !ready { lostFrame.withLock { $0 = true } }
+        }
+        let item = try #require(editor.player.currentItem)
+        for _ in 0..<10 {
+            editor.togglePlayback()
+            #expect(!editor.playing && editor.player.currentItem === item)
+            editor.togglePlayback()
+            #expect(editor.playing && editor.player.currentItem === item)
+        }
+        let position = editor.playhead
+        try await eventually("playback after rapid toggles") { editor.playhead > position }
+        editor.pause()
+        try await eventually("the paused frame") { showing(editor, editor.playhead) }
+        #expect(editor.player.currentItem === item)
+        observation.cancel()
+        #expect(!lostFrame.withLock { $0 })
+        let paused = editor.playhead
+        editor.setStart(3)
+        editor.togglePlayback()
+        #expect(editor.playhead == paused)
+        try await eventually("playback before the changed selection") {
+            editor.player.currentItem !== item && editor.player.rate > 0 && editor.playhead < editor.start
+        }
+    }
+
+    @Test(arguments: [0.2, 3.2, 3.4]) func playFromOutsideThenLoopOnlyTheSelection(position: Double) async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 60))
+        editor.setStart(2.8); editor.setEnd(3.2)
+        try await show(editor, position)
+        editor.togglePlayback()
+        defer { editor.pause() }
+        #expect(abs(editor.playhead - position) < VideoInfo.roundingSlack)
+        try await eventually("the frame counter advancing outside the selection") {
+            editor.playhead > position + 0.05 && (position < 2.8 ? editor.playhead < 2.8 : editor.playhead > 3.2)
+        }
+        editor.pause()
+        let paused = editor.playhead
+        #expect(position < 2.8 ? paused < 2.8 : paused > 3.2)
+        try await eventually("paused outside") { showing(editor, paused) }
+        editor.togglePlayback()
+        #expect(editor.playhead == paused)
+        let first = try #require(editor.player.currentItem)
+        let firstEnd = position < 2.8 ? 3.2 : 6.0
+        #expect(abs(first.forwardPlaybackEndTime.seconds - firstEnd) < 1e-5)
+        try await eventually("the end of the first pass") {
+            editor.player.currentItem !== first && (2.8..<3.2).contains(editor.player.currentTime().seconds)
+        }
+        let second = try #require(editor.player.currentItem)
+        #expect(abs(second.forwardPlaybackEndTime.seconds - 3.2) < 1e-5)
+        try await eventually("the selected loop wrapping again") {
+            editor.player.currentItem !== second && (2.8..<3.2).contains(editor.player.currentTime().seconds)
+        }
+        #expect(editor.settings.sourceFrameCount == 4)
     }
 
     @Test func playbackResumesFromInsideTheSelection() async throws {
@@ -619,6 +912,7 @@ import LoopsmithCore
         try await eventually("the player item") { editor.player.currentItem?.status == .readyToPlay }
         // Frames 4 through 6 of the 10 fps clip, spanning [0.3, 0.6) s.
         editor.setStart(0.3); editor.setEnd(0.6)
+        try await show(editor, editor.start)
         editor.togglePlayback()
         // The frames delivered for display, by presentation time, from every item the looper queued. The
         // player's clock may run a moment past End at the wrap; the frame at End must never be shown.
