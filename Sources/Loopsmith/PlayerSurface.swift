@@ -18,7 +18,6 @@ struct PlayerSurface: NSViewRepresentable {
     func updateNSView(_ view: PlayerView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
         view.setOpeningFrame(openingFrame)
-        // The playhead publishes on every frame. Only geometry changes require layout.
         let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         let enabled = context.environment.isEnabled
         let cursorChanged = geometryChanged || view.overlay.enabled != enabled

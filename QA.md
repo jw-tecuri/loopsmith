@@ -25,6 +25,12 @@ macOS 14 is still the declared minimum. The table records a historical build and
 
 Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
 
+## Rechecking performance
+
+Use release builds on the same Mac and OS, with other builds stopped. For export, use the whole `test-media/landscape.mp4` clip at 640 × 360, frame step 2, 100% speed, loop count 0 and no delay. Compare custom GIF (optimized 256 colors, Ordered), Automatic GIF, WebP (lossy, quality 80) and full-color APNG. Also run reverse and palindrome custom GIF. Time at least two runs per case from the start of encoding through the final file write. Compare output files with `cmp` and investigate differences in decoded pictures, order, timing and loop metadata.
+
+For playback, loop 0.5–2.5 seconds of the same clip. After a one-second warmup, sample process CPU over two four-second intervals. Check that the timeline and position advance together while export settings remain idle. Keep window size and visibility consistent between runs. The offscreen benchmark below used a 1120 × 790 editor and measured process CPU time divided by elapsed time.
+
 ## Manual checks
 
 Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate them on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.

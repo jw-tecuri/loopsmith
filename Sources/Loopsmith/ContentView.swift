@@ -130,15 +130,16 @@ struct ContentView: View {
 
         var body: some View {
             if let info = model.info {
+                let current = model.currentFrame, total = model.videoFrameCount
                 let seconds = String(format: "%.2f", model.playhead)
                 let duration = String(format: "%.2f", info.duration)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Text("\(model.currentFrame) / \(model.videoFrameCount) frames")
+                        Text("\(current) / \(total) frames")
                         Text("\(seconds) / \(duration) s").foregroundStyle(.secondary)
                     }
                     // Scale both values together so neither half truncates first.
-                    let frames = "\(model.currentFrame)/\(model.videoFrameCount) f"
+                    let frames = "\(current)/\(total) f"
                     let time = Text("\(seconds)/\(duration) s").foregroundStyle(.secondary)
                     Text("\(frames)  \(time)").minimumScaleFactor(0.7)
                 }

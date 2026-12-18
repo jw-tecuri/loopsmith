@@ -25,6 +25,22 @@ public actor AnimationExporter {
         return min(12, max(1, capacity - 1))
     }
 
+    /// Submit in chronological order even on reverse and palindrome passes.
+    /// Drain the entire sequence before retrying so requests never overlap.
+    private func decodeBatch(_ requests: [Int: CMTime], info: VideoInfo,
+                             generator: AVAssetImageGenerator) async throws -> [Int: CGImage] {
+        var images = [Int: CGImage]()
+        for await result in generator.images(for: requests.values.sorted()) {
+            try Task.checkCancellation()
+            if case let .success(requested, frame, _) = result {
+                images[info.presentationIndex(after: requested.seconds)] = frame
+            }
+        }
+        try Task.checkCancellation()
+        // Discard partial results. The caller retries at the original sample times.
+        return images.count == requests.count ? images : [:]
+    }
+
     private func webpError(_ encoder: OpaquePointer) -> LoopsmithError {
         if LoopsmithWebPOutputLimitExceeded(encoder) != 0 { return .webpSizeLimit }
         return .encoding("WebP: " + String(cString: LoopsmithWebPError(encoder)))
@@ -53,8 +69,7 @@ public actor AnimationExporter {
         let startTime = requestTime(0)
         let startImage = try await generator.image(at: startTime).image
         let firstPicture = info.presentationIndex(after: startTime.seconds)
-        let batchSize = Self.batchSize(bytesPerRow: startImage.bytesPerRow, height: startImage.height)
-        var useBatches = batchSize > 1 && !info.frameTimes.isEmpty
+        var batchSize = info.frameTimes.isEmpty ? 1 : Self.batchSize(bytesPerRow: startImage.bytesPerRow, height: startImage.height)
         var batch = [Int: CGImage]()
         // Multiple requests in the same held picture can fail in AVFoundation's
         // batch decoder. Request it once, then reuse it in the original sample order.
@@ -62,36 +77,27 @@ public actor AnimationExporter {
             try Task.checkCancellation()
             let time = requestTime(order[position])
             if time == startTime { return startImage }
-            if !useBatches {
+            if batchSize == 1 {
                 return try await generator.image(at: time).image
             }
             let picture = info.presentationIndex(after: time.seconds)
             if picture == firstPicture { return startImage }
             if let cached = batch[picture] { return cached }
 
-            batch.removeAll(keepingCapacity: true)
+            // Release the previous batch before allocating the next one.
+            batch.removeAll()
             var requests = [Int: CMTime]()
             for index in order[position...].prefix(batchSize) {
                 let request = requestTime(index)
                 let key = info.presentationIndex(after: request.seconds)
                 if key != firstPicture && requests[key] == nil { requests[key] = request }
             }
-            // Decode in chronological order even on reverse and palindrome passes.
-            for await result in generator.images(for: requests.values.sorted()) {
-                try Task.checkCancellation()
-                switch result {
-                case let .success(requested, frame, _):
-                    batch[info.presentationIndex(after: requested.seconds)] = frame
-                case .failure: useBatches = false
-                }
-            }
-            try Task.checkCancellation()
-            if useBatches, let frame = batch[picture] { return frame }
+            batch = try await decodeBatch(requests, info: info, generator: generator)
+            if let frame = batch[picture] { return frame }
             // A decoder may reject overlapping requests even after grouping by
             // timestamp. Finish this export with individual exact requests. A
             // failure at an individual time still propagates to the caller.
-            useBatches = false
-            batch.removeAll()
+            batchSize = 1
             return try await generator.image(at: time).image
         }
         var palette: IndexedPalette?
@@ -171,7 +177,7 @@ public actor AnimationExporter {
                 }
             }
             if webp != nil { timestamp += Int(delayTicks) }
-            await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(settings.frameCount))
+            await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(order.count))
         }
         batch.removeAll()
         try Task.checkCancellation()
