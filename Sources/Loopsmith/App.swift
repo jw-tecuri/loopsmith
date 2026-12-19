@@ -126,10 +126,9 @@ final class Editor: ObservableObject {
     /// Reset timeline navigation only when a new clip actually replaces the old one.
     var clipID: ObjectIdentifier? { asset.map(ObjectIdentifier.init) }
     private var timeObserver: Any?
-    private var seekID = UUID()
-    /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
-    /// rather than the player's reports on the way there.
-    private var seeking = false
+    /// Keep the requested position until the latest seek completes.
+    private var seekID: UUID?
+    private var seeking: Bool { seekID != nil }
     /// The time the last `seek(_:)` asked the player for. While paused, a report of exactly that time is
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
     /// new item loads) and must not replace the requested time.
@@ -244,7 +243,7 @@ final class Editor: ObservableObject {
     private func playbackFailed(_ detail: String?) {
         if playing { playhead = shownTime }
         playing = false; player.pause()
-        seekID = UUID(); seeking = false; aimedTime = nil
+        seekID = nil; aimedTime = nil
         discardLoop()
         player.removeAllItems()
         observePlaybackSession()
@@ -264,7 +263,7 @@ final class Editor: ObservableObject {
         let afterEnd = playhead >= selectionEnd
         if loopRange == start..<selectionEnd, player.currentItem != nil, looper?.status != .failed,
            playingTail == afterEnd {
-            player.play()
+            if !seeking { player.play() }
         } else {
             loopSelection(resumingAt: playhead)
         }
@@ -282,7 +281,7 @@ final class Editor: ObservableObject {
         // that owner alive and queue the new loop behind the visible picture.
         let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
-        let id = UUID(); seekID = id; seeking = false; aimedTime = nil
+        aimedTime = nil
         if time != nil {
             let item = player.currentItem ?? AVPlayerItem(asset: asset)
             if player.currentItem == nil { player.insert(item, after: nil) }
@@ -322,6 +321,7 @@ final class Editor: ObservableObject {
             }
         }
         guard let time else {
+            seekID = nil
             playhead = start
             player.play()
             return
@@ -329,16 +329,8 @@ final class Editor: ObservableObject {
         let limit = playTail ? info.duration : end
         let resume = info.playbackBoundary(at: time)
         let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
-        seeking = true
         playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-            Task { @MainActor [weak self] in
-                guard let self, self.playing, self.seekID == id else { return }
-                guard finished else { self.pause(); return }
-                self.seeking = false
-                self.player.play()
-            }
-        }
+        seekPlayer(to: target)
     }
     private func discardLoop() {
         openingFrameTask?.cancel()
@@ -376,15 +368,21 @@ final class Editor: ObservableObject {
         } else {
             stopLooping()
         }
-        let id = UUID(); seekID = id; seeking = true
         let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
         playhead = target
         if player.currentItem == nil, let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
-        player.seek(to: aim, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        seekPlayer(to: aim)
+    }
+    /// Play can arrive while a scrub is still decoding. Only the latest seek
+    /// may start playback, whether it reused the loop or prepared a new one.
+    private func seekPlayer(to time: CMTime) {
+        let id = UUID(); seekID = id
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
-                self.seeking = false
-                if finished { self.playhead = target }
+                if !finished && self.playing { self.pause(); return }
+                self.seekID = nil
+                if self.playing { self.player.play() }
             }
         }
     }

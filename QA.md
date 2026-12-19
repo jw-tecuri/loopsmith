@@ -81,6 +81,8 @@ Used a six-second 1080p30 H.264 moving test pattern. Alternated 20 random seeks 
 
 Repeated the window test with a 24-second 1080p60 H.264 pattern with keyframes up to four seconds apart. All 40 seek-and-play cycles landed within one frame and showed no black samples. During rapid scrubbing and repeated Left events, the display skipped some intermediate pictures. At roughly 30 repeats per second the capture showed 34 picture changes for 66 backward steps and 65–66 for 66 forward steps. The counter moved all 66 frames in each direction and the preview returned to the same picture. These checks used simulated AppKit mouse and autorepeat events, with the video region sampled from the window.
 
+After unifying seek completion, one 1080p60 run missed eight of 20 full-clip targets with no black samples. The cause was unresolved. Two further runs logged mouse-down delivery and the time requested by the timeline. All 120 clicks across full and trimmed ranges landed within one frame, playback advanced each time, and the capture showed no black samples. If a click appears lost, compare the mouse location, timeline seek request and playhead at Play before attributing it to decoding.
+
 ## Playback and export performance — 2026-12-19
 
 Used optimized Swift builds on the same Mac. Compared with `b0609f4` using two exports per case at 640 × 360 and 15 fps. On the six-second landscape clip, custom GIF averaged 3.93 s before and 1.35 s after, WebP 3.17 s and 1.71 s, and APNG 2.69 s and 1.41 s. Final files matched byte for byte for these formats, Automatic GIF, reverse and palindrome custom GIF, and custom GIF and WebP from a synthetic 1080p H.264 clip. These timings are local measurements and can vary by source and hardware.

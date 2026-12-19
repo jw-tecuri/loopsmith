@@ -800,9 +800,9 @@ import LoopsmithCore
             let item = try #require(editor.player.currentItem)
             try await eventually("the next loop picture") {
                 editor.player.currentItem != nil && editor.player.currentItem !== item && layer.isReadyForDisplay
+                    && (0.55..<0.9).contains(editor.player.currentTime().seconds)
             }
         }
-        editor.pause()
         try await show(editor, direction < 0 ? editor.start : 0.8)
         let item = try #require(editor.player.currentItem)
         let lostFrame = OSAllocatedUnfairLock(initialState: false)
@@ -863,9 +863,10 @@ import LoopsmithCore
             if !ready { lostFrame.withLock { $0 = true } }
         }
         defer { observation.cancel(); editor.pause() }
-        for time in [2.4, 5.7, 0.3, 4.0, 1.8] {
+        for time in [2.4, 1.2, 5.7, 4.6, 0.3, 4.0, 1.8] {
             editor.seek(time)
             editor.togglePlayback()
+            #expect(editor.playing && editor.player.rate == 0) // The seek completion starts playback.
             try await eventually("advancing from \(time)") {
                 editor.player.rate > 0 && ((time + 0.05)..<(time + 1.25)).contains(editor.player.currentTime().seconds)
             }
