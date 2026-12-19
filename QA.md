@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | HD seek and playback regression. 106 tests passed. Window capture and simulated mouse and key events in an instrumented release build. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Playback and export performance. All 105 automated tests passed. Compared release exports and offscreen playback against the previous version. |
 | 2026-12-18 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Timeline and playback review. All 100 automated tests passed. Release build and signature verification passed. Manual GUI checks pending. |
 | 2027-01-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Automated tests (50 pass). Overlapping clean and incremental app builds completed in sequence. A forced clean failure preserved the signed bundle and cleared the staging folder and lock. |
@@ -39,9 +40,15 @@ Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and
 - `portrait.mp4`: the same stream, tagged with a 90° rotation.
 - `lead-in.mp4`: the same video starting 1.523 s after its audio, so it has an empty edit before the first frame.
 
+For check 20, generate an HD clip with long gaps between keyframes in a temporary directory. For the shorter variant, use 30 fps, six seconds and a GOP of 120 frames.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 24 -c:v libx264 -preset veryfast -crf 20 -g 240 -pix_fmt yuv420p hd60.mp4
+```
+
 Use the frame counter and arrow keys to reach exact positions, then click the green S or red E button to set the corresponding marker. Save test exports in a new disposable folder.
 
-When driving the app by script, the timeline and crop overlay need real mouse events (CGEvent); System Events clicks do not reach them. CGEvents posted with a modifier flag keep that modifier for later events unless the flags are reset.
+When driving the app by script, the timeline and crop overlay need mouse events (CGEvent or in-process AppKit events). System Events clicks do not reach them. CGEvents posted with a modifier flag keep that modifier for later events unless the flags are reset.
 
 | # | Area | Clip | Steps | Expected |
 | --- | --- | --- | --- | --- |
@@ -64,8 +71,15 @@ When driving the app by script, the timeline and crop overlay need real mouse ev
 | 17 | Play outside selection | landscape | Set Start at frame 31 and End at frame 47 in Normal with loop count 0. Play from frame 10, then from frame 60. Pause and resume outside the range each time. | Playback resumes at the displayed frame. From 10 it wraps at End. From 60 it runs to the end of the file. Both then loop the selection with unchanged trim markers. |
 | 18 | Zoom and follow | landscape | Set Start at frame 31 and End at frame 47. Zoom to the selection. Pan with the gray thumb, then click the magnifying glass twice. Pinch or use ⌘ and vertical scrolling to zoom in again. Play or step across a visible edge. | The first click refits the selection and the second shows the whole clip. The view follows the playhead at the same zoom level. Neither marker changes. |
 | 19 | Hover and playback | landscape | Hover over each marker and drag. During playback hover over Pause, a picker and a numeric field for a second each. Switch windows with a tooltip visible. Pause and resume several times, then step across both markers after three loops. | Frame numbers appear immediately and follow the drag. Button and settings help waits a second and disappears on window switch. Buttons show a pointing hand and text fields retain their text cursor. No black flash appears during pauses or steps. |
+| 20 | HD seeking | 1080p H.264 with no black frames | Start with the full clip. Click random timeline positions and immediately press Play. Repeat after trimming, alternating between positions before Start, inside the range and beyond End. Drag back and forth across both markers. Hold each arrow key to repeat. | The picture remains visible. Playback continues from the chosen frame and wraps at the correct boundary. Dragging and stepping pause playback. The final picture and counter agree. |
 
 # Testing history
+
+## HD seeking — 2026-12-19
+
+Used a six-second 1080p30 H.264 moving test pattern. Alternated 20 random seeks and Play clicks on the full clip, then 20 with a trim. ScreenCaptureKit sampled the center of the video in the test window. Before the fix, four queue replacements coincided with seven black samples. Preserving the visible player item until the first wrap eliminated those flashes in the repeated run. Each drag sweep used 210 motion events. For each range, 66 left key presses including repeats moved from frame 91 to 25, and 66 right presses returned to 91. No black samples appeared during dragging or stepping.
+
+Repeated the window test with a 24-second 1080p60 H.264 pattern with keyframes up to four seconds apart. All 40 seek-and-play cycles landed within one frame and showed no black samples. During rapid scrubbing and repeated Left events, the display skipped some intermediate pictures. At roughly 30 repeats per second the capture showed 34 picture changes for 66 backward steps and 65–66 for 66 forward steps. The counter moved all 66 frames in each direction and the preview returned to the same picture. These checks used simulated AppKit mouse and autorepeat events, with the video region sampled from the window.
 
 ## Playback and export performance — 2026-12-19
 

@@ -25,7 +25,9 @@ Build the app (see [Build and verify](#build-and-verify)), then open `dist/Loops
 
 Play (Space) starts at the current frame and runs silently at the original rate. From before Start, playback continues through the selection and loops back to Start at the end of the range. If you start on a hollow End tick or beyond the selection, playback finishes the video once and then loops the selection. A solid End tick belongs to the selection, so playback includes that frame before wrapping. The native player uses AVPlayerLooper to wrap without a seek. Playback cuts follow nearby presentation timestamps when the source clock rounds them. Cuts inside held pictures stay on the raster.
 
-Use Left/Right arrows, the previous/next frame buttons, or the timeline to navigate. While editing a text field, arrows navigate its text. The readout below the playback controls shows the current frame and total frame count (starting at 1), along with the frame’s start time and clip duration. If the source fails during playback, Loopsmith stops and reports the error without losing your trim settings. The animation preview displays the encoded result. The loaded filename appears in the title bar; Open and Export are in the bottom bar.
+Use Left/Right arrows, the previous/next frame buttons, or the timeline to navigate. Dragging the playhead or stepping pauses playback. Hold an arrow key to step repeatedly. During fast scrubbing or backward stepping, the preview may skip intermediate pictures while it catches up to the frame counter. While editing a text field, arrows navigate its text.
+
+The readout below the playback controls shows the current frame and total frame count (starting at 1), along with the frame’s start time and clip duration. If the source fails during playback, Loopsmith stops and reports the error without losing your trim settings. The animation preview displays the encoded result. The loaded filename appears in the title bar; Open and Export are in the bottom bar.
 
 Start and end controls are stacked below the timeline, beside crop and output size controls. The right sidebar scrolls when needed and includes these controls for all three formats:
 

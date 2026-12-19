@@ -723,9 +723,11 @@ import LoopsmithCore
         editor.setStart(0.3); editor.setEnd(1.5)
         let start = editor.start, end = editor.endMarker
         editor.togglePlayback()
-        try await eventually("the active loop item") { editor.player.currentItem != nil }
+        #expect(editor.player.currentItem === original)
+        try await eventually("the first wrap retires the original item") {
+            editor.player.currentItem != nil && editor.player.currentItem !== original
+        }
         let replica = try #require(editor.player.currentItem)
-        #expect(replica !== original)
 
         func fail(_ item: AVPlayerItem, message: String) {
             let error = NSError(domain: "PlaybackTest", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -739,8 +741,8 @@ import LoopsmithCore
         #expect(!editor.playing && editor.player.rate == 0)
         #expect(editor.start == start && editor.endMarker == end && editor.info != nil)
 
+        #expect(editor.player.currentItem == nil)
         editor.error = nil
-        try await show(editor, 0.6)
         editor.togglePlayback()
         try await eventually("playback retry") { editor.player.currentItem != nil && editor.player.rate > 0 }
         let retried = try #require(editor.player.currentItem)
@@ -838,6 +840,44 @@ import LoopsmithCore
         }
     }
 
+    @Test(arguments: [false, true])
+    func jumpingAcrossEndAndPlayingKeepsThePictureUntilTheLoopWraps(afterWrap: Bool) async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        editor.setStart(1); editor.setEnd(4)
+        let layer = AVPlayerLayer(player: editor.player)
+        if afterWrap {
+            let initial = try #require(editor.player.currentItem)
+            try await show(editor, 3.5)
+            editor.togglePlayback()
+            try await eventually("the first loop replica") {
+                editor.player.currentItem != nil && editor.player.currentItem !== initial
+            }
+            editor.pause()
+        }
+        let original = try #require(editor.player.currentItem)
+        try await eventually("the first picture") { layer.isReadyForDisplay }
+        let lostFrame = OSAllocatedUnfairLock(initialState: false)
+        let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
+            if !ready { lostFrame.withLock { $0 = true } }
+        }
+        defer { observation.cancel(); editor.pause() }
+        for time in [2.4, 5.7, 0.3, 4.0, 1.8] {
+            editor.seek(time)
+            editor.togglePlayback()
+            try await eventually("advancing from \(time)") {
+                editor.player.rate > 0 && ((time + 0.05)..<(time + 1.25)).contains(editor.player.currentTime().seconds)
+            }
+            #expect(editor.player.currentItem === original)
+            #expect(abs(original.forwardPlaybackEndTime.seconds - (time >= 4 ? 8 : 4)) < 1e-5)
+        }
+        #expect(!lostFrame.withLock { $0 })
+        try await eventually("wrapping at the restored End") {
+            editor.player.currentItem !== original && (1..<4).contains(editor.player.currentTime().seconds)
+        }
+    }
+
     @Test func repeatedPlayPauseKeepsTheDecodedItemAttached() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -871,7 +911,7 @@ import LoopsmithCore
         editor.togglePlayback()
         #expect(editor.playhead == paused)
         try await eventually("playback before the changed selection") {
-            editor.player.currentItem !== item && editor.player.rate > 0 && editor.playhead < editor.start
+            editor.player.currentItem === item && editor.player.rate > 0 && editor.playhead < editor.start
         }
     }
 
@@ -913,9 +953,12 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder, frameCount: 60))
         editor.setStart(0.5); editor.setEnd(1.5)
         try await show(editor, 0.5)
+        let original = try #require(editor.player.currentItem)
         editor.togglePlayback()
         defer { editor.pause() }
-        try await eventually("a playing loop replica") { editor.player.rate > 0 && editor.player.currentItem != nil }
+        try await eventually("a playing loop replica") {
+            editor.player.rate > 0 && editor.player.currentItem != nil && editor.player.currentItem !== original
+        }
         try await show(editor, 3)
         let item = try #require(editor.player.currentItem)
         editor.togglePlayback()

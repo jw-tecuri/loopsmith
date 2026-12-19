@@ -115,9 +115,10 @@ final class Editor: ObservableObject {
     /// Owns the queued items used during source playback (`loopSelection`).
     private var looper: AVPlayerLooper?
     private var loopRange: Range<Double>?
-    /// The one-off pass from beyond End to the end of the source.
-    private var tail: (item: AVPlayerItem, owner: AVPlayerLooper?)?
-    private var playingTail: Bool { tail != nil && player.currentItem === tail?.item }
+    /// Keep the displayed item and its original owner until the queued loop takes over.
+    private var firstPass: (item: AVPlayerItem, owner: AVPlayerLooper?, isTail: Bool)?
+    private var onFirstPass: Bool { firstPass != nil && player.currentItem === firstPass?.item }
+    private var playingTail: Bool { onFirstPass && firstPass?.isTail == true }
     private var openingFrameTask: Task<Void, Never>?
     @Published private(set) var openingFrame: CGImage?
     private var looperStatus: AnyCancellable?
@@ -126,7 +127,6 @@ final class Editor: ObservableObject {
     var clipID: ObjectIdentifier? { asset.map(ObjectIdentifier.init) }
     private var timeObserver: Any?
     private var seekID = UUID()
-    private var resumeObservation: AnyCancellable?
     /// True while a seek started by `seek(_:)` is pending; the playhead keeps the requested time
     /// rather than the player's reports on the way there.
     private var seeking = false
@@ -200,7 +200,7 @@ final class Editor: ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.seeking else { return }
-                if self.tail != nil && !self.playingTail { self.tail = nil }
+                if self.firstPass != nil && !self.onFirstPass { self.firstPass = nil }
                 let time = self.player.currentTime()
                 guard time.seconds.isFinite, self.playing || time != self.aimedTime else { return }
                 let position = self.playing ? self.shownTime : self.info?.frameStart(at: time.seconds) ?? time.seconds
@@ -271,24 +271,26 @@ final class Editor: ObservableObject {
     }
     /// Only the first pass may start outside the selection. All queued replicas
     /// start at Start and wrap at the exclusive end, without a seek at the seam.
-    private func loopSelection(resumingAt time: Double) {
+    private func loopSelection(resumingAt time: Double?) {
         guard let info, let asset else { return }
         let end = selectionEnd
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
         player.pause()
-        let playTail = time >= end
-        // Releasing the replica's original looper can detach the displayed item,
-        // even after disableLooping(). Keep its owner until the tail finishes.
-        let owner = playingTail ? tail?.owner : looper
+        let playTail = time.map { $0 >= end } ?? false
+        // A disabled looper can detach its current replica on deinit. Keep
+        // that owner alive and queue the new loop behind the visible picture.
+        let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
         let id = UUID(); seekID = id; seeking = false; aimedTime = nil
-        if playTail {
+        if time != nil {
             let item = player.currentItem ?? AVPlayerItem(asset: asset)
             if player.currentItem == nil { player.insert(item, after: nil) }
-            item.forwardPlaybackEndTime = info.time(info.duration)
-            tail = (item, owner)
+            item.forwardPlaybackEndTime = playTail ? info.time(info.duration) : range.end
+            firstPass = (item, owner, playTail)
         } else {
+            // A live trim excluded the displayed picture. Start with a fresh
+            // loop replica so the old frame cannot leak into the new range.
             player.removeAllItems()
         }
         observePlaybackSession()
@@ -319,39 +321,33 @@ final class Editor: ObservableObject {
                 }
             }
         }
-        if time != start {
-            let limit = playTail ? info.duration : end
-            let resume = info.playbackBoundary(at: time)
-            let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
-            seeking = true
-            playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
-            resumeObservation = player.publisher(for: \.currentItem).compactMap { $0 }.first().sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.playing, self.seekID == id else { return }
-                    self.resumeObservation = nil
-                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.playing, self.seekID == id else { return }
-                            guard finished else { self.pause(); return }
-                            self.seeking = false
-                            self.player.play()
-                        }
-                    }
-                }
-            }
-        } else {
+        guard let time else {
             playhead = start
             player.play()
+            return
+        }
+        let limit = playTail ? info.duration : end
+        let resume = info.playbackBoundary(at: time)
+        let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
+        seeking = true
+        playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor [weak self] in
+                guard let self, self.playing, self.seekID == id else { return }
+                guard finished else { self.pause(); return }
+                self.seeking = false
+                self.player.play()
+            }
         }
     }
     private func discardLoop() {
         openingFrameTask?.cancel()
         openingFrameTask = nil
         openingFrame = nil
-        looperStatus = nil; resumeObservation = nil
+        looperStatus = nil
         looper?.disableLooping(); looper = nil
         loopRange = nil
-        tail = nil
+        firstPass = nil
     }
     /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
@@ -366,7 +362,7 @@ final class Editor: ObservableObject {
         guard playing else { return }
         guard selectionEnd > start else { pause(); return }
         let time = seeking ? playhead : player.currentTime().seconds
-        loopSelection(resumingAt: (start..<selectionEnd).contains(time) ? time : start)
+        loopSelection(resumingAt: (start..<selectionEnd).contains(time) ? time : nil)
     }
     func seek(_ seconds: Double) {
         guard let info, seconds.isFinite else { return }
@@ -376,7 +372,6 @@ final class Editor: ObservableObject {
         let target = info.nearestFrameStart(seconds)
         // Keep the decoded item attached when stepping across either marker.
         if looper != nil, player.currentItem != nil, looper?.status != .failed {
-            resumeObservation = nil
             if wasPlaying { observePlaybackSession() }
         } else {
             stopLooping()
