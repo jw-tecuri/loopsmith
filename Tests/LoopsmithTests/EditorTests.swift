@@ -214,6 +214,25 @@ import LoopsmithCore
         try await eventually("the seek to \(seconds) s") { showing(editor, info.nearestFrameStart(seconds)) }
     }
 
+    /// Sample the clock when the rate first becomes positive. Polling later could
+    /// let playback from an earlier, superseded seek run into the expected frame.
+    func expectPlaybackStart(_ editor: Editor, at target: Double) async throws {
+        let player = editor.player
+        let first = OSAllocatedUnfairLock(initialState: Double?.none)
+        let observation = player.publisher(for: \.rate).compactMap { rate -> Double? in
+            guard rate > 0 else { return nil }
+            let clock = player.currentTime().seconds
+            return clock.isFinite ? clock : nil
+        }.first().sink { clock in first.withLock { $0 = clock } }
+        defer { observation.cancel() }
+        editor.togglePlayback()
+        #expect(editor.currentFrame == editor.frameNumber(at: target))
+        #expect(editor.playing && player.rate == 0) // The seek completion starts playback.
+        try await eventually("the clock when playback started") { first.withLock { $0 != nil } }
+        let clock = try #require(first.withLock { $0 })
+        #expect(((target - VideoInfo.roundingSlack)..<(target + 0.1)).contains(clock))
+    }
+
     @Test func positionsLandOnTheNearestFrameAndTheCounterNamesIt() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -899,8 +918,7 @@ import LoopsmithCore
         defer { observation.cancel(); editor.pause() }
         for time in [2.4, 1.2, 5.7, 4.6, 0.3, 4.0, 1.8] {
             editor.seek(time)
-            editor.togglePlayback()
-            #expect(editor.playing && editor.player.rate == 0) // The seek completion starts playback.
+            try await expectPlaybackStart(editor, at: time)
             try await eventually("advancing from \(time)") {
                 editor.player.rate > 0 && ((time + 0.05)..<(time + 1.25)).contains(editor.player.currentTime().seconds)
             }
@@ -938,10 +956,7 @@ import LoopsmithCore
         editor.seek(4 + 1.5 * direction)
         let target = 4 + 2.5 * direction
         editor.seek(target)
-        editor.togglePlayback()
-        try await eventually("playback from the latest target") {
-            editor.player.rate > 0 && ((target + 0.05)..<(target + 0.95)).contains(editor.player.currentTime().seconds)
-        }
+        try await expectPlaybackStart(editor, at: target)
     }
 
     @Test func repeatedPlayPauseKeepsTheDecodedItemAttached() async throws {
@@ -1047,19 +1062,8 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
         editor.setStart(0.3); editor.setEnd(7.5)
         try await show(editor, 3.0)
-        let player = editor.player
-        let first = OSAllocatedUnfairLock(initialState: Double?.none)
-        let observation = player.publisher(for: \.rate).compactMap { rate -> Double? in
-            guard rate > 0 else { return nil }
-            let clock = player.currentTime().seconds
-            return clock.isFinite ? clock : nil
-        }.first().sink { clock in first.withLock { $0 = clock } }
-        defer { observation.cancel(); editor.pause() }
-        editor.togglePlayback()
-        #expect(editor.currentFrame == 31)
-        try await eventually("the loop clock when playback started") { first.withLock { $0 != nil } }
-        let firstClock = try #require(first.withLock { $0 })
-        #expect((3.0 - VideoInfo.roundingSlack..<5.0).contains(firstClock))
+        defer { editor.pause() }
+        try await expectPlaybackStart(editor, at: 3)
     }
 
     @Test func playbackLoopsExactlyTheSelectedFrames() async throws {

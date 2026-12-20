@@ -6,7 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
-| 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Bidirectional seeking and crop steppers. Instrumented release window checks at 1080p60 and at the minimum editor size. |
+| 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Bidirectional seeking and crop steppers. All 108 tests passed three consecutive times. Instrumented release window checks at 1080p60 and at the minimum editor size. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | HD seek and playback regression. 106 tests passed. Window capture and simulated mouse and key events in an instrumented release build. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Playback and export performance. All 105 automated tests passed. Compared release exports and offscreen playback against the previous version. |
 | 2026-12-18 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Timeline and playback review. All 100 automated tests passed. Release build and signature verification passed. Manual GUI checks pending. |
