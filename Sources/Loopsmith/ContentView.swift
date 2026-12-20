@@ -198,7 +198,7 @@ struct ContentView: View {
     }
     var cropControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 60) }.toggleStyle(.button)
                     .accessibilityLabel("Edit Crop")
                     .buttonHelp(model.cropping ? "Show the cropped preview" : "Edit the crop rectangle")
@@ -213,7 +213,7 @@ struct ContentView: View {
                         Text("Restore the crop to the full video frame?")
                     }
             }.frame(height: 22)
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Menu {
                     ForEach(CropAspectPreset.standardPresets, id: \.self) { preset in
                         cropAspectItem(preset)
@@ -244,11 +244,19 @@ struct ContentView: View {
             set: { selected in if selected { model.setCropAspect(preset) } }))
     }
     func cropField(_ label: String, field: CropPixelField) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(.system(size: 12)).frame(width: 12)
-            TextField("Crop \(label)", value: Binding(get: { model.pixelCrop(field) }, set: { if $0 != model.pixelCrop(field) { model.setPixelCrop(field, $0) } }), format: .number.grouping(.never))
-                .frame(width: 54).accessibilityLabel("Crop \(label) in source pixels")
-                .controlHelp("Crop \(label) in source pixels. Editing this value turns on Crop.")
+        let title = "Crop \(label) in source pixels"
+        let help = "\(title). Editing this value turns on Crop."
+        let value = Binding(get: { model.pixelCrop(field) }, set: {
+            if $0 != model.pixelCrop(field) { model.setPixelCrop(field, $0) }
+        })
+        return HStack(spacing: 2) {
+            Text(label).font(.system(size: 12)).frame(width: 11)
+            TextField(title, value: value, format: .number.grouping(.never))
+                .frame(width: 46).accessibilityLabel(title).controlHelp(help)
+            Stepper(title,
+                    onIncrement: model.canStepCrop(field, by: 1) ? { value.wrappedValue += 1 } : nil,
+                    onDecrement: model.canStepCrop(field, by: -1) ? { value.wrappedValue -= 1 } : nil)
+                .labelsHidden().fixedSize().buttonHelp(help)
         }
     }
     // Numeric TextFields also call their setter with the unchanged (displayed) value when focus

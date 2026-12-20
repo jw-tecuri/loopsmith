@@ -99,6 +99,35 @@ import LoopsmithCore
         #expect(editor.height == 48)
     }
 
+    @Test func cropSteppersRespectOffsetsAndLockedDimensions() {
+        let editor = Editor()
+        editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1, width: 80, height: 48, fps: 10, frameTimes: [0])
+        #expect(!editor.canStepCrop(.x, by: 1) && !editor.canStepCrop(.y, by: 1))
+        #expect(!editor.canStepCrop(.x, by: -1) && !editor.canStepCrop(.y, by: -1))
+        editor.setPixelCrop(.width, 1)
+        #expect(!editor.canStepCrop(.width, by: -1))
+        editor.setPixelCrop(.width, 40)
+        editor.setPixelCrop(.height, 30)
+        #expect(editor.canStepCrop(.x, by: 1) && editor.canStepCrop(.y, by: 1))
+        editor.setPixelCrop(.x, 40)
+        editor.setPixelCrop(.y, 18)
+        #expect(!editor.canStepCrop(.width, by: 1) && !editor.canStepCrop(.height, by: 1))
+        editor.setPixelCrop(.x, 0)
+        editor.setCropAspect(.square)
+        #expect(!editor.canStepCrop(.width, by: 1))
+        editor.setPixelCrop(.height, 29)
+        #expect(editor.canStepCrop(.width, by: 1) && editor.canStepCrop(.height, by: 1))
+
+        // At 16:9, 53 and 54 pixels both round to 30 pixels high.
+        editor.setCropAspect(.wide)
+        editor.setPixelCrop(.y, 18)
+        editor.setPixelCrop(.width, 53)
+        #expect(editor.canStepCrop(.width, by: 1))
+        editor.setPixelCrop(.width, 54)
+        #expect(editor.pixelCrop(.width) == 54 && editor.pixelCrop(.height) == 30)
+        #expect(!editor.canStepCrop(.width, by: 1))
+    }
+
     @Test func cropEditsAndModeChangesPreservePlayback() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -138,9 +167,14 @@ import LoopsmithCore
         await editor.importTask?.value
         #expect(editor.info?.url == previous.url && editor.status == summary)
         #expect(editor.clipID == clip)
+        editor.seek(0.5)
+        editor.seek(1)
         editor.load(previous.url)
         await editor.importTask?.value
         #expect(editor.clipID != clip)
+        try await eventually("the reloaded clip starts at its first frame") {
+            editor.currentFrame == 1 && showing(editor, previous.firstFrameTime)
+        }
         #expect(editor.canExport && editor.error == nil)
     }
 
@@ -876,6 +910,37 @@ import LoopsmithCore
         #expect(!lostFrame.withLock { $0 })
         try await eventually("wrapping at the restored End") {
             editor.player.currentItem !== original && (1..<4).contains(editor.player.currentTime().seconds)
+        }
+    }
+
+    @Test(arguments: [-1.0, 1.0])
+    func seekBurstsRespectDirectionChangesAndImmediatePlay(direction: Double) async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        defer { editor.pause() }
+        editor.togglePlayback()
+        try await eventually("a running loop") { editor.player.rate > 0 }
+        try await show(editor, 4)
+        editor.step(direction)
+        let inFlight = try #require(editor.seekID)
+        for _ in 1..<20 { editor.step(direction) }
+        #expect(editor.currentFrame == 41 + 20 * Int(direction))
+        editor.step(-direction)
+        #expect(editor.seekID == inFlight)
+        try await eventually("the reverse step supersedes the pending target") {
+            showing(editor, 4 + 1.9 * direction)
+        }
+        editor.seek(4)
+        editor.seek(4 + 0.5 * direction)
+        editor.seek(4 + direction)
+        try await eventually("the last scrub target") { showing(editor, 4 + direction) }
+        editor.seek(4 + 1.5 * direction)
+        let target = 4 + 2.5 * direction
+        editor.seek(target)
+        editor.togglePlayback()
+        try await eventually("playback from the latest target") {
+            editor.player.rate > 0 && ((target + 0.05)..<(target + 0.95)).contains(editor.player.currentTime().seconds)
         }
     }
 

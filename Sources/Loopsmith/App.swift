@@ -126,10 +126,11 @@ final class Editor: ObservableObject {
     /// Reset timeline navigation only when a new clip actually replaces the old one.
     var clipID: ObjectIdentifier? { asset.map(ObjectIdentifier.init) }
     private var timeObserver: Any?
-    /// Keep the requested position until the latest seek completes.
-    private var seekID: UUID?
+    /// Identifies the single in-flight player seek. New manual targets share it
+    /// until completion, and replacing the queue invalidates it.
+    private(set) var seekID: UUID?
     private var seeking: Bool { seekID != nil }
-    /// The time the last `seek(_:)` asked the player for. While paused, a report of exactly that time is
+    /// Latest manual target in either direction. A paused report of exactly that time is
     /// the player confirming the seek (it can arrive after the completion handler, e.g. right after a
     /// new item loads) and must not replace the requested time.
     private var aimedTime: CMTime?
@@ -243,7 +244,6 @@ final class Editor: ObservableObject {
     private func playbackFailed(_ detail: String?) {
         if playing { playhead = shownTime }
         playing = false; player.pause()
-        seekID = nil; aimedTime = nil
         discardLoop()
         player.removeAllItems()
         observePlaybackSession()
@@ -281,7 +281,6 @@ final class Editor: ObservableObject {
         // that owner alive and queue the new loop behind the visible picture.
         let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
-        aimedTime = nil
         if time != nil {
             let item = player.currentItem ?? AVPlayerItem(asset: asset)
             if player.currentItem == nil { player.insert(item, after: nil) }
@@ -321,7 +320,6 @@ final class Editor: ObservableObject {
             }
         }
         guard let time else {
-            seekID = nil
             playhead = start
             player.play()
             return
@@ -333,6 +331,7 @@ final class Editor: ObservableObject {
         seekPlayer(to: target)
     }
     private func discardLoop() {
+        seekID = nil; aimedTime = nil
         openingFrameTask?.cancel()
         openingFrameTask = nil
         openingFrame = nil
@@ -368,8 +367,12 @@ final class Editor: ObservableObject {
         } else {
             stopLooping()
         }
-        let aim = info.frameTime(target, aim: info.positionAim); aimedTime = aim
+        // Update the counter immediately in either direction. The active seek's
+        // completion picks up the latest target, skipping intermediate requests.
+        let aim = info.frameTime(target, aim: info.positionAim)
+        aimedTime = aim
         playhead = target
+        guard !seeking else { return }
         if player.currentItem == nil, let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
         seekPlayer(to: aim)
     }
@@ -380,9 +383,14 @@ final class Editor: ObservableObject {
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, self.seekID == id else { return }
-                if !finished && self.playing { self.pause(); return }
                 self.seekID = nil
-                if self.playing { self.player.play() }
+                if let latest = self.aimedTime, latest != time {
+                    self.seekPlayer(to: latest)
+                    return
+                }
+                guard self.playing else { return }
+                if finished { self.player.play() }
+                else { self.seek(self.playhead) }
             }
         }
     }
@@ -470,7 +478,9 @@ final class Editor: ObservableObject {
     /// Crop in source pixels, exactly as the export will cut it.
     func pixelCrop(_ field: CropPixelField) -> Int {
         guard let info else { return 0 }
-        let rect = crop.pixelRect(width: info.width, height: info.height)
+        return pixelCrop(field, in: crop.pixelRect(width: info.width, height: info.height))
+    }
+    private func pixelCrop(_ field: CropPixelField, in rect: CGRect) -> Int {
         switch field {
         case .x: return Int(rect.minX)
         case .y: return Int(rect.minY)
@@ -478,11 +488,22 @@ final class Editor: ObservableObject {
         case .height: return Int(rect.height)
         }
     }
+    private func adjustedCrop(_ field: CropPixelField, _ value: Int, info: VideoInfo) -> Crop {
+        crop.settingPixels(field, value: value, sourceWidth: info.width, sourceHeight: info.height,
+                           lockedAspect: keepCropRatio ? cropAspect : nil)
+    }
+    /// Test the next pixel using the same rounding as typed edits. With a locked
+    /// ratio, fitting the largest rectangle can miss a valid one-pixel increment.
+    func canStepCrop(_ field: CropPixelField, by delta: Int) -> Bool {
+        guard let info else { return false }
+        let next = pixelCrop(field) + delta
+        let adjusted = adjustedCrop(field, next, info: info)
+        return pixelCrop(field, in: adjusted.pixelRect(width: info.width, height: info.height)) == next
+    }
     func setPixelCrop(_ field: CropPixelField, _ value: Int) {
         guard let info else { return }
         cropping = true
-        crop = crop.settingPixels(field, value: value, sourceWidth: info.width, sourceHeight: info.height,
-                                  lockedAspect: keepCropRatio ? cropAspect : nil)
+        crop = adjustedCrop(field, value, info: info)
     }
     func resetCrop() {
         crop = Crop()

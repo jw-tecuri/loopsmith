@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Bidirectional seeking and crop steppers. Instrumented release window checks at 1080p60 and at the minimum editor size. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | HD seek and playback regression. 106 tests passed. Window capture and simulated mouse and key events in an instrumented release build. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Playback and export performance. All 105 automated tests passed. Compared release exports and offscreen playback against the previous version. |
 | 2026-12-18 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Timeline and playback review. All 100 automated tests passed. Release build and signature verification passed. Manual GUI checks pending. |
@@ -57,7 +58,7 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 3 | Lead-in | lead-in | Open. Press ← on the first frame. Drag S all the way left. | Opens at 1.52 s, frame 1 of 180, 90 frames · 6.00 s. ← stays on frame 1. The Start tooltip shows 1. |
 | 4 | Frame snapping | landscape | Use Normal, loop count 0, and step 2. Drag S to frame 2 and E to frame 30. Set Start to frame 3, then switch Frame step to 4. Click the E handle without dragging. Drag Start past End. Click between frames, pause mid-frame, then Set Start. Step ← and → a few times. | Start initially shows 2 and End 30. End remains at 30 when Start and Frame step change and when clicking the E handle without a drag. Repeating Normal reports a shorter seam after moving Start to frame 3. Dragging Start past End stops it at End and gives one frame. The playhead moves in whole frames and the frame number matches the picture counter. |
 | 5 | Focus | landscape | Focus crop X, then click the upper and the lower video area. Focus crop W and output width, then click elsewhere without typing. | Every click releases the field, and → then steps a frame. No value changes. |
-| 6 | Crop | landscape | Start playback, turn on Crop and Option-drag a rectangle. Drag it in small steps. Turn Crop off. | Playback continues throughout. W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
+| 6 | Crop | landscape | Start playback, turn on Crop and Option-drag a rectangle. Drag it in small steps. Click both arrows beside each of X, Y, W and H. Check one-pixel steps in Free mode and linked dimensions with a locked ratio. Turn Crop off. | Playback continues throughout. W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
 | 7 | Rotation | portrait | Open. | 540 × 960. |
 | 8 | Validation | landscape | Open the clip, then drag S to 5 s and E toward 2 s. Select the full clip at frame step 1 with Automatic GIF and output width 4096 (on a 16 or 24 GB Mac). | End snaps to Start and the selection has one frame. The larger export needs about 12.66 GB. Export is disabled when the estimate exceeds half of physical RAM. |
 | 9 | Unreadable file | a copy of `landscape.mp4` with every `avc1` replaced by `zzzz` | Open. | Alert "This video's frames cannot be decoded on this Mac…"; the previous clip stays loaded. |
@@ -74,6 +75,12 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 20 | HD seeking | 1080p H.264 with no black frames | Start with the full clip. Click random timeline positions and immediately press Play. Repeat after trimming, alternating between positions before Start, inside the range and beyond End. Drag back and forth across both markers. Hold each arrow key to repeat. | The picture remains visible. Playback continues from the chosen frame and wraps at the correct boundary. Dragging and stepping pause playback. The final picture and counter agree. |
 
 # Testing history
+
+## Bidirectional seeking and crop steppers — 2026-12-20
+
+Ran check 20 on the 24-second HD clip. Simulated 20 seek-and-play cycles each with the full and trimmed timeline. All landed within one frame. ScreenCaptureKit found no black samples in the video region during jumps, dragging or arrow repeats. Both runs moved exactly 60 frames each way. The capture showed 39–40 picture changes going backward and 60 going forward. Fast sweeps showed fewer intermediate pictures with seeks combined in both directions. Check the final frame after release and reverse direction mid-drag to catch stale targets.
+
+At 940 × 480, clicked both arrows for each crop field while playing. Each moved one pixel in Free mode. To check rounding, lock 16:9 on a 1920 × 1080 clip, set W to 53 and Y to 1050. W can step to 54 because both widths round to 30 pixels high. Another increment must stop at 54. Decrementing returns to 53.
 
 ## HD seeking — 2026-12-19
 
