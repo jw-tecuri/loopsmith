@@ -104,9 +104,8 @@ enum PNGRecompression {
         var compressed = [UInt8](repeating: 0, count: Int(compressBound(UInt(raw.count))))
         var sequence: UInt32 = 0
 
-        var transparencyOffset: UInt64?
+        var transparency: Range<UInt64>?
         func writeChunk(_ type: String, _ payload: Data) throws {
-            if type == "tRNS", key != nil { transparencyOffset = try output.offset() }
             var chunk = Data()
             let numbered = type == "fcTL" || type == "fdAT"
             chunk.appendWord(UInt32(payload.count + (numbered ? 4 : 0)))
@@ -120,6 +119,10 @@ enum PNGRecompression {
                 crc32(0, bytes.bindMemory(to: UInt8.self).baseAddress! + 4, UInt32(bytes.count - 4))
             }
             chunk.appendWord(UInt32(checksum))
+            if type == "tRNS", key != nil {
+                let start = try output.offset()
+                transparency = start..<(start + UInt64(chunk.count))
+            }
             try output.write(contentsOf: chunk)
         }
 
@@ -133,9 +136,9 @@ enum PNGRecompression {
         }
 
         var framesWritten = 0
-        var previous: [UInt8]?
+        var previous = [UInt8]()
         var control: Data?
-        var overhead = 0, savings = 0
+        var savings = 0
         try output.write(contentsOf: data.prefix(8))
         try await walk(data) { type, payload in
             switch type {
@@ -147,7 +150,7 @@ enum PNGRecompression {
                 if let delta, let original = control {
                     var frame = original
                     try delta.unfilter(&raw, length: length)
-                    if let previous {
+                    if !previous.isEmpty {
                         let region = delta.changes(raw, from: previous)
                         let area = region.width * region.height
                         func consider(_ transparent: UInt8?) throws {
@@ -169,7 +172,9 @@ enum PNGRecompression {
                             savings += opaqueSize - best.count
                         }
                     }
-                    previous = raw
+                    // Rotate the buffers so the next inflate never copies the previous frame.
+                    if previous.isEmpty { previous = [UInt8](repeating: 0, count: raw.count) }
+                    swap(&previous, &raw)
                     control = frame
                 }
                 if let control { try writeChunk("fcTL", control) }
@@ -177,31 +182,25 @@ enum PNGRecompression {
                 try writeChunk(type, best)
                 framesWritten += 1
                 await progress(framesWritten)
-            case "PLTE":
-                guard delta?.channels == 1, let key else {
-                    try writeChunk(type, payload)
-                    return
-                }
-                try writeChunk(type, payload)
-                var alpha = Data(repeating: 255, count: Int(key))
-                alpha.append(0)
-                try writeChunk("tRNS", alpha)
-                overhead += 12 + alpha.count
             default:
                 try writeChunk(type, payload)
-                if type == "IHDR", delta?.channels == 3, let key {
+                if type == "PLTE", delta?.channels == 1, let key {
+                    var alpha = Data(repeating: 255, count: Int(key))
+                    alpha.append(0)
+                    try writeChunk("tRNS", alpha)
+                } else if type == "IHDR", delta?.channels == 3, let key {
                     try writeChunk("tRNS", Data([0, 0, 0, 0, 0, key]))
-                    overhead += 18
                 }
             }
         }
         // When no frame used the key, close the gap without recompressing the animation.
-        if savings == 0, let transparencyOffset {
-            var offset = transparencyOffset
-            let end = try output.offset() - UInt64(overhead)
+        if savings == 0, let transparency {
+            var offset = transparency.lowerBound
+            let gap = UInt64(transparency.count)
+            let end = try output.offset() - gap
             while offset < end {
                 try Task.checkCancellation()
-                try output.seek(toOffset: offset + UInt64(overhead))
+                try output.seek(toOffset: offset + gap)
                 guard let block = try output.read(upToCount: min(1 << 20, Int(end - offset))),
                       !block.isEmpty else { throw incomplete }
                 try output.seek(toOffset: offset)
@@ -211,7 +210,7 @@ enum PNGRecompression {
             try output.truncate(atOffset: end)
         }
         try output.close()
-        return savings == 0 || savings >= overhead
+        return savings == 0 || savings >= (transparency?.count ?? 0)
     }
 }
 

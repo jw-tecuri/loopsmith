@@ -34,9 +34,10 @@ final class GIFWriter {
         guard let previous else { return best }
         try Task.checkCancellation()
         var left = width, top = height, right = 0, bottom = 0
-        var changed = 0
+        var changed = 0, usesZero = false
         for i in indices.indices where indices[i] != previous[i] {
             changed += 1
+            if indices[i] == 0 { usesZero = true }
             let x = i % width, y = i / width
             left = min(left, x); right = max(right, x)
             top = min(top, y); bottom = max(bottom, y)
@@ -59,8 +60,8 @@ final class GIFWriter {
             }
         }
         if w != width || h != height { try consider(nil) }
-        // Animated custom palettes reserve index zero for unchanged pixels.
-        if changed > 0 && changed < w * h {
+        // Never hide a changed pixel if a caller supplies an unreserved palette.
+        if !usesZero && changed > 0 && changed < w * h {
             let transparent: UInt8 = 0
             for y in 0..<h {
                 let start = (top + y) * width + left

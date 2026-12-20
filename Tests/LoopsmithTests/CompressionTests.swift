@@ -67,7 +67,10 @@ struct CompressionTests {
         sparse[4095] = 4
         var patch = sparse
         patch[2000] = 12
-        let pictures = [first, sparse, sparse, patch, first, first.map { 16 - $0 }]
+        var opaqueZero = first
+        opaqueZero[0] = 0
+        opaqueZero[4095] = 0
+        let pictures = [first, sparse, sparse, patch, first, opaqueZero, first.map { 16 - $0 }]
         let url = folder.appendingPathComponent("delta.gif")
         let writer = try GIFWriter(url: url, width: 64, height: 64, palette: palette, loopCount: 3)
         for pixels in pictures { try writer.add(pixels, delay: 0.1) }
