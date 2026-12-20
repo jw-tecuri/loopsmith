@@ -49,7 +49,7 @@ struct ContentView: View {
                     ProgressView(value: model.progress).frame(width: 90)
                     Text("\(Int(model.progress * 100))%").font(.system(size: 12)).monospacedDigit()
                     Button("Cancel") { model.exportTask?.cancel() }
-                        .buttonHelp("Stops after the current frame. While APNG or Automatic GIF is finishing, the cancel takes effect when ImageIO is done.")
+                        .buttonHelp("Stops between frames. If macOS is finalizing an APNG or Automatic GIF, cancellation waits for that step to finish.")
                 } else {
                     if let url = model.exported {
                         Button("Preview \(model.exportedFormat.rawValue)") { openWindow(id: ExportPreviewWindow.id) }
@@ -352,13 +352,28 @@ struct ContentView: View {
                 case .webp:
                     Toggle("Lossless", isOn: $model.webpLossless)
                         .buttonHelp("Preserve the original colors without lossy compression.")
-                    if !model.webpLossless {
+                    if model.webpLossless {
+                        integerControl("Effort", value: $model.compression.webpEffort, range: ExportSettings.Compression.webpEfforts,
+                                       help: "Lossless compression effort (0–100). Higher values take longer and preserve the same pixels.")
+                    } else {
                         HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
                         Slider(value: $model.webpQuality, in: ExportSettings.webpQualityRange, step: 1).accessibilityLabel("WebP quality")
                             .controlHelp("Higher quality preserves more detail and usually increases file size.")
                     }
                     note(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
+                    integerControl("Method", value: $model.compression.webpMethod, range: ExportSettings.Compression.webpMethods,
+                                   help: "WebP encoding method. 0 is fastest, 4 is standard and 6 can be much slower.")
+                    Toggle("Minimize size", isOn: $model.compression.webpMinimizeSize)
+                        .buttonHelp("Spend more time comparing ways to encode each frame. Disables periodic keyframes.")
+                    if model.compression.webpMethod == 6 || model.compression.webpMinimizeSize {
+                        note("Extra compression can make export much slower.")
+                    }
                 case .apng:
+                    Picker("Compression", selection: $model.compression.pngLevel) {
+                        Text("System").tag(0)
+                        ForEach(ExportSettings.Compression.pngLevels, id: \.self) { level in Text("\(level)").tag(level) }
+                    }
+                    .buttonHelp("System keeps the macOS encoding. Levels 1–9 try lossless recompression. Higher levels take longer.")
                     heading("PALETTE")
                     Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
                         .buttonHelp("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
@@ -378,7 +393,9 @@ struct ContentView: View {
             Picker("Colors", selection: $model.colors) {
                 ForEach(ExportSettings.colorChoices, id: \.self) { Text("\($0)").tag($0) }
             }
-            .buttonHelp("Set the maximum number of colors in the animation’s palette.")
+            .buttonHelp(model.settings.reservesTransparency
+                        ? "Set the palette size. One entry is reserved for transparent pixels in delta frames."
+                        : "Set the maximum number of colors in the animation’s palette.")
             Toggle("Optimize palette", isOn: $model.optimizePalette)
                 .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
             note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")

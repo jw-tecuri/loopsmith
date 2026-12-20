@@ -1,9 +1,10 @@
 import Foundation
 
-/// GIF89a with one explicit global palette and full-canvas, opaque frames.
+/// GIF89a with a shared palette and an opaque first frame.
 final class GIFWriter {
     let handle: FileHandle
     let width: Int, height: Int, bits: Int
+    private var previous: [UInt8]?
     init(url: URL, width: Int, height: Int, palette: [UInt8], loopCount: Int) throws {
         self.width = width; self.height = height
         bits = max(1, Int(ceil(log2(Double(max(2,palette.count/3))))))
@@ -21,13 +22,67 @@ final class GIFWriter {
         }
         try handle.write(contentsOf: header)
     }
+    private struct Frame {
+        let x, y, width, height: Int
+        let transparent: UInt8?
+        let bytes: [UInt8]
+    }
+
+    private func encode(_ indices: [UInt8], minimum: Int) throws -> Frame {
+        var best = Frame(x: 0, y: 0, width: width, height: height, transparent: nil,
+                         bytes: Self.lzw(indices, minimum: minimum))
+        guard let previous else { return best }
+        try Task.checkCancellation()
+        var left = width, top = height, right = 0, bottom = 0
+        var changed = 0
+        for i in indices.indices where indices[i] != previous[i] {
+            changed += 1
+            let x = i % width, y = i / width
+            left = min(left, x); right = max(right, x)
+            top = min(top, y); bottom = max(bottom, y)
+        }
+        // Keep the frame delay even for an identical picture.
+        if left == width { left = 0; top = 0 }
+        let w = right - left + 1, h = bottom - top + 1
+        if changed == width * height { return best }
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(w * h)
+        for y in top...bottom {
+            let start = y * width + left
+            pixels.append(contentsOf: indices[start..<(start + w)])
+        }
+        func consider(_ transparent: UInt8?) throws {
+            try Task.checkCancellation()
+            let bytes = Self.lzw(pixels, minimum: minimum)
+            if bytes.count < best.bytes.count {
+                best = Frame(x: left, y: top, width: w, height: h, transparent: transparent, bytes: bytes)
+            }
+        }
+        if w != width || h != height { try consider(nil) }
+        // Animated custom palettes reserve index zero for unchanged pixels.
+        if changed > 0 && changed < w * h {
+            let transparent: UInt8 = 0
+            for y in 0..<h {
+                let start = (top + y) * width + left
+                for x in 0..<w where indices[start + x] == previous[start + x] {
+                    pixels[y * w + x] = transparent
+                }
+            }
+            try consider(transparent)
+        }
+        return best
+    }
+
     func add(_ indices: [UInt8], delay: Double) throws {
-        var frame = Data([0x21,0xF9,4,4]) // retain previous frame; every frame covers the canvas
-        frame.le16(Int((delay*100).rounded())); frame.append(contentsOf: [0,0,0x2C])
-        frame.le16(0); frame.le16(0); frame.le16(width); frame.le16(height); frame.append(0)
-        let minimum = max(2,bits)
-        frame.append(UInt8(minimum))
-        let encoded = Self.lzw(indices, minimum: minimum)
+        let minimum = max(2, bits)
+        let image = try encode(indices, minimum: minimum)
+        previous = indices
+        var frame = Data([0x21, 0xF9, 4, image.transparent == nil ? 4 : 5]) // retain the composited canvas
+        frame.le16(Int((delay*100).rounded()))
+        frame.append(contentsOf: [image.transparent ?? 0, 0, 0x2C])
+        frame.le16(image.x); frame.le16(image.y); frame.le16(image.width); frame.le16(image.height)
+        frame.append(contentsOf: [0, UInt8(minimum)])
+        let encoded = image.bytes
         frame.reserveCapacity(frame.count + encoded.count + encoded.count / 255 + 2)
         for offset in stride(from: 0, to: encoded.count, by: 255) {
             let end = min(offset+255, encoded.count)

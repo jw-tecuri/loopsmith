@@ -75,8 +75,9 @@ struct PaletteHistogram {
 struct IndexedPalette {
     let rgb: [UInt8]
     let lookup: [UInt8]
-    init(rgb: [UInt8]) {
-        self.rgb = rgb
+    init(rgb: [UInt8], reservingTransparency: Bool = false) {
+        // Keep index zero out of the color search. A leading key also minimizes PNG tRNS.
+        self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
         var table = [UInt8](repeating: 0, count: 32768)
         for key in 0..<32768 {
             let r = ((key >> 10) & 31)*8+4, g = ((key >> 5) & 31)*8+4, b = (key & 31)*8+4
@@ -86,18 +87,23 @@ struct IndexedPalette {
                 let distance = dr*dr + dg*dg + db*db
                 if distance < best { best = distance; index = i }
             }
-            table[key] = UInt8(index)
+            table[key] = UInt8(index + (reservingTransparency ? 1 : 0))
         }
         lookup = table
     }
-    static func fixed(colors: Int) -> IndexedPalette {
+    static func fixed(colors: Int, reservingTransparency: Bool = false) -> IndexedPalette {
         let bits = Int(log2(Double(colors)))
         let rb = (bits+2)/3, gb = (bits+1)/3, bb = bits/3
         var rgb = [UInt8]()
         for r in 0..<(1<<rb) { for g in 0..<(1<<gb) { for b in 0..<(1<<bb) {
             rgb += [UInt8(r*255/max(1,(1<<rb)-1)), UInt8(g*255/max(1,(1<<gb)-1)), UInt8(b*255/max(1,(1<<bb)-1))]
         } } }
-        return IndexedPalette(rgb: rgb)
+        if reservingTransparency {
+            // Omit an intermediate red level, preserving all eight RGB corners.
+            let offset = colors / 2 * 3
+            rgb.removeSubrange(offset..<(offset + 3))
+        }
+        return IndexedPalette(rgb: rgb, reservingTransparency: reservingTransparency)
     }
     func indexedImage(_ rgba: [UInt8], width: Int, height: Int, dither: DitherMethod) throws -> CGImage {
         let pixels = indices(rgba, width: width, dither: dither)

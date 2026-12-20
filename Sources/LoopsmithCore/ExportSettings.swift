@@ -48,11 +48,23 @@ public struct ExportSettings: Sendable {
     public static let speedPercentRange = 12.5...800.0
     public static let colorChoices = [16, 32, 64, 128, 256]
     public static let webpQualityRange = 0.0...100.0
-    /// libwebp reads `quality` as compression effort for lossless; the hidden Quality slider must not
-    /// change lossless output, so lossless uses libwebp's default effort.
-    public static let webpLosslessEffort = 75.0
-    /// The value passed to libwebp as `quality`: the slider for lossy, a fixed effort for lossless.
-    public var webpEncoderQuality: Double { webpLossless ? Self.webpLosslessEffort : webpQuality }
+    public struct Compression: Sendable {
+        public static let pngLevels = 1...9
+        public static let webpMethods = 0...6
+        public static let webpEfforts = 0...100
+        /// Zero keeps the system PNG stream unchanged.
+        public var pngLevel = 6
+        public var webpMinimizeSize = false
+        public var webpMethod = 4
+        public var webpEffort = 75
+        public init() {}
+    }
+    public var compression = Compression()
+    public var reservesTransparency: Bool {
+        usesPalette && frameCount > 1 && (format == .gif || compression.pngLevel > 0)
+    }
+    /// libwebp interprets quality as encoding effort in lossless mode.
+    public var webpEncoderQuality: Double { webpLossless ? Double(compression.webpEffort) : webpQuality }
     /// GIF and ImageIO's APNG encoder use 16-bit delay counts; WebP uses 24-bit millisecond delays.
     private var maximumFrameDelayTicks: Double {
         switch format {
@@ -212,8 +224,18 @@ public struct ExportSettings: Sendable {
         guard frameCount <= Self.maximumFrameCount else {
             return "This export has more than \(Self.maximumFrameCount.formatted()) output frames. Shorten the selection, use a larger frame step, or use the Normal loop type."
         }
-        guard Self.colorChoices.contains(colors) else { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
-        guard webpQuality.isFinite, Self.webpQualityRange.contains(webpQuality) else { return "Set a WebP quality of 0–100." }
+        if usesPalette && !Self.colorChoices.contains(colors) { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
+        if format == .webp {
+            guard Compression.webpMethods.contains(compression.webpMethod) else { return "Set a WebP method of 0–6." }
+            if webpLossless {
+                guard Compression.webpEfforts.contains(compression.webpEffort) else { return "Set WebP effort to 0–100." }
+            } else if !Self.webpQualityRange.contains(webpQuality) {
+                return "Set a WebP quality of 0–100."
+            }
+        }
+        if format == .apng, compression.pngLevel != 0, !Compression.pngLevels.contains(compression.pngLevel) {
+            return "Choose System or a PNG compression level of 1–9."
+        }
         if let timingProblem { return timingProblem }
         guard imageIOMemoryEstimate <= memoryLimit else {
             let needed = ByteCountFormatter.string(fromByteCount: Int64(imageIOMemoryEstimate), countStyle: .memory)

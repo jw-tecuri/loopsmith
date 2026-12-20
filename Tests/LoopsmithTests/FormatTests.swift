@@ -108,9 +108,14 @@ struct FormatTests {
         for format in [OutputFormat.webp, .apng] {
             for loop in [false,true] {
                 let url = folder.appendingPathComponent("\(format)-\(loop).\(format.fileExtension)")
-                let settings = ExportSettings(start: 0.1, end: 0.6, fps: 10, width: 24, height: 40,
+                var settings = ExportSettings(start: 0.1, end: 0.6, fps: 10, width: 24, height: 40,
                                               crop: Crop(), format: format, webpLossless: true,
                                               loopType: .palindrome, loopCount: loop ? 0 : 1)
+                if format == .webp && loop {
+                    settings.compression.webpMethod = 6
+                    settings.compression.webpMinimizeSize = true
+                    settings.compression.webpEffort = 90
+                }
                 let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
                 let original = try await generator.image(at: info.time(settings.start)).image
                 let expected = try rgbaBytes(FrameProcessor.render(original, crop: settings.crop, width: 24, height: 40))

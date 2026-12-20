@@ -13,6 +13,7 @@ public actor AnimationExporter {
     /// Progress reported once every frame is added when ImageIO still has to encode them all
     /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
     public static let finishingProgress = 0.8
+    public static let recompressionProgress = 0.9
     private let webpByteLimit: Int
 
     public init() { webpByteLimit = Int(ProcessInfo.processInfo.physicalMemory / 4) }
@@ -102,6 +103,7 @@ public actor AnimationExporter {
         }
         var palette: IndexedPalette?
         if settings.usesPalette {
+            let reserve = settings.reservesTransparency
             if settings.optimizePalette {
                 var histogram = PaletteHistogram()
                 let samples = min(60, settings.sourceFrameCount)
@@ -117,8 +119,9 @@ public actor AnimationExporter {
                     await progress(0.2*Double(sample+1)/Double(samples))
                 }
                 try Task.checkCancellation()
-                palette = IndexedPalette(rgb: histogram.palette(colors: settings.colors))
-            } else { palette = .fixed(colors: settings.colors) }
+                let rgb = histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
+                palette = IndexedPalette(rgb: rgb, reservingTransparency: reserve)
+            } else { palette = .fixed(colors: settings.colors, reservingTransparency: reserve) }
         }
         let gif: GIFWriter?
         if settings.format == .gif, let palette {
@@ -143,7 +146,8 @@ public actor AnimationExporter {
         var webp: OpaquePointer?
         if settings.format == .webp {
             webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount),
-                                      settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality), webpByteLimit)
+                                      settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality),
+                                      Int32(settings.compression.webpMethod), settings.compression.webpMinimizeSize ? 1 : 0, webpByteLimit)
             guard webp != nil else { throw LoopsmithError.encoding("libwebp could not start the encoder") }
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
@@ -190,6 +194,7 @@ public actor AnimationExporter {
                 throw LoopsmithError.encoding("ImageIO could not finish the APNG")
             }
         }
+        var result = temporary
         let outcome: AnimationExportOutcome
         if let webp {
             var animated: Int32 = 0
@@ -197,10 +202,20 @@ public actor AnimationExporter {
             outcome = animated != 0 ? .asRequested : .stillImage
         } else if png != nil {
             outcome = try Self.verifyPNG(at: temporary, settings: settings)
+            if settings.compression.pngLevel > 0 {
+                result = workspace.appendingPathComponent("compressed.png")
+                await progress(Self.recompressionProgress)
+                try await PNGRecompression.write(from: temporary, to: result, settings: settings) { written in
+                    // Reserve the final step for verification and publication.
+                    let fraction = Double(written) / Double(settings.frameCount + 1)
+                    await progress(Self.recompressionProgress + (1 - Self.recompressionProgress) * fraction)
+                }
+                _ = try Self.verifyPNG(at: result, settings: settings)
+            }
         } else {
             outcome = .asRequested
         }
-        try Self.publish(temporary, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
+        try Self.publish(result, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
         await progress(1)
         return outcome
     }

@@ -188,6 +188,7 @@ final class Editor: ObservableObject {
     @Published var colors = 256
     @Published var optimizePalette = true
     @Published var dither: DitherMethod = .ordered
+    @Published var compression = ExportSettings.Compression()
     @Published var webpLossless = false
     @Published var webpQuality = 80.0
     @Published var reduceAPNGColors = false
@@ -536,11 +537,12 @@ final class Editor: ObservableObject {
     /// Steps down to about 1 fps.
     var maximumFrameStep: Int { max(1, Int((info?.frameRate ?? 30).rounded())) }
     var settings: ExportSettings {
-        let settings = ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
+        var settings = ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
                        format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
+        settings.compression = compression
         return info.map { settings.forVideo($0) } ?? settings
     }
     var sampleTimes: [Double] { sampleTimes(in: nil) }
@@ -692,8 +694,9 @@ final class Editor: ObservableObject {
                 let outcome = try await AnimationExporter().export(info: info, settings: config, to: url) { value in
                     await MainActor.run {
                         self.progress = value
-                        // ImageIO formats encode everything at the end; say so instead of sitting at 80%.
-                        if config.finishesInImageIO && value >= AnimationExporter.finishingProgress && value < 1 {
+                        if config.format == .apng && value >= AnimationExporter.recompressionProgress && value < 1 {
+                            self.exportStatus = "Compressing APNG…"
+                        } else if config.finishesInImageIO && value >= AnimationExporter.finishingProgress && value < 1 {
                             self.exportStatus = "Finishing \(config.format.rawValue)…"
                         }
                     }

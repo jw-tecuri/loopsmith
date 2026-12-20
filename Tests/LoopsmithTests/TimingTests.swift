@@ -386,11 +386,13 @@ struct TimingTests {
                 format: format, webpLossless: true, loopType: .reverse, loopCount: 3, loopDelayMS: 250, speedPercent: 800)
             let recorder = ProgressRecorder()
             try await AnimationExporter().export(info: info, settings: settings, to: url) { await recorder.add($0) }
-            // APNG reports finishingProgress once every frame is added (ImageIO still encodes), then 1.
             let values = await recorder.values
             #expect(values.last == 1)
             if format == .apng {
-                #expect(values.dropLast().max() == AnimationExporter.finishingProgress)
+                #expect(values == values.sorted())
+                #expect(values.contains(AnimationExporter.finishingProgress))
+                #expect(values.contains(AnimationExporter.recompressionProgress))
+                #expect(values.filter { $0 > AnimationExporter.recompressionProgress && $0 < 1 }.count == settings.frameCount)
             }
             if format == .webp {
                 let data = try Data(contentsOf: url)

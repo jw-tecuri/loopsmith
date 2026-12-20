@@ -20,7 +20,7 @@ static void record_encoder_error(LoopsmithWebP *p) {
     const char *message = WebPAnimEncoderGetError(p->encoder);
     snprintf(p->error, sizeof(p->error), "%s", message && *message ? message : "unknown libwebp error");
 }
-LoopsmithWebP *LoopsmithWebPCreate(int width, int height, int loop_count, int lossless, float quality, size_t output_byte_limit) {
+LoopsmithWebP *LoopsmithWebPCreate(int width, int height, int loop_count, int lossless, float quality, int method, int minimize_size, size_t output_byte_limit) {
     LoopsmithWebP *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     WebPAnimEncoderOptions options;
@@ -28,7 +28,8 @@ LoopsmithWebP *LoopsmithWebPCreate(int width, int height, int loop_count, int lo
     options.anim_params.loop_count = loop_count;
     p->config.lossless = lossless;
     p->config.quality = quality;
-    p->config.method = 4;
+    p->config.method = method;
+    options.minimize_size = minimize_size;
     p->width = width; p->height = height;
     p->output_byte_limit = output_byte_limit < MAX_WEBP_FILE_BYTES ? output_byte_limit : MAX_WEBP_FILE_BYTES;
     p->encoder = WebPAnimEncoderNew(width, height, &options);

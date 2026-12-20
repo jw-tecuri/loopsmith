@@ -196,17 +196,17 @@ struct ExportTests {
         #expect(AnimationExporter.batchSize(bytesPerRow: 7680 * 4, height: 4320) == 1)
     }
 
-    @Test(arguments: [0.05, 0.5])
-    func testCancellationPreservesExistingFile(cancelAt: Double) async throws {
+    @Test(arguments: [(OutputFormat.gif, 0.05), (.gif, 0.5), (.apng, 0.94)])
+    func testCancellationPreservesExistingFile(format: OutputFormat, cancelAt: Double) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder))
-        let output = folder.appendingPathComponent("existing.gif")
+        let output = folder.appendingPathComponent("existing.\(format.fileExtension)")
         let original = Data("keep me".utf8)
         try original.write(to: output)
         let task = Task {
             try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
-                width: 40, height: 24, crop: Crop()), to: output) { progress in
+                width: 40, height: 24, crop: Crop(), format: format), to: output) { progress in
                     if progress >= cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 }
         }
