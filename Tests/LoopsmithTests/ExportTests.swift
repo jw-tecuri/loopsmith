@@ -196,7 +196,7 @@ struct ExportTests {
         #expect(AnimationExporter.batchSize(bytesPerRow: 7680 * 4, height: 4320) == 1)
     }
 
-    @Test(arguments: [(OutputFormat.gif, 0.05), (.gif, 0.5), (.apng, 0.94)])
+    @Test(arguments: [(OutputFormat.gif, 0.05), (.gif, 0.5), (.apng, 0.90)])
     func testCancellationPreservesExistingFile(format: OutputFormat, cancelAt: Double) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }

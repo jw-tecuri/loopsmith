@@ -34,6 +34,8 @@ struct CompressionTests {
         settings.format = .apng
         #expect(settings.problem(duration: 1) != nil)
         settings.compression.pngLevel = 0
+        #expect(settings.problem(duration: 1) != nil)
+        settings.compression.pngLevel = 1
         #expect(settings.problem(duration: 1) == nil)
         settings.format = .webp
         settings.webpLossless = true
@@ -87,16 +89,15 @@ struct CompressionTests {
     }
 
     @Test(arguments: [false, true], [false, true])
-    func pngDeltasPreserveSparseAndRepeatedFrames(indexed: Bool, sparse: Bool) async throws {
+    func pngDeltasPreserveSparseAndRepeatedFrames(indexed: Bool, sparse: Bool) throws {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = folder.appendingPathComponent("source.png")
         let result = folder.appendingPathComponent("delta.png")
         let settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
                                       format: .apng, colors: 16, reduceAPNGColors: indexed)
-        let destination = try #require(CGImageDestinationCreateWithURL(source as CFURL, "public.png" as CFString, 4, nil))
-        CGImageDestinationSetProperties(destination, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
-        let palette = IndexedPalette.fixed(colors: 16, reservingTransparency: true)
+        let palette = indexed ? IndexedPalette.fixed(colors: 16, reservingTransparency: true) : nil
+        let writer = try APNGWriter(url: result, settings: settings, palette: palette, allowKey: true)
+        var pictures = [[UInt8]]()
         var state: UInt32 = 123
         var rgba = [UInt8]()
         for _ in 0..<(96 * 64) {
@@ -110,21 +111,18 @@ struct CompressionTests {
                 rgba.replaceSubrange(0..<4, with: [0, 0, 0, 255])
                 rgba.replaceSubrange((rgba.count-4)..<rgba.count, with: [255, 255, 255, 255])
             }
-            let image: CGImage
-            if indexed {
-                image = try palette.indexedImage(rgba, width: 96, height: 64, dither: .none)
-            } else {
-                let provider = try #require(CGDataProvider(data: Data(rgba) as CFData))
-                image = try #require(CGImage(width: 96, height: 64, bitsPerComponent: 8, bitsPerPixel: 32,
-                    bytesPerRow: 384, space: CGColorSpaceCreateDeviceRGB(),
-                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-            }
-            CGImageDestinationAddImage(destination, image, [kCGImagePropertyPNGDictionary: [
-                kCGImagePropertyAPNGDelayTime: 0.1]] as CFDictionary)
+            try writer.add(rgba, milliseconds: 100)
+            if let palette {
+                let indices = palette.indices(rgba, width: 96, dither: settings.dither)
+                var expected = rgba
+                for (i, index) in indices.enumerated() {
+                    let offset = Int(index) * 3
+                    for c in 0..<3 { expected[4*i+c] = palette.rgb[offset+c] }
+                }
+                pictures.append(expected)
+            } else { pictures.append(rgba) }
         }
-        try #require(CGImageDestinationFinalize(destination))
-        try await PNGRecompression.write(from: source, to: result, settings: settings)
+        try writer.finish()
         let data = try Data(contentsOf: result)
         let chunks = try IndexedAPNGTests().chunks(data)
         #expect(chunks.contains { $0.type == "tRNS" } == sparse)
@@ -132,13 +130,43 @@ struct CompressionTests {
         try #require(controls.count == 4)
         #expect(controls[2].payload[7] == 1 && controls[2].payload[11] == 1)
         #expect(controls[3].payload[25] == (sparse ? 1 : 0))
-        let before = try #require(CGImageSourceCreateWithURL(source as CFURL, nil))
         let after = try #require(CGImageSourceCreateWithURL(result as CFURL, nil))
         for i in 0..<4 {
-            let a = try #require(CGImageSourceCreateImageAtIndex(before, i, nil))
-            let b = try #require(CGImageSourceCreateImageAtIndex(after, i, nil))
-            #expect(try rgbaBytes(a) == rgbaBytes(b))
+            let image = try #require(CGImageSourceCreateImageAtIndex(after, i, nil))
+            #expect(try rgbaBytes(image) == pictures[i])
         }
+    }
+
+    @Test func lateRGBKeyCollisionRequiresOpaqueRetry() throws {
+        let folder = try ExportTests().directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 64, height: 64,
+                                      crop: Crop(), format: .apng)
+        var first = [UInt8]()
+        for i in 0..<4096 {
+            first += [128, UInt8(i % 251), UInt8(i / 64), 255]
+        }
+        var sparse = first
+        sparse[0] = 255
+        sparse[sparse.count - 4] = 255
+        var last = sparse
+        // Every possible (0, 0, blue) key now represents an opaque pixel.
+        for blue in 0..<256 {
+            last.replaceSubrange((4*blue)..<(4*blue+4), with: [0, 0, UInt8(blue), 255])
+        }
+        let trial = try APNGWriter(url: folder.appendingPathComponent("trial.png"), settings: settings,
+                                   palette: nil, allowKey: true)
+        try trial.add(first, milliseconds: 100)
+        try trial.add(sparse, milliseconds: 100)
+        #expect(throws: APNGWriter.Retry.self) { try trial.add(last, milliseconds: 100) }
+
+        let url = folder.appendingPathComponent("opaque.png")
+        let writer = try APNGWriter(url: url, settings: settings, palette: nil, allowKey: false)
+        for picture in [first, sparse, last] { try writer.add(picture, milliseconds: 100) }
+        try writer.finish()
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 2, nil))
+        #expect(try rgbaBytes(image) == last)
     }
 
     @Test(arguments: [false, true])
@@ -148,10 +176,10 @@ struct CompressionTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         var settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 80, height: 48, crop: Crop(),
                                       format: .apng, loopCount: 3, loopDelayMS: 150, reduceAPNGColors: indexed)
-        var original = [[UInt8]](), size = 0
-        for level in [0, 1, 6, 9] {
+        var original = [[UInt8]]()
+        for level in ExportSettings.Compression.pngLevels {
             settings.compression.pngLevel = level
-            #expect(settings.reservesTransparency == (indexed && level != 0))
+            #expect(settings.reservesTransparency == indexed)
             let url = folder.appendingPathComponent("level-\(level).png")
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
             let data = try Data(contentsOf: url)
@@ -160,15 +188,11 @@ struct CompressionTests {
             let properties = CGImageSourceCopyProperties(source, nil) as NSDictionary?
             let png = properties?[kCGImagePropertyPNGDictionary] as? NSDictionary
             #expect(png?[kCGImagePropertyAPNGLoopCount] as? Int == 3)
-            if level == 0 { size = data.count }
-            if !indexed { #expect(data.count <= size) }
             for index in 0..<settings.frameCount {
                 let image = try #require(CGImageSourceCreateImageAtIndex(source, index, nil))
                 let rgba = try rgbaBytes(image)
-                // System keeps every visible color. Compare like palettes.
-                let baseline = indexed ? 1 : 0
-                if level == baseline { original.append(rgba) }
-                if level > baseline { #expect(rgba == original[index]) }
+                if level == 1 { original.append(rgba) }
+                else { #expect(rgba == original[index]) }
                 let frame = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as NSDictionary?
                 let timing = frame?[kCGImagePropertyPNGDictionary] as? NSDictionary
                 let delay = try #require(timing?[kCGImagePropertyAPNGUnclampedDelayTime] as? Double)

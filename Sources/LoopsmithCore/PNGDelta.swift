@@ -1,14 +1,13 @@
 import Foundation
 
-/// ImageIO emits opaque, full-canvas RGB or palette frames. Decode PNG filters
-/// directly so palette indices and RGB bytes never pass through color conversion.
+/// RGB or indexed scanlines with one filter byte at the start of each row.
 struct PNGDelta {
     let width: Int
     let height: Int
     let channels: Int
     private var stride: Int { width * channels + 1 }
 
-    private func predictor(_ filter: UInt8, _ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 {
+    func predictor(_ filter: UInt8, _ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 {
         switch filter {
         case 1: return a
         case 2: return b
@@ -19,37 +18,6 @@ struct PNGDelta {
             if pa <= pb && pa <= pc { return a }
             return pb <= pc ? b : c
         default: return 0
-        }
-    }
-
-    /// Retain the filter byte at the start of each row for reuse on cropped rows.
-    func unfilter(_ bytes: inout [UInt8], length: Int) throws {
-        guard length == stride * height else { throw LoopsmithError.encoding("Unexpected PNG scanline size") }
-        for y in 0..<height {
-            let row = y * stride, filter = bytes[row]
-            if filter == 0 { continue }
-            guard filter <= 4 else { throw LoopsmithError.encoding("Unknown PNG filter") }
-            for i in (row + 1)..<(row + stride) {
-                let left = i > row + channels
-                let a = left ? bytes[i - channels] : 0
-                let b = y > 0 ? bytes[i - stride] : 0
-                let c = y > 0 && left ? bytes[i - stride - channels] : 0
-                bytes[i] &+= predictor(filter, a, b, c)
-            }
-        }
-    }
-
-    // PNG transparency applies to the whole animation. For RGB, try the 256
-    // colors (0, 0, blue). If none are free, use only opaque rectangles.
-    func markUsed(_ bytes: [UInt8], used: inout [Bool]) {
-        for y in 0..<height {
-            var i = y * stride + 1
-            for _ in 0..<width {
-                if channels == 1 || (bytes[i] == 0 && bytes[i + 1] == 0) {
-                    used[Int(bytes[i + channels - 1])] = true
-                }
-                i += channels
-            }
         }
     }
 

@@ -694,9 +694,7 @@ final class Editor: ObservableObject {
                 let outcome = try await AnimationExporter().export(info: info, settings: config, to: url) { value in
                     await MainActor.run {
                         self.progress = value
-                        if config.format == .apng && value >= AnimationExporter.recompressionProgress && value < 1 {
-                            self.exportStatus = "Compressing APNG…"
-                        } else if config.finishesInImageIO && value >= AnimationExporter.finishingProgress && value < 1 {
+                        if config.finishesInImageIO && value >= AnimationExporter.finishingProgress && value < 1 {
                             self.exportStatus = "Finishing \(config.format.rawValue)…"
                         }
                     }

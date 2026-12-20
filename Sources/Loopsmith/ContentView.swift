@@ -49,7 +49,7 @@ struct ContentView: View {
                     ProgressView(value: model.progress).frame(width: 90)
                     Text("\(Int(model.progress * 100))%").font(.system(size: 12)).monospacedDigit()
                     Button("Cancel") { model.exportTask?.cancel() }
-                        .buttonHelp("Stops between frames. If macOS is finalizing an APNG or Automatic GIF, cancellation waits for that step to finish.")
+                        .buttonHelp("Stops between frames. If macOS is finalizing an Automatic GIF, cancellation waits for that step to finish.")
                 } else {
                     if let url = model.exported {
                         Button("Preview \(model.exportedFormat.rawValue)") { openWindow(id: ExportPreviewWindow.id) }
@@ -370,10 +370,9 @@ struct ContentView: View {
                     }
                 case .apng:
                     Picker("Compression", selection: $model.compression.pngLevel) {
-                        Text("System").tag(0)
                         ForEach(ExportSettings.Compression.pngLevels, id: \.self) { level in Text("\(level)").tag(level) }
                     }
-                    .buttonHelp("System keeps the macOS encoding. Levels 1–9 try lossless recompression. Higher levels take longer.")
+                    .buttonHelp("Lossless PNG compression (1–9). Higher levels usually take longer and may produce smaller files.")
                     heading("PALETTE")
                     Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
                         .buttonHelp("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")

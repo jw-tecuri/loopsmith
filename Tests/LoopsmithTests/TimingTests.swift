@@ -134,13 +134,14 @@ struct TimingTests {
 
     @Test func validationNamesTheProblemAndLimitsImageIOMemory() throws {
         let gib = 1 << 30
-        // 4,096 × 4,096 × 15,000 APNG frames would make ImageIO hold about 937.5 GiB.
+        // A streaming APNG never holds all 15,000 output frames in ImageIO.
         var large = ExportSettings(start: 0, end: 62.5, fps: 240, width: 4096, height: 4096, crop: Crop(), format: .apng)
-        #expect(Double(large.imageIOMemoryEstimate) / Double(gib) == 937.5)
-        #expect(large.problem(duration: 62.5, memoryLimit: 16 * gib)?.contains("Custom GIF or WebP") == true)
-        #expect(throws: LoopsmithError.self) { try large.validate(duration: 62.5, memoryLimit: 16 * gib) }
+        #expect(large.imageIOMemoryEstimate == 0)
+        try large.validate(duration: 62.5, memoryLimit: 0)
         large.colorMode = .automatic; large.format = .gif
         #expect(large.imageIOMemoryEstimate == 2 * 4096 * 4096 * 4 * 15_000)
+        #expect(large.problem(duration: 62.5, memoryLimit: 16 * gib)?.contains("Custom GIF, APNG or WebP") == true)
+        #expect(throws: LoopsmithError.self) { try large.validate(duration: 62.5, memoryLimit: 16 * gib) }
         // Custom GIF and WebP do not use the ImageIO estimate. WebP checks compressed bytes during export.
         large.colorMode = .custom
         #expect(large.imageIOMemoryEstimate == 0 && large.problem(duration: 62.5, memoryLimit: 16 * gib) == nil)
@@ -390,9 +391,8 @@ struct TimingTests {
             #expect(values.last == 1)
             if format == .apng {
                 #expect(values == values.sorted())
-                #expect(values.contains(AnimationExporter.finishingProgress))
-                #expect(values.contains(AnimationExporter.recompressionProgress))
-                #expect(values.filter { $0 > AnimationExporter.recompressionProgress && $0 < 1 }.count == settings.frameCount)
+                #expect(values.count == settings.frameCount + 1)
+                #expect(values.dropLast().allSatisfy { $0 < 1 })
             }
             if format == .webp {
                 let data = try Data(contentsOf: url)

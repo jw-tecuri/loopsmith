@@ -105,17 +105,6 @@ struct IndexedPalette {
         }
         return IndexedPalette(rgb: rgb, reservingTransparency: reservingTransparency)
     }
-    func indexedImage(_ rgba: [UInt8], width: Int, height: Int, dither: DitherMethod) throws -> CGImage {
-        let pixels = indices(rgba, width: width, dither: dither)
-        let space = rgb.withUnsafeBufferPointer {
-            CGColorSpace(indexedBaseSpace: CGColorSpace(name: CGColorSpace.sRGB)!, last: rgb.count/3-1, colorTable: $0.baseAddress!)
-        }
-        guard let space, let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
-                                  bytesPerRow: width, space: space, bitmapInfo: CGBitmapInfo(rawValue: 0),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { throw LoopsmithError.imageProcessing }
-        return image
-    }
     /// Bayer 8×8 threshold map (fixed in canvas space to avoid temporal shimmer) as signed offsets
     /// of about ±16 levels, centered on zero so Ordered dithering does not shift average brightness.
     static let orderedOffsets: [Int] = bayer.map { (level: Int) -> Int in Int(((Double(level) - 31.5) / 2).rounded()) }

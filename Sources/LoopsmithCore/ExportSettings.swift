@@ -52,7 +52,6 @@ public struct ExportSettings: Sendable {
         public static let pngLevels = 1...9
         public static let webpMethods = 0...6
         public static let webpEfforts = 0...100
-        /// Zero keeps the system PNG stream unchanged.
         public var pngLevel = 6
         public var webpMinimizeSize = false
         public var webpMethod = 4
@@ -61,11 +60,11 @@ public struct ExportSettings: Sendable {
     }
     public var compression = Compression()
     public var reservesTransparency: Bool {
-        usesPalette && frameCount > 1 && (format == .gif || compression.pngLevel > 0)
+        usesPalette && frameCount > 1
     }
     /// libwebp interprets quality as encoding effort in lossless mode.
     public var webpEncoderQuality: Double { webpLossless ? Double(compression.webpEffort) : webpQuality }
-    /// GIF and ImageIO's APNG encoder use 16-bit delay counts; WebP uses 24-bit millisecond delays.
+    /// GIF and APNG use 16-bit delay counts; WebP uses 24-bit millisecond delays.
     private var maximumFrameDelayTicks: Double {
         switch format {
         case .gif, .apng: return Double(UInt16.max)
@@ -115,9 +114,9 @@ public struct ExportSettings: Sendable {
         func side(_ value: Double) -> Int { min(maximumDimension, max(1, Int((value * scale).rounded()))) }
         return (side(width), side(height))
     }
-    /// APNG and Automatic GIF are assembled by ImageIO, which keeps every frame in memory and does all
+    /// Automatic GIF is assembled by ImageIO, which keeps every frame in memory and does all
     /// of its encoding when the file is finalized; that step cannot be interrupted.
-    public var finishesInImageIO: Bool { format == .apng || (format == .gif && colorMode == .automatic) }
+    public var finishesInImageIO: Bool { format == .gif && colorMode == .automatic }
     public var usesPalette: Bool { (format == .gif && colorMode == .custom) || (format == .apng && reduceAPNGColors) }
     /// Requested number of source samples, before reversing or adding a palindrome return path.
     /// May exceed the frame limit; use it for display.
@@ -192,10 +191,10 @@ public struct ExportSettings: Sendable {
     /// More would swap heavily or exhaust memory before the file is written.
     public static var imageIOMemoryLimit: Int { Int(ProcessInfo.processInfo.physicalMemory / 2) }
     /// Bytes ImageIO keeps before it finalizes (`finishesInImageIO`): every output frame uncompressed at
-    /// 4 bytes per pixel, about twice that for Automatic GIF. 0 for formats that encode frame by frame.
+    /// about 8 bytes per pixel for Automatic GIF. 0 for formats that encode frame by frame.
     public var imageIOMemoryEstimate: Int {
         guard finishesInImageIO else { return 0 }
-        return width * height * 4 * frameCount * (format == .gif ? 2 : 1)
+        return width * height * 8 * frameCount
     }
     /// Why these settings cannot be exported, in words the user can act on; nil when they can.
     /// `firstFrameTime`: a Start before the video's first frame would export that frame, frozen, for the lead-in.
@@ -233,14 +232,14 @@ public struct ExportSettings: Sendable {
                 return "Set a WebP quality of 0–100."
             }
         }
-        if format == .apng, compression.pngLevel != 0, !Compression.pngLevels.contains(compression.pngLevel) {
-            return "Choose System or a PNG compression level of 1–9."
+        if format == .apng, !Compression.pngLevels.contains(compression.pngLevel) {
+            return "Choose a PNG compression level of 1–9."
         }
         if let timingProblem { return timingProblem }
         guard imageIOMemoryEstimate <= memoryLimit else {
             let needed = ByteCountFormatter.string(fromByteCount: Int64(imageIOMemoryEstimate), countStyle: .memory)
             let limit = ByteCountFormatter.string(fromByteCount: Int64(memoryLimit), countStyle: .memory)
-            return "\(format == .gif ? "Automatic GIF" : "APNG") keeps every frame in memory until the file is written: about \(needed) here, more than the \(limit) allowed (half of this Mac's memory). Reduce the output size or frame count, or export Custom GIF or WebP, which encode frame by frame."
+            return "Automatic GIF keeps every frame in memory until the file is written: about \(needed) here, more than the \(limit) allowed (half of this Mac's memory). Reduce the output size or frame count, or export Custom GIF, APNG or WebP, which encode frame by frame."
         }
         return nil
     }

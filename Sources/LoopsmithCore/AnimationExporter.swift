@@ -13,7 +13,6 @@ public actor AnimationExporter {
     /// Progress reported once every frame is added when ImageIO still has to encode them all
     /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
     public static let finishingProgress = 0.8
-    public static let recompressionProgress = 0.9
     private let webpByteLimit: Int
 
     public init() { webpByteLimit = Int(ProcessInfo.processInfo.physicalMemory / 4) }
@@ -51,6 +50,19 @@ public actor AnimationExporter {
     @discardableResult
     public func export(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
                        progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
+        do {
+            return try await encode(info: info, settings: requestedSettings, to: url, allowKey: true, progress: progress)
+        } catch APNGWriter.Retry.opaque(let completed) {
+            try Task.checkCancellation()
+            // The first attempt's staging directory has already been removed.
+            return try await encode(info: info, settings: requestedSettings, to: url, allowKey: false) { value in
+                await progress(completed + (1 - completed) * value)
+            }
+        }
+    }
+
+    private func encode(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
+                        allowKey: Bool, progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
         let settings = requestedSettings.forVideo(info)
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
@@ -137,12 +149,9 @@ public actor AnimationExporter {
                 CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: settings.loopCount]] as CFDictionary)
             }
         }
-        var png: CGImageDestination?
-        if settings.format == .apng {
-            guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.png.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding("ImageIO could not create the APNG") }
-            png = destination
-            CGImageDestinationSetProperties(destination, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: settings.loopCount]] as CFDictionary)
-        }
+        let png = settings.format == .apng
+            ? try APNGWriter(url: temporary, settings: settings, palette: palette, allowKey: allowKey)
+            : nil
         var webp: OpaquePointer?
         if settings.format == .webp {
             webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount),
@@ -155,6 +164,7 @@ public actor AnimationExporter {
         let base = settings.usesPalette && settings.optimizePalette ? 0.2 : 0
         let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
         let order = settings.frameIndices
+        let progressSteps = Double(order.count + (png == nil ? 0 : 1)) // verify the PNG before reporting 100%
         for (outputIndex, sourceIndex) in order.enumerated() {
             let frame = try await image(at: outputIndex, in: order)
             try Task.checkCancellation()
@@ -169,10 +179,7 @@ public actor AnimationExporter {
                         kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
                     ]] as CFDictionary)
                 } else if let png {
-                    let output = try palette.map { try $0.indexedImage(rgbaBytes(rendered), width: settings.width, height: settings.height, dither: settings.dither) } ?? rendered
-                    CGImageDestinationAddImage(png, output, [kCGImagePropertyPNGDictionary: [
-                        kCGImagePropertyAPNGDelayTime: delay, kCGImagePropertyAPNGUnclampedDelayTime: delay
-                    ]] as CFDictionary)
+                    try png.add(rgbaBytes(rendered), milliseconds: Int(delayTicks))
                 } else if let webp {
                     let bytes = try rgbaBytes(rendered)
                     guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else {
@@ -181,41 +188,28 @@ public actor AnimationExporter {
                 }
             }
             if webp != nil { timestamp += Int(delayTicks) }
-            await progress(base + (framesDone-base)*Double(outputIndex+1)/Double(order.count))
+            await progress(base + (framesDone-base)*Double(outputIndex+1)/progressSteps)
         }
         batch.removeAll()
         try Task.checkCancellation()
         try gif?.finish()
-        if let destination = automaticGIF ?? png {
+        if let destination = automaticGIF {
             let finished = CGImageDestinationFinalize(destination)
             try Task.checkCancellation()
-            if !finished {
-                if automaticGIF != nil { throw LoopsmithError.incompleteAutomaticGIF }
-                throw LoopsmithError.encoding("ImageIO could not finish the APNG")
-            }
+            guard finished else { throw LoopsmithError.incompleteAutomaticGIF }
         }
-        var result = temporary
         let outcome: AnimationExportOutcome
         if let webp {
             var animated: Int32 = 0
             guard LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path, &animated) != 0 else { throw webpError(webp) }
             outcome = animated != 0 ? .asRequested : .stillImage
-        } else if png != nil {
+        } else if let png {
+            try png.finish()
             outcome = try Self.verifyPNG(at: temporary, settings: settings)
-            if settings.compression.pngLevel > 0 {
-                result = workspace.appendingPathComponent("compressed.png")
-                await progress(Self.recompressionProgress)
-                try await PNGRecompression.write(from: temporary, to: result, settings: settings) { written in
-                    // Reserve the final step for verification and publication.
-                    let fraction = Double(written) / Double(settings.frameCount + 1)
-                    await progress(Self.recompressionProgress + (1 - Self.recompressionProgress) * fraction)
-                }
-                _ = try Self.verifyPNG(at: result, settings: settings)
-            }
         } else {
             outcome = .asRequested
         }
-        try Self.publish(result, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
+        try Self.publish(temporary, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
         await progress(1)
         return outcome
     }
@@ -248,19 +242,19 @@ public actor AnimationExporter {
         guard complete else { throw LoopsmithError.incompleteAutomaticGIF }
     }
 
-    /// Walk chunk boundaries without decoding or copying the compressed frames. ImageIO can
-    /// finalize a single sample as a plain PNG, which has no timing or loop metadata.
+    /// Walk chunk boundaries without decoding or copying the compressed frames. A single
+    /// sample is a plain PNG with no timing or loop metadata.
     static func verifyPNG(at url: URL, settings: ExportSettings) throws -> AnimationExportOutcome {
         let data = try Data(contentsOf: url, options: .alwaysMapped)
-        let error = LoopsmithError.encoding("ImageIO wrote an incomplete PNG")
+        let error = LoopsmithError.encoding("The exported PNG is incomplete")
         guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw error }
         func word(at index: Int) -> Int {
             data[index..<(index + 4)].reduce(0) { ($0 << 8) | Int($1) }
         }
         var offset = 8
-        var animated = false, hasImage = false, frameHasData = false
-        var defaultImageIsFrame = false
-        var frames = 0
+        let animated = settings.frameCount > 1
+        var sawAnimationHeader = false
+        var controls = 0, images = 0, sequence = 0
         while data.count - offset >= 12 {
             try Task.checkCancellation()
             let length = word(at: offset)
@@ -272,25 +266,35 @@ public actor AnimationExporter {
                       word(at: payload + 4) == settings.height else { throw error }
             }
             offset += 12 + length // Length, type, data, and CRC.
+            // The direct writer emits one data chunk per frame, with the first
+            // frame as the default image. Only fcTL and fdAT share a sequence.
+            if type == "fcTL" || type == "fdAT" {
+                guard length >= 4, word(at: payload) == sequence else { throw error }
+                sequence += 1
+            }
             switch type {
             case "acTL":
-                guard !animated, !hasImage, length == 8, word(at: payload) == settings.frameCount else { throw error }
-                animated = true
+                guard animated, !sawAnimationHeader, length == 8,
+                      word(at: payload) == settings.frameCount,
+                      word(at: payload + 4) == settings.loopCount else { throw error }
+                sawAnimationHeader = true
             case "fcTL":
-                guard animated, length == 26, frames == 0 || frameHasData else { throw error }
-                // The first fcTL may follow IDAT when the default image is a separate poster.
-                if frames == 0 { defaultImageIsFrame = !hasImage }
-                frames += 1
-                frameHasData = false
+                guard sawAnimationHeader, length == 26, controls == images else { throw error }
+                let width = word(at: payload + 4), height = word(at: payload + 8)
+                guard width > 0, height > 0,
+                      width + word(at: payload + 12) <= settings.width,
+                      height + word(at: payload + 16) <= settings.height,
+                      images > 0 || (width == settings.width && height == settings.height) else { throw error }
+                controls += 1
             case "IDAT":
-                guard frames == 0 || (frames == 1 && defaultImageIsFrame) else { throw error }
-                if length > 0 { hasImage = true; frameHasData = true }
+                guard images == 0, length > 0, controls == (animated ? 1 : 0) else { throw error }
+                images += 1
             case "fdAT":
-                guard hasImage, frames > (defaultImageIsFrame ? 1 : 0), length >= 4 else { throw error }
-                if length > 4 { frameHasData = true }
+                guard images > 0, controls == images + 1, length > 4 else { throw error }
+                images += 1
             case "IEND":
-                guard length == 0, offset == data.count, hasImage, frameHasData,
-                      (animated ? frames : 1) == settings.frameCount else { throw error }
+                guard length == 0, offset == data.count, images == settings.frameCount,
+                      controls == (animated ? images : 0) else { throw error }
                 return animated ? .asRequested : .stillImage
             default: break
             }

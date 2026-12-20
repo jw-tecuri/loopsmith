@@ -183,8 +183,8 @@ struct FormatTests {
             if format == .apng {
                 let chunks = pngChunkTypes(in: data)
                 #expect(chunks.contains("IDAT"))
-                // If ImageIO retains animation metadata, a one-frame APNG is not a still PNG.
-                #expect(outcome == (chunks.contains("acTL") ? .asRequested : .stillImage))
+                #expect(!chunks.contains("acTL"))
+                #expect(outcome == .stillImage)
             } else {
                 #expect(outcome == .stillImage)
                 #expect(data.dropFirst(8).prefix(4).elementsEqual("WEBP".utf8))
@@ -192,7 +192,7 @@ struct FormatTests {
         }
     }
 
-    @Test func pngVerificationRejectsTruncationAndMissingFrames() async throws {
+    @Test func pngVerificationRejectsMalformedFramesAndTruncation() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
@@ -202,7 +202,19 @@ struct FormatTests {
         settings.end = 0.4
         #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         settings.end = 0.3
+        settings.loopCount += 1
+        #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        settings.loopCount -= 1
         let png = try Data(contentsOf: url)
+        let control = try #require(png.range(of: Data("fcTL".utf8))).upperBound
+        let image = try #require(png.range(of: Data("fdAT".utf8))).upperBound
+        // Break the sequence, shrink the default image, or move it beyond the canvas.
+        for index in [control + 3, image + 3, control + 7, control + 15] {
+            var broken = png
+            broken[index] ^= 1
+            try broken.write(to: url)
+            #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        }
         for prefix in [png.prefix(8), png.prefix(png.count / 2), png.dropLast(12)] {
             try prefix.write(to: url)
             #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
@@ -256,7 +268,7 @@ struct FormatTests {
     }
 
     @Test(arguments: [(OutputFormat.gif, 655.35), (.apng, 65.535)])
-    func imageIOStoresTheLargestAcceptedFrameDelay(format: OutputFormat, limit: Double) async throws {
+    func encoderStoresTheLargestAcceptedFrameDelay(format: OutputFormat, limit: Double) async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let seconds = limit - 1
@@ -689,7 +701,7 @@ struct FormatTests {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(helper.fixture(in: folder))
-        // Cancel after ImageIO has started writing, too: its scratch files must not be left behind.
+        // Check that cancelling after writing begins also removes staged files.
         for (format, cancelAt) in [(OutputFormat.webp, 0.0), (.apng, 0.0), (.apng, 0.5), (.gif, 0.5)] {
             let url = folder.appendingPathComponent("keep.\(format.fileExtension)")
             let original = Data("keep me".utf8); try original.write(to: url)
