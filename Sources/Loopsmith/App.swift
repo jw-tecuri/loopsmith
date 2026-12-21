@@ -187,11 +187,12 @@ final class Editor: ObservableObject {
     @Published var format = ExportSettings.defaultFormat
     @Published var colors = ExportSettings.defaultColors
     @Published var optimizePalette = true
+    @Published var optimizeGrayscalePalette = false
     @Published var grayscale = false
     @Published var dither = ExportSettings.defaultDither
     @Published var compression = ExportSettings.Compression()
     @Published var webpLossless = false
-    @Published var webpQuality = 80.0
+    @Published var webpQuality = ExportSettings.defaultWebPQuality
     @Published var reduceAPNGColors = false
     var exportTask: Task<Void, Never>?
     private(set) var importTask: Task<Void, Never>?
@@ -553,6 +554,7 @@ final class Editor: ObservableObject {
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         settings.compression = compression
+        settings.optimizeGrayscalePalette = optimizeGrayscalePalette
         return info.map { settings.forVideo($0) } ?? settings
     }
     var sampleTimes: [Double] { sampleTimes(in: nil) }

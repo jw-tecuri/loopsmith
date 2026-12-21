@@ -65,6 +65,76 @@ struct FormatTests {
         }
     }
 
+    @Test func optimizedGrayShadesMinimizeInterpolationError() {
+        // With just one interior shade we can check every possible palette directly.
+        var histogram = GrayscaleHistogram()
+        let samples = Array(repeating: UInt8(37), count: 500) + Array(repeating: UInt8(182), count: 80)
+        histogram.add(samples.flatMap { [$0, $0, $0, 255] })
+        let tones = samples.map(Int.init) + Array(0...255)
+        func error(_ shade: Int) -> Int {
+            tones.reduce(0) { sum, x in
+                sum + (x <= shade ? x * (shade - x) : (x - shade) * (255 - x))
+            }
+        }
+        let shades = histogram.shades(count: 3)
+        #expect(error(shades[1]) == (1..<255).map(error).min())
+    }
+
+    @Test func optimizedGrayPalettesFavorSampledTonesAndPreserveEndpoints() {
+        var histogram = GrayscaleHistogram()
+        let dark = (16...47).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
+        for _ in 0..<1000 { histogram.add(dark) }
+        let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
+        for colors in ExportSettings.colorChoices where colors < 256 {
+            for reserve in [false, true] {
+                let palette = IndexedPalette(grayscale: histogram, colors: colors, reservingTransparency: reserve)
+                let start = reserve ? 1 : 0
+                let shades = (start..<colors).map { palette.rgb[$0 * 3] }
+                #expect(shades.first == 0 && shades.last == 255)
+                #expect(shades == Set(shades).sorted())
+                #expect(shades.filter { (16...47).contains($0) }.count > colors / 8)
+                for dither in DitherMethod.allCases {
+                    let indices = palette.indices(ramp, width: 256, dither: dither)
+                    #expect(indices.allSatisfy { (start..<colors).contains(Int($0)) })
+                    if dither == .none || dither == .ordered {
+                        for (i, shade) in shades.enumerated() {
+                            #expect(Int(indices[Int(shade)]) == i + start)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func gifAndAPNGShareTheOptimizedGrayscalePalette() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        var settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 40, height: 24, crop: Crop(),
+                                      colors: 16, grayscale: true, reduceAPNGColors: true)
+        settings.optimizeGrayscalePalette = true
+        var palettes = [[UInt8]]()
+        for format in [OutputFormat.gif, .apng] {
+            settings.format = format
+            let url = folder.appendingPathComponent("gray.\(format.fileExtension)")
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+            let data = try Data(contentsOf: url)
+            if format == .gif {
+                palettes.append(Array(data.dropFirst(13).prefix(48)))
+            } else {
+                let chunks = try pngChunks(data)
+                let palette = try #require(chunks.first { $0.type == "PLTE" })
+                palettes.append(Array(palette.payload))
+            }
+        }
+        try #require(palettes[0].count == settings.colors * 3)
+        #expect(palettes[0] == palettes[1])
+        #expect(palettes[0] != IndexedPalette.grayscale(colors: 16, reservingTransparency: true).rgb)
+        for i in stride(from: 0, to: palettes[0].count, by: 3) {
+            #expect(Set(palettes[0][i..<(i + 3)]).count == 1)
+        }
+    }
+
     @Test func grayscaleExportsAreNeutralAcrossEncoders() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

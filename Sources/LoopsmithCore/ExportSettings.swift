@@ -51,6 +51,7 @@ public struct ExportSettings: Sendable {
     public static let defaultLoopType: LoopType = .normal
     public static let defaultDither: DitherMethod = .ordered
     public static let colorChoices = [16, 32, 64, 128, 256]
+    public static let defaultWebPQuality = 80.0
     public static let webpQualityRange = 0.0...100.0
     public struct Compression: Sendable {
         public static let pngLevels = 1...9
@@ -96,6 +97,11 @@ public struct ExportSettings: Sendable {
     public var colors: Int
     public var grayscale: Bool
     public var optimizePalette: Bool
+    public var optimizeGrayscalePalette = false
+    public var canOptimizeGrayscalePalette: Bool { usesPalette && grayscale && colors < 256 }
+    public var usesOptimizedPalette: Bool {
+        grayscale ? canOptimizeGrayscalePalette && optimizeGrayscalePalette : usesPalette && optimizePalette
+    }
     public var dither: DitherMethod
     public var webpLossless: Bool
     public var webpQuality: Double
@@ -103,7 +109,7 @@ public struct ExportSettings: Sendable {
     private var clipSourceFrameCount: Double?
     public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
                 format: OutputFormat = ExportSettings.defaultFormat, colors: Int = ExportSettings.defaultColors, grayscale: Bool = false, optimizePalette: Bool = true,
-                dither: DitherMethod = ExportSettings.defaultDither, webpLossless: Bool = false, webpQuality: Double = 80,
+                dither: DitherMethod = ExportSettings.defaultDither, webpLossless: Bool = false, webpQuality: Double = ExportSettings.defaultWebPQuality,
                 colorMode: GIFColorMode = .custom, loopType: LoopType = ExportSettings.defaultLoopType, loopCount: Int = 0,
                 loopDelayMS: Int = 0, speedPercent: Double = 100, reduceAPNGColors: Bool = false) {
         self.start = start; self.end = end; self.fps = fps; self.width = width

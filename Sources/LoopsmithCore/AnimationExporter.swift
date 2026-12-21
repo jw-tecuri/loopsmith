@@ -117,26 +117,37 @@ public actor AnimationExporter {
         var paletteProgress = 0.0
         if settings.usesPalette {
             let reserve = settings.reservesTransparency
-            if settings.grayscale {
-                palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
-            } else if settings.optimizePalette {
+            func samplePalette(_ add: ([UInt8]) -> Void) async throws {
                 paletteProgress = 0.2
-                var histogram = PaletteHistogram()
                 let samples = min(60, settings.sourceFrameCount)
-                let scale = min(1, 160.0/Double(max(settings.width,settings.height)))
+                let scale = min(1, 160.0 / Double(max(settings.width, settings.height)))
+                let width = max(1, Int(Double(settings.width) * scale))
+                let height = max(1, Int(Double(settings.height) * scale))
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
                 for sample in indices.indices {
                     let frame = try await image(at: sample, in: indices)
                     try autoreleasepool {
-                        let small = try FrameProcessor.render(frame, crop: settings.crop,
-                            width: max(1,Int(Double(settings.width)*scale)), height: max(1,Int(Double(settings.height)*scale)))
-                        histogram.add(try rgbaBytes(small))
+                        let small = try FrameProcessor.render(frame, crop: settings.crop, width: width,
+                                                              height: height, grayscale: settings.grayscale)
+                        add(try rgbaBytes(small))
                     }
                     await progress(paletteProgress * Double(sample + 1) / Double(samples))
                 }
                 try Task.checkCancellation()
-                let rgb = histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
-                palette = IndexedPalette(rgb: rgb, reservingTransparency: reserve)
+            }
+            if settings.usesOptimizedPalette {
+                if settings.grayscale {
+                    var histogram = GrayscaleHistogram()
+                    try await samplePalette { histogram.add($0) }
+                    palette = IndexedPalette(grayscale: histogram, colors: settings.colors, reservingTransparency: reserve)
+                } else {
+                    var histogram = PaletteHistogram()
+                    try await samplePalette { histogram.add($0) }
+                    let rgb = histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
+                    palette = IndexedPalette(rgb: rgb, reservingTransparency: reserve)
+                }
+            } else if settings.grayscale {
+                palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
             } else { palette = .fixed(colors: settings.colors, reservingTransparency: reserve) }
         }
         let gif: GIFWriter?

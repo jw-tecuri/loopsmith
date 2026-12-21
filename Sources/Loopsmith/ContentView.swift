@@ -366,10 +366,10 @@ struct ContentView: View {
                     Toggle("Lossless", isOn: $model.webpLossless)
                         .buttonHelp("Preserve the rendered pixels without lossy compression.")
                     if model.webpLossless {
-                        webpSlider("Effort", value: $model.compression.webpEffort,
+                        webpSlider("Effort", value: $model.compression.webpEffort, defaultValue: ExportSettings.Compression().webpEffort,
                                    help: "Higher effort can reduce file size but takes longer. All settings preserve the same pixels.")
                     } else {
-                        webpSlider("Quality", value: $model.webpQuality,
+                        webpSlider("Quality", value: $model.webpQuality, defaultValue: ExportSettings.defaultWebPQuality,
                                    help: "Higher quality preserves more detail and usually increases file size.")
                     }
                     Picker("Method", selection: $model.compression.webpMethod) {
@@ -409,27 +409,58 @@ struct ContentView: View {
         }.disabled(model.info == nil)
     }
 
+    // SwiftUI lays out the alignment rect. AppKit measures the thumb from the full frame.
+    private static let webpThumbInset: CGFloat = {
+        let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        slider.numberOfTickMarks = 2
+        guard let cell = slider.cell as? NSSliderCell else { return 0 }
+        return cell.knobRect(flipped: slider.isFlipped).width / 2 - slider.alignmentRectInsets.left
+    }()
+
+    static func webpTickPosition(value: Double, width: CGFloat) -> CGFloat {
+        let range = ExportSettings.webpQualityRange
+        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return webpThumbInset + (width - 2 * webpThumbInset) * fraction
+    }
+
     @ViewBuilder
-    private func webpSlider(_ label: String, value: Binding<Double>, help: String) -> some View {
+    private func webpSlider(_ label: String, value: Binding<Double>, defaultValue: Double, help: String) -> some View {
         HStack { Text(label); Spacer(); Text("\(Int(value.wrappedValue))").monospacedDigit() }
         Slider(value: value, in: ExportSettings.webpQualityRange, step: 1)
+            .overlay(alignment: .bottom) {
+                GeometryReader { track in
+                    Capsule().fill(.secondary).frame(width: 2, height: 6)
+                        .position(x: Self.webpTickPosition(value: defaultValue, width: track.size.width), y: 7)
+                }
+                .frame(height: 6)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             .accessibilityLabel("WebP \(label.lowercased())")
-            .controlHelp(help)
+            .accessibilityHint("Default: \(Int(defaultValue))")
+            .controlHelp("\(help) The tick marks the default of \(Int(defaultValue)).")
         note(help)
     }
 
     var paletteControls: some View {
-        Group {
+        let settings = model.settings
+        return Group {
             Picker(model.grayscale ? "Shades" : "Colors", selection: $model.colors) {
                 ForEach(ExportSettings.colorChoices, id: \.self) {
                     pickerOption($0, defaultValue: ExportSettings.defaultColors, title: String($0))
                 }
             }
-            .buttonHelp(model.settings.reservesTransparency
+            .buttonHelp(settings.reservesTransparency
                         ? "Set the palette size. One entry is reserved for transparent pixels in delta frames."
                         : "Set the maximum number of colors in the animation’s palette.")
             if model.grayscale {
-                note("Evenly spaced shades from black to white. Animations reserve one entry for transparency.")
+                if settings.canOptimizeGrayscalePalette {
+                    Toggle("Optimize palette", isOn: $model.optimizeGrayscalePalette)
+                        .buttonHelp("Choose shades from the cropped selection. This can reduce grain but may increase file size and export time.")
+                }
+                note(settings.usesOptimizedPalette
+                     ? "All frames share shades chosen for this clip, including black and white."
+                     : "Evenly spaced shades from black to white. Animations reserve one entry for transparency.")
             } else {
                 Toggle("Optimize palette", isOn: $model.optimizePalette)
                     .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")

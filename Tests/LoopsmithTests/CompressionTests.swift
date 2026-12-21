@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ImageIO
 import Testing
@@ -5,6 +6,49 @@ import Testing
 @testable import Loopsmith
 
 struct CompressionTests {
+    @MainActor @Test func webpDefaultTicksMatchNativeThumbCenters() throws {
+        let range = ExportSettings.webpQualityRange
+        let slider = NSSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
+        slider.numberOfTickMarks = Int(range.upperBound - range.lowerBound) + 1
+        slider.allowsTickMarkValuesOnly = true
+        let cell = try #require(slider.cell as? NSSliderCell)
+        for width: CGFloat in [193, 208] {
+            slider.frame = slider.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: width, height: 20))
+            for value in [ExportSettings.defaultWebPQuality, ExportSettings.Compression().webpEffort] {
+                slider.doubleValue = value
+                let center = cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
+                let tick = ContentView.webpTickPosition(value: value, width: width)
+                #expect(abs(center - tick) <= 0.5)
+            }
+        }
+    }
+
+    @MainActor @Test func grayscaleOptimizationIsIndependentAndOnlyActiveBelow256Shades() {
+        let model = Editor()
+        model.colors = 32
+        #expect(model.settings.usesOptimizedPalette)
+        model.grayscale = true
+        #expect(model.settings.canOptimizeGrayscalePalette && !model.settings.usesOptimizedPalette)
+        model.optimizeGrayscalePalette = true
+        #expect(model.settings.usesOptimizedPalette)
+        model.colors = 256
+        #expect(!model.settings.canOptimizeGrayscalePalette && !model.settings.usesOptimizedPalette)
+        model.colors = 32
+        model.colorMode = .automatic
+        #expect(!model.settings.usesOptimizedPalette)
+        model.format = .webp
+        #expect(!model.settings.usesOptimizedPalette)
+        model.format = .apng
+        #expect(!model.settings.usesOptimizedPalette)
+        model.reduceAPNGColors = true
+        #expect(model.settings.usesOptimizedPalette)
+        model.grayscale = false
+        model.optimizePalette = false
+        #expect(!model.settings.usesOptimizedPalette)
+        model.grayscale = true
+        #expect(model.settings.usesOptimizedPalette)
+    }
+
     @MainActor @Test func webpModesKeepSeparateSlidersAndMinimizeChoicesButShareMethod() {
         let model = Editor()
         let defaults = model.settings.compression

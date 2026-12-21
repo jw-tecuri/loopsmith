@@ -121,6 +121,54 @@ struct PaletteHistogram {
     }
 }
 
+/// A full 8-bit histogram of rendered grayscale samples.
+struct GrayscaleHistogram {
+    // Give unseen tones a small weight so spare shades cover unsampled parts of the clip.
+    private var counts = [Int](repeating: 1, count: 256)
+
+    mutating func add(_ rgba: [UInt8]) {
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            counts[Int(rgba[i])] += 1
+        }
+    }
+
+    /// Choose increasing shades including black and white. For a tone x dithered
+    /// between a and b, the expected squared error is (x - a) * (b - x).
+    func shades(count: Int) -> [Int] {
+        // Extending the upper endpoint by one adds (x - a) per sample in the interval.
+        var cost = [[Int]](repeating: [Int](repeating: 0, count: 256), count: 256)
+        for a in 0..<255 {
+            var slope = 0
+            for b in (a + 1)...255 {
+                cost[b][a] = cost[b - 1][a] + slope
+                slope += counts[b] * (b - a)
+            }
+        }
+
+        // Best error ending at b after adding each shade. Leave room for the rest.
+        var previous = cost.map { $0[0] }
+        var parent = [[Int]](repeating: [Int](repeating: 0, count: 256), count: count)
+        for index in 2..<count {
+            var next = [Int](repeating: Int.max, count: 256)
+            for b in index...(256 - count + index) {
+                for a in (index - 1)..<b {
+                    let error = previous[a] + cost[b][a]
+                    if error < next[b] {
+                        next[b] = error
+                        parent[index][b] = a
+                    }
+                }
+            }
+            previous = next
+        }
+        var result = [Int](repeating: 255, count: count)
+        for index in (1..<count).reversed() {
+            result[index - 1] = parent[index][result[index]]
+        }
+        return result
+    }
+}
+
 /// Owned by one export, which maps its frames sequentially.
 final class IndexedPalette {
     let rgb: [UInt8]
@@ -141,6 +189,21 @@ final class IndexedPalette {
 
     static func grayscale(colors: Int, reservingTransparency reserve: Bool) -> IndexedPalette {
         IndexedPalette(grayLevels: colors - (reserve ? 1 : 0), reserve: reserve)
+    }
+
+    init(grayscale histogram: GrayscaleHistogram, colors: Int, reservingTransparency reserve: Bool) {
+        let offset = reserve ? 1 : 0
+        grayLevels = colors - offset
+        let shades = histogram.shades(count: grayLevels)
+        rgb = (reserve ? [0, 0, 0] : []) + shades.flatMap { [UInt8](repeating: UInt8($0), count: 3) }
+        // Each midpoint separates the input tones nearest to its two neighboring shades.
+        var index = 0
+        lookup = (0..<256).map { value in
+            if index + 1 < shades.count && 2 * value > shades[index] + shades[index + 1] {
+                index += 1
+            }
+            return UInt8(index + offset)
+        }
     }
 
     init(rgb: [UInt8], reservingTransparency: Bool = false) {
