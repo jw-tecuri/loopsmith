@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Weighted K-means refinement. 128 tests passed. Compared release exports with the five-iteration prototype. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Selection readout, locked crops, grayscale and palette-aware dithering. 125 tests passed. No manual GUI pass. |
 | 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Compression controls. All 112 tests passed. Checked sidebar layout and compared release exports. |
 | 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Bidirectional seeking and crop steppers. All 108 tests passed three consecutive times. Instrumented release window checks at 1080p60 and at the minimum editor size. |
@@ -33,7 +34,7 @@ APNG checks cover all nine compression levels, sparse and repeated frames, RGB a
 
 Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
 
-Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
+Optimized palette tests cover pixel weighting, the five-iteration cap, rounding and adjacent bins that fit without merging. Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
 
 ## Rechecking performance
 
@@ -85,6 +86,14 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 22 | Grayscale | landscape | Enable Grayscale and export each format, including both GIF modes and APNG with and without Reduce colors. | The source preview stays in color. Export Preview shows shades of gray. Custom palettes show Shades and dithering. |
 
 # Testing history
+
+## Optimized RGB palettes — 2026-12-21
+
+Compared median cut alone with 1, 2, 3, 5 and 10 weighted K-means iterations in an isolated release build based on `e944ebe`. Ran two passes in opposite iteration order at each palette size for custom GIF and indexed APNG with Ordered dithering (480 exports). The inputs were a moving box on a grid, two related test patterns and a textured pan, each rendered at 640 × 360 for 45 frames. All 120 GIF/APNG pairs decoded to matching RGB pixels.
+
+Five iterations reduced mean absolute pixel error by 12.3% against the full-color references. Ten reduced it by 12.4%. File sizes fell by about 1.1% and 1.4% respectively. At 256 entries the refinement step averaged 7.2 ms for five iterations and 13.9 ms for ten. Individual clips varied, and local color error at 16 entries increased slightly on average. These measurements used fixed iteration counts before the early exit and sparse palette shortcut.
+
+The final implementation preserved the prototype's decoded pixels in all 40 five-iteration comparisons. The two 256-entry grid exports changed palette order because every occupied bin fit. The other 38 files matched byte for byte. An instrumented check confirmed that a three-bin example stabilized on the second pass with two palette slots and skipped refinement with three.
 
 ## Palette-aware Ordered dithering — 2026-12-21
 

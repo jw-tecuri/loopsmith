@@ -16,10 +16,10 @@ public enum DitherMethod: String, CaseIterable, Sendable {
 
 /// A bounded 5-bit RGB histogram sampled across the selected clip.
 struct PaletteHistogram {
-    var count = [Int](repeating: 0, count: 32768)
-    var red = [Int](repeating: 0, count: 32768)
-    var green = [Int](repeating: 0, count: 32768)
-    var blue = [Int](repeating: 0, count: 32768)
+    private var count = [Int](repeating: 0, count: 32768)
+    private var red = [Int](repeating: 0, count: 32768)
+    private var green = [Int](repeating: 0, count: 32768)
+    private var blue = [Int](repeating: 0, count: 32768)
     mutating func add(_ rgba: [UInt8]) {
         for i in stride(from: 0, to: rgba.count, by: 4) {
             let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
@@ -43,7 +43,14 @@ struct PaletteHistogram {
             let channel = (0..<3).max { ranges[$0] < ranges[$1] }!
             return Box(keys: keys, population: keys.reduce(0) { $0 + count[$1] }, channel: channel, range: ranges[channel])
         }
-        var boxes = [box(count.indices.filter { count[$0] > 0 })]
+        let keys = count.indices.filter { count[$0] > 0 }
+        guard !keys.isEmpty else { return [0, 0, 0] }
+        // When each bin fits, its mean is already optimal. Reassigning bins
+        // to truncated seeds could merge neighbors and waste a palette entry.
+        if keys.count <= colors {
+            return keys.flatMap { bytes(channelSums($0) / Double(count[$0])) }
+        }
+        var boxes = [box(keys)]
         while boxes.count < colors {
             guard let index = boxes.indices.filter({ boxes[$0].keys.count > 1 }).max(by: {
                 Double(boxes[$0].range) * Double(boxes[$0].population).squareRoot() < Double(boxes[$1].range) * Double(boxes[$1].population).squareRoot()
@@ -62,13 +69,55 @@ struct PaletteHistogram {
             boxes.append(box(Array(sorted[..<split])))
             boxes.append(box(Array(sorted[split...])))
         }
-        return boxes.flatMap { b -> [UInt8] in
-            guard b.population > 0 else { return [0,0,0] }
-            return [red, green, blue].map { channel in UInt8(channelValue(channel, b.keys, b.population)) }
+        // Start from the same whole-byte colors as median cut.
+        let seeds = boxes.map { box in
+            let sum = box.keys.reduce(RGB.zero) { $0 + channelSums($1) }
+            return (sum / Double(box.population)).rounded(.down)
         }
+        return refinedPalette(seeds, keys: keys)
     }
-    private func channelValue(_ channel: [Int], _ keys: [Int], _ population: Int) -> Int {
-        keys.reduce(0) { $0 + channel[$1] } / population
+
+    private typealias RGB = SIMD3<Double>
+
+    private func channelSums(_ key: Int) -> RGB {
+        RGB(Double(red[key]), Double(green[key]), Double(blue[key]))
+    }
+
+    private func bytes(_ color: RGB) -> [UInt8] {
+        [UInt8(color.x.rounded()), UInt8(color.y.rounded()), UInt8(color.z.rounded())]
+    }
+
+    /// Weighted K-means on occupied histogram bins, without decoding more frames.
+    private func refinedPalette(_ seeds: [RGB], keys: [Int]) -> [UInt8] {
+        var centers = seeds
+        var assignments = [Int](repeating: -1, count: keys.count)
+        for _ in 0..<5 {
+            var sums = [RGB](repeating: .zero, count: centers.count)
+            var weights = [Int](repeating: 0, count: centers.count)
+            var changed = false
+            for (i, key) in keys.enumerated() {
+                let total = channelSums(key)
+                let mean = total / Double(count[key])
+                var nearest = 0, best = Double.infinity
+                for j in centers.indices {
+                    let delta = centers[j] - mean
+                    let distance = (delta * delta).sum()
+                    if distance < best { best = distance; nearest = j }
+                }
+                if assignments[i] != nearest {
+                    assignments[i] = nearest
+                    changed = true
+                }
+                sums[nearest] += total
+                weights[nearest] += count[key]
+            }
+            guard changed else { break }
+            // Leave empty clusters at their previous colors.
+            for j in centers.indices where weights[j] > 0 {
+                centers[j] = sums[j] / Double(weights[j])
+            }
+        }
+        return centers.flatMap(bytes)
     }
 }
 

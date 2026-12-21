@@ -218,6 +218,38 @@ struct FormatTests {
         }
     }
 
+    @Test func optimizedPaletteWeightsBinsAndStopsAtFiveIterations() {
+        // The red centers start at 155 and 213. They still move after five
+        // iterations, so running until convergence would give 46 and 190.
+        let reds: [UInt8] = [40, 56, 144, 160, 168, 176, 184, 192, 200, 208, 216, 224]
+        let weights = [3, 2, 4, 7, 6, 7, 2, 8, 5, 6, 7, 8]
+        var histogram = PaletteHistogram()
+        for (red, weight) in zip(reds, weights) {
+            for _ in 0..<weight { histogram.add([red, 0, 0, 255]) }
+        }
+        #expect(histogram.palette(colors: 2) == [90, 0, 0, 193, 0, 0])
+    }
+
+    @Test func optimizedPaletteUsesActualBinMeansAndKeepsSparseColors() {
+        var histogram = PaletteHistogram()
+        histogram.add([0, 1, 2, 255, 7, 2, 4, 255, 255, 255, 255, 255])
+        for colors in ExportSettings.colorChoices {
+            #expect(histogram.palette(colors: colors) == [4, 2, 3, 255, 255, 255])
+        }
+    }
+
+    @Test func adjacentBinsStayDistinctWhenBothFitInThePalette() {
+        var histogram = PaletteHistogram()
+        histogram.add([7, 0, 0, 255])
+        for _ in 0..<4 { histogram.add([7, 1, 1, 255]) }
+        histogram.add([8, 1, 1, 255])
+        // The first mean (7, 0.8, 0.8) is closer to the second bin's
+        // seed than its own truncated seed (7, 0, 0).
+        for colors in [2, 16] {
+            #expect(histogram.palette(colors: colors) == [7, 1, 1, 8, 1, 1])
+        }
+    }
+
     @Test func optimizedPaletteReducesErrorAndOrderedDitherChangesMapping() throws {
         var rgba = [UInt8]()
         for y in 0..<64 { for x in 0..<128 {
