@@ -128,6 +128,21 @@ import LoopsmithCore
         #expect(!editor.canStepCrop(.width, by: 1))
     }
 
+    @Test func reapplyingRoundedCropPresetsKeepsTheSamePixels() {
+        let editor = Editor()
+        editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1,
+                                width: 641, height: 479, fps: 10, frameTimes: [0])
+        for preset in [CropAspectPreset.wide, .tall] {
+            editor.resetCrop()
+            editor.setCropAspect(preset)
+            editor.setPixelCrop(preset == .wide ? .width : .height, 102)
+            let before = editor.crop
+            editor.setCropAspect(.free)
+            editor.setCropAspect(preset)
+            #expect(editor.crop == before)
+        }
+    }
+
     @Test func cropEditsAndModeChangesPreservePlayback() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -405,6 +420,34 @@ import LoopsmithCore
         editor.setEnd(0.560)
         #expect(editor.endMarker == info.duration)
         #expect(editor.settings.sourceFrameCount == 14)
+    }
+
+    @Test func selectionReadoutUsesSourceFramesAndEndSemantics() throws {
+        let editor = Editor()
+        let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 2, width: 80, height: 48,
+                             fps: 10, frameTimes: (0..<20).map { Double($0) / 10 })
+        editor.info = info
+        editor.frameStep = 2
+        editor.setEnd(info.duration)
+        editor.setStart(0.5)
+        editor.setEnd(1.5)
+        editor.playhead = editor.start
+        let first = try #require(editor.selectionPosition)
+        #expect(first.frame == 1 && first.count == 10)
+        #expect(first.seconds == 0 && first.duration == 1)
+        editor.playhead = 0.4
+        #expect(editor.selectionPosition?.frame == -1)
+        #expect((editor.selectionPosition?.seconds ?? 0) < 0)
+        editor.playhead = 1.5
+        #expect(editor.selectionPosition?.frame == 11)
+        editor.loopCount = 1
+        let included = try #require(editor.selectionPosition)
+        #expect(included.count == 11 && abs(included.duration - 1.1) < 1e-8)
+        editor.setEnd(info.duration)
+        #expect(editor.selectionPosition?.count == 15)
+        editor.setEnd(editor.start)
+        #expect(editor.selectionPosition?.count == 1)
+        #expect(editor.frameNumber(at: editor.start) == 6)
     }
 
     @Test func markerFrameNumbersMatchTheCounterThroughTheClipBoundary() {

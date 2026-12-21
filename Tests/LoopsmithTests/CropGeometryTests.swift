@@ -3,6 +3,31 @@ import Foundation
 @testable import LoopsmithCore
 
 struct CropGeometryTests {
+    @Test func lockedDimensionsRoundTogetherAtEveryHandle() {
+        for (sw, sh) in [(1920, 1080), (641, 479), (479, 641)] {
+            for aspect in CropAspectPreset.allCases.compactMap(\.ratio) + [37.0 / 23] {
+                let ratio = aspect * Double(sh) / Double(sw)
+                let fitted = Crop(x: 0.13, y: 0.21, width: 0.7, height: 0.55).fitting(ratio: ratio)
+                func check(_ crop: Crop, _ handle: CropHandle?) {
+                    let result = crop.snappedToAspect(aspect, width: sw, height: sh, handle: handle)
+                    let rect = result.pixelRect(width: sw, height: sh)
+                    #expect(result.isValid)
+                    let w = Int(rect.width), h = Int(rect.height)
+                    if aspect >= 1 { #expect(h == Int((Double(w) / aspect).rounded())) }
+                    else { #expect(w == Int((Double(h) * aspect).rounded())) }
+                }
+                check(fitted, nil)
+                for handle in CropHandle.allCases {
+                    for d in [-0.71, -0.0845, 0.013, 0.62] {
+                        check(fitted.resized(handle, dx: d, dy: -d, lockedRatio: ratio), handle)
+                    }
+                }
+                check(Crop.drawn(from: CGPoint(x: 0.824, y: 0.912), to: CGPoint(x: 0.34, y: 0.29),
+                                 lockedRatio: ratio), .topLeft)
+            }
+        }
+    }
+
     @Test func aspectPresetsFitInsideCropWithoutMovingItsCenter() {
         for sourceAspect in [16.0 / 9, 9.0 / 16] {
             for crop in [Crop(), Crop(x: 0.17, y: 0.23, width: 0.61, height: 0.43)] {

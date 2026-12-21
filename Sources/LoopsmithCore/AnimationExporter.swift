@@ -116,7 +116,9 @@ public actor AnimationExporter {
         var palette: IndexedPalette?
         if settings.usesPalette {
             let reserve = settings.reservesTransparency
-            if settings.optimizePalette {
+            if settings.grayscale {
+                palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
+            } else if settings.optimizePalette {
                 var histogram = PaletteHistogram()
                 let samples = min(60, settings.sourceFrameCount)
                 let scale = min(1, 160.0/Double(max(settings.width,settings.height)))
@@ -161,7 +163,7 @@ public actor AnimationExporter {
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
         var timestamp = 0
-        let base = settings.usesPalette && settings.optimizePalette ? 0.2 : 0
+        let base = settings.usesPalette && !settings.grayscale && settings.optimizePalette ? 0.2 : 0
         let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
         let order = settings.frameIndices
         let progressSteps = Double(order.count + (png == nil ? 0 : 1)) // verify the PNG before reporting 100%
@@ -171,7 +173,7 @@ public actor AnimationExporter {
             let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
             let delay = delayTicks / settings.delayTicksPerSecond
             try autoreleasepool {
-                let rendered = try FrameProcessor.render(frame, crop: settings.crop, width: settings.width, height: settings.height)
+                let rendered = try FrameProcessor.render(frame, crop: settings.crop, width: settings.width, height: settings.height, grayscale: settings.grayscale)
                 if let palette, let gif {
                     try gif.add(palette.indices(rgbaBytes(rendered), width: settings.width, dither: settings.dither), delay: delay)
                 } else if let automaticGIF {

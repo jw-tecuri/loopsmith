@@ -83,7 +83,7 @@ struct ContentView: View {
             PlayerSurface(player: model.player, openingFrame: model.playing ? model.openingFrame : nil,
                           sourceSize: CGSize(width: info.width, height: info.height),
                           crop: $model.crop, editing: model.cropping, outputRatio: Double(model.width) / Double(max(1, model.height)),
-                          lockedCropRatio: model.normalizedCropRatio)
+                          lockedCropAspect: model.keepCropRatio ? model.cropAspect : nil)
                 .frame(minHeight: 240).background(.black)
         } else {
             ZStack {
@@ -129,10 +129,10 @@ struct ContentView: View {
         @ObservedObject var model: Editor
 
         var body: some View {
-            if let info = model.info {
-                let current = model.currentFrame, total = model.videoFrameCount
-                let seconds = String(format: "%.2f", model.playhead)
-                let duration = String(format: "%.2f", info.duration)
+            if let position = model.selectionPosition {
+                let current = position.frame, total = position.count
+                let seconds = String(format: "%.2f", position.seconds)
+                let duration = String(format: "%.2f", position.duration)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
                         Text("\(current) / \(total) frames")
@@ -146,7 +146,7 @@ struct ContentView: View {
                 .font(.system(size: 12, design: .monospaced))
                 .lineLimit(1)
                 .frame(height: 15)
-                .controlHelp("Source frame on screen and its start time. Positions and the selection always land on frames.")
+                .controlHelp("Source frames and time relative to Start. Negative values are before Start. Totals cover the selection before export settings.")
             }
         }
     }
@@ -294,6 +294,8 @@ struct ContentView: View {
                     ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
                 }
                 .buttonHelp("Choose the file format for the exported animation.")
+                Toggle("Grayscale", isOn: $model.grayscale)
+                    .buttonHelp("Export shades of gray in any format. The source preview stays in color.")
                 Divider()
                 integerControl("Frame step", value: $model.frameStep, range: 1...model.maximumFrameStep,
                                help: "Export every Nth frame of the source, for uniform motion. Each exported frame lasts N source frames at 100% speed.")
@@ -345,13 +347,13 @@ struct ContentView: View {
                                                         set: { model.colorMode = $0 ? .automatic : .custom }))
                         .buttonHelp("Let macOS choose the GIF palette and frame optimization.")
                     if model.colorMode == .automatic {
-                        note("macOS chooses the GIF palette and frame optimization.")
+                        note("macOS chooses the palette and optimizes frames. Often faster, but uses more memory. Turn off to control colors and dithering.")
                     } else {
                         paletteControls
                     }
                 case .webp:
                     Toggle("Lossless", isOn: $model.webpLossless)
-                        .buttonHelp("Preserve the original colors without lossy compression.")
+                        .buttonHelp("Preserve the rendered pixels without lossy compression.")
                     if model.webpLossless {
                         integerControl("Effort", value: $model.compression.webpEffort, range: ExportSettings.Compression.webpEfforts,
                                        help: "Lossless compression effort (0–100). Higher values take longer and preserve the same pixels.")
@@ -360,7 +362,7 @@ struct ContentView: View {
                         Slider(value: $model.webpQuality, in: ExportSettings.webpQualityRange, step: 1).accessibilityLabel("WebP quality")
                             .controlHelp("Higher quality preserves more detail and usually increases file size.")
                     }
-                    note(model.webpLossless ? "Full-color lossless compression." : "Full-color compression. Higher quality preserves more detail and usually increases file size.")
+                    note(model.webpLossless ? "Lossless compression." : "Higher quality preserves more detail and usually increases file size.")
                     integerControl("Method", value: $model.compression.webpMethod, range: ExportSettings.Compression.webpMethods,
                                    help: "WebP encoding method. 0 is fastest, 4 is standard and 6 can be much slower.")
                     Toggle("Minimize size", isOn: $model.compression.webpMinimizeSize)
@@ -379,7 +381,7 @@ struct ContentView: View {
                     if model.reduceAPNGColors {
                         paletteControls
                     } else {
-                        note("Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
+                        note(model.grayscale ? "Lossless grayscale with all 256 shades." : "Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
                     }
                 }
                 note("Silent preview · export has no audio").padding(.top, 8)
@@ -389,15 +391,19 @@ struct ContentView: View {
     }
     var paletteControls: some View {
         Group {
-            Picker("Colors", selection: $model.colors) {
+            Picker(model.grayscale ? "Shades" : "Colors", selection: $model.colors) {
                 ForEach(ExportSettings.colorChoices, id: \.self) { Text("\($0)").tag($0) }
             }
             .buttonHelp(model.settings.reservesTransparency
                         ? "Set the palette size. One entry is reserved for transparent pixels in delta frames."
                         : "Set the maximum number of colors in the animation’s palette.")
-            Toggle("Optimize palette", isOn: $model.optimizePalette)
-                .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
-            note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
+            if model.grayscale {
+                note("Evenly spaced shades from black to white. Animations reserve one entry for transparency.")
+            } else {
+                Toggle("Optimize palette", isOn: $model.optimizePalette)
+                    .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
+                note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
+            }
             Picker("Dithering", selection: $model.dither) {
                 ForEach(DitherMethod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }

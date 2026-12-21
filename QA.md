@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Selection readout, locked crops, grayscale and palette-aware dithering. 125 tests passed. No manual GUI pass. |
 | 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Compression controls. All 112 tests passed. Checked sidebar layout and compared release exports. |
 | 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Bidirectional seeking and crop steppers. All 108 tests passed three consecutive times. Instrumented release window checks at 1080p60 and at the minimum editor size. |
 | 2026-12-19 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | HD seek and playback regression. 106 tests passed. Window capture and simulated mouse and key events in an instrumented release build. |
@@ -26,9 +27,13 @@ macOS 14 is still the declared minimum. The table records a historical build and
 
 `bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, frames presented between track ticks (a movie clock and edit-list offset independent of the track clock), samples taking the frame whose interval contains them (24 → 50 fps on exact and millisecond clocks, a 1 ms first frame, an explicit Start just before a boundary), same-rate exports taking every frame once on rounded clocks, stable cadence and correct late export samples after a one-tick timestamp outlier, lead-ins, sub-millisecond sample spacing, crop geometry, palettes and dithering, cancellation while frames are added (including after ImageIO has started writing its scratch file; cancelling during ImageIO's finalization is manual check 12), validation reasons and the Automatic GIF memory limit, the WebP byte budget (size refusal preserves the previous file and merged samples fit a small budget), and the editor model without a window (import supersession, undecodable files, linked output size, frame-based positions, Start and End snapping, fixed End markers, loop boundaries and sample order, the frame counter around boundaries with and without a lead-in, and pausing onto a frame start).
 
-APNG checks cover all nine compression levels, sparse and repeated frames, an RGB transparency collision, moving more than 1 MiB of existing frame data to insert transparency, and rejecting invalid frame sequences, bounds and loop counts. The test parser checks PNG chunk CRCs.
+Grayscale tests cover sRGB primaries, secondaries, dark and midtone colors, all 256 neutral shades, and decoded exports in each format. An exhaustive comparison of the lookup conversion with the direct sRGB transfer functions matched for all 16,777,216 8-bit RGB inputs.
+
+APNG checks cover all nine compression levels, sparse and repeated frames, RGB and grayscale transparency collisions, moving more than 1 MiB of existing frame data to insert transparency, and rejecting invalid frame sequences, bounds and loop counts. The test parser checks PNG chunk CRCs.
 
 Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
+
+Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
 
 ## Rechecking performance
 
@@ -40,7 +45,7 @@ For playback, loop 0.5–2.5 seconds of the same clip. After a one-second warmup
 
 Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate them on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.
 
-- `landscape.mp4`: 960 × 540, 30 fps, 6 s, with source time and a zero-based frame number in the upper-left corner. Add one to compare it with the editor’s frame number.
+- `landscape.mp4`: 960 × 540, 30 fps, 6 s, with source time and a zero-based frame number in the upper-left corner. Add one to compare it with the absolute frame number in the timeline tooltip.
 - `portrait.mp4`: the same stream, tagged with a 90° rotation.
 - `lead-in.mp4`: the same video starting 1.523 s after its audio, so it has an empty edit before the first frame.
 
@@ -50,18 +55,18 @@ For check 20, generate an HD clip with long gaps between keyframes in a temporar
 ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 24 -c:v libx264 -preset veryfast -crf 20 -g 240 -pix_fmt yuv420p hd60.mp4
 ```
 
-Use the frame counter and arrow keys to reach exact positions, then click the green S or red E button to set the corresponding marker. Save test exports in a new disposable folder.
+Use the playhead tooltip and arrow keys to reach exact source positions, then click the green S or red E button to set the corresponding marker. Save test exports in a new disposable folder.
 
 When driving the app by script, the timeline and crop overlay need mouse events (CGEvent or in-process AppKit events). System Events clicks do not reach them. CGEvents posted with a modifier flag keep that modifier for later events unless the flags are reset.
 
 | # | Area | Clip | Steps | Expected |
 | --- | --- | --- | --- | --- |
-| 1 | Frame boundaries | landscape | Use Normal, loop count 0, and step 2. Set Start to 1 s and go to Start. Step → to frame 39 of 180, then Set End. Hover over E. | The hollow E tick shows only 39 in its tooltip. The export has 4 frames and lasts about 0.27 s. |
+| 1 | Frame boundaries | landscape | Use Normal, loop count 0, and step 2. Set Start to 1 s and go to Start. Step → to source frame 39 of 180, then Set End. Hover over E. | The hollow E tick shows only 39 in its tooltip. Go to Start shows frame 1 of 8 at 0.00 of 0.27 s. One step back shows −1 and −0.03 s. The export has 4 frames and lasts about 0.27 s. |
 | 2 | Frame shown | landscape | Play, pause mid-frame, Set Start, Go to Start. Set Start back to 0 and use step 2. Click the timeline at 1.53 s, Set End, then Go to End. Go to the last frame and Set End. | Go to Start shows the same picture frame as the pause. Go to End shows the frame at the snapped 1.533 s tick. Set End on the final source frame snaps to the 6 s video boundary. |
-| 3 | Lead-in | lead-in | Open. Press ← on the first frame. Drag S all the way left. | Opens at 1.52 s, frame 1 of 180, 90 frames · 6.00 s. ← stays on frame 1. The Start tooltip shows 1. |
-| 4 | Frame snapping | landscape | Use Normal, loop count 0, and step 2. Drag S to frame 2 and E to frame 30. Set Start to frame 3, then switch Frame step to 4. Click the E handle without dragging. Drag Start past End. Click between frames, pause mid-frame, then Set Start. Step ← and → a few times. | Start initially shows 2 and End 30. End remains at 30 when Start and Frame step change and when clicking the E handle without a drag. Repeating Normal reports a shorter seam after moving Start to frame 3. Dragging Start past End stops it at End and gives one frame. The playhead moves in whole frames and the frame number matches the picture counter. |
+| 3 | Lead-in | lead-in | Open. Press ← on the first frame. Drag S all the way left. | Opens at source time 1.52 s with the readout at 0.00 s, frame 1 of 180, 90 frames · 6.00 s. ← stays on frame 1. The Start tooltip shows 1. |
+| 4 | Frame snapping | landscape | Use Normal, loop count 0, and step 2. Drag S to frame 2 and E to frame 30. Set Start to frame 3, then switch Frame step to 4. Click the E handle without dragging. Drag Start past End. Click between frames, pause mid-frame, then Set Start. Step ← and → a few times. | Start initially shows 2 and End 30. End remains at 30 when Start and Frame step change and when clicking the E handle without a drag. Repeating Normal reports a shorter seam after moving Start to frame 3. Dragging Start past End stops it at End and gives one frame. The playhead moves in whole frames and the absolute playhead tooltip matches the picture counter plus one. |
 | 5 | Focus | landscape | Focus crop X, then click the upper and the lower video area. Focus crop W and output width, then click elsewhere without typing. | Every click releases the field, and → then steps a frame. No value changes. |
-| 6 | Crop | landscape | Start playback, turn on Crop and Option-drag a rectangle. Drag it in small steps. Click both arrows beside each of X, Y, W and H. Check one-pixel steps in Free mode and linked dimensions with a locked ratio. Turn Crop off. | Playback continues throughout. W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
+| 6 | Crop | landscape | Start playback, turn on Crop and Option-drag a rectangle. Drag it in small steps. Click both arrows beside each of X, Y, W and H. Check one-pixel steps in Free mode. Lock 1:1, resize from each edge and corner, then Option-drag a new square. W and H must remain equal. Repeat for 16:9 with the shorter side rounded to the nearest pixel. Turn Crop off. | Playback continues throughout. W and H stay constant while moving. With Crop off, the preview shows exactly the X/Y/W/H region. |
 | 7 | Rotation | portrait | Open. | 540 × 960. |
 | 8 | Validation | landscape | Open the clip, then drag S to 5 s and E toward 2 s. Select the full clip at frame step 1 with Automatic GIF and output width 4096 (on a 16 or 24 GB Mac). | End snaps to Start and the selection has one frame. The larger export needs about 12.66 GB. Export is disabled when the estimate exceeds half of physical RAM. |
 | 9 | Unreadable file | a copy of `landscape.mp4` with every `avc1` replaced by `zzzz` | Open. | Alert "This video's frames cannot be decoded on this Mac…"; the previous clip stays loaded. |
@@ -77,6 +82,7 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 19 | Hover and playback | landscape | Hover over each marker and drag. During playback hover over Pause, a picker and a numeric field for a second each. Switch windows with a tooltip visible. Pause and resume several times, then step across both markers after three loops. | Frame numbers appear immediately and follow the drag. Button and settings help waits a second and disappears on window switch. Buttons show a pointing hand and text fields retain their text cursor. No black flash appears during pauses or steps. |
 | 20 | HD seeking | 1080p H.264 with no black frames | Start with the full clip. Click random timeline positions and immediately press Play. Repeat after trimming, alternating between positions before Start, inside the range and beyond End. Drag back and forth across both markers. Hold each arrow key to repeat. | The picture remains visible. Playback continues from the chosen frame and wraps at the correct boundary. Dragging and stepping pause playback. The final picture and counter agree. |
 | 21 | Compression | landscape | Export custom GIF and APNG with fixed and optimized palettes at 16 and 256 colors. Compare APNG levels 1, 6 and 9 with and without Reduce colors. Switch WebP between Quality and Lossless Effort, change Method and toggle Minimize size. | GIF and PNG retain identical decoded pictures, frame delays and loop counts across compression settings for a given palette. Lossless WebP preserves the same pixels. Quality and Effort retain independent values. Delta encoding is automatic. Custom GIF and reduced-color APNG reserve one palette slot for animated exports. APNG offers levels 1–9 and defaults to 6. |
+| 22 | Grayscale | landscape | Enable Grayscale and export each format, including both GIF modes and APNG with and without Reduce colors. | The source preview stays in color. Export Preview shows shades of gray. Custom palettes show Shades and dithering. |
 
 # Testing history
 

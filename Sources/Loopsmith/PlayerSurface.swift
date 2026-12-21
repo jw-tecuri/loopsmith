@@ -10,7 +10,7 @@ struct PlayerSurface: NSViewRepresentable {
     @Binding var crop: Crop
     let editing: Bool
     let outputRatio: Double
-    let lockedCropRatio: Double?
+    let lockedCropAspect: Double?
     func makeNSView(context: Context) -> PlayerView { PlayerView() }
     static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
         view.setOpeningFrame(nil)
@@ -30,7 +30,7 @@ struct PlayerSurface: NSViewRepresentable {
         view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
         view.overlay.enabled = enabled
-        view.overlay.lockedRatio = lockedCropRatio
+        view.overlay.lockedAspect = lockedCropAspect
         if geometryChanged { view.overlay.needsDisplay = true }
         if cursorChanged { view.window?.invalidateCursorRects(for: view.overlay) }
     }
@@ -114,7 +114,7 @@ final class PlayerView: NSView {
 
 final class CropOverlay: NSView {
     var enabled = true
-    var lockedRatio: Double?
+    var lockedAspect: Double?
     var crop = Crop()
     /// Source pixels, so a move keeps the exported pixel size (`Crop.moved`).
     var sourceSize = CGSize(width: 16, height: 9)
@@ -197,16 +197,25 @@ final class CropOverlay: NSView {
         guard enabled, bounds.width > 0, bounds.height > 0 else { return }
         let point = convert(event.locationInWindow, from: nil)
         let dx = (point.x - origin.x) / bounds.width, dy = (point.y - origin.y) / bounds.height
+        let sw = Int(sourceSize.width), sh = Int(sourceSize.height)
+        let lockedRatio = lockedAspect.map { $0 * Double(sh) / Double(sw) }
+        func snapped(_ proposed: Crop, handle: CropHandle) -> Crop {
+            guard let lockedAspect else { return proposed }
+            return proposed.snappedToAspect(lockedAspect, width: sw, height: sh, handle: handle)
+        }
         switch drag {
-        case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height))
-        case .resize(let handle): crop = original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio)
+        case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: sw, sourceHeight: sh)
+        case .resize(let handle):
+            crop = snapped(original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio), handle: handle)
         case .draw:
             let x1 = min(1, max(0, origin.x / bounds.width)), y1 = min(1, max(0, origin.y / bounds.height))
             let x2 = min(1, max(0, point.x / bounds.width)), y2 = min(1, max(0, point.y / bounds.height))
             guard abs(x2 - x1) >= 0.01, abs(y2 - y1) >= 0.01 else { return }
             let drawn = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
             guard drawn.isValid else { return }
-            crop = drawn
+            let handle: CropHandle = y2 >= y1 ? (x2 >= x1 ? .bottomRight : .bottomLeft)
+                                                : (x2 >= x1 ? .topRight : .topLeft)
+            crop = snapped(drawn, handle: handle)
         }
         onChange(crop)
         needsDisplay = true

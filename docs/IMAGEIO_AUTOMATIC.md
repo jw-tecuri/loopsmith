@@ -25,7 +25,7 @@ A table's capacity is not its used-color count. Some tested palettes included un
 
 **No spatial dithering was detected.** Repeated input colors in the gradient and tiled rich-color tests always mapped to one output color within a frame. Every row in the horizontal gradient decoded identically. A second encoding produced byte-for-byte identical output. These observations show neither Ordered patterns, diffusion grain, nor randomized grain for these fixtures. They support describing the tested default as undithered quantization; they do not prove that every ImageIO input, pixel format, or OS release must behave identically.
 
-**ImageIO optimizes frame differences.** The moving-patch animation had a full 128 × 96 first frame and 18 × 8 subsequent image rectangles, with transparency used to retain unchanged pixels. Three identical 512 × 96 frames remained three frames, but the second and third were encoded as transparent 2 × 2 rectangles. The process sample also recorded `GIFWritePlugin::reduceFrame`. This optimization is independent of palette selection and can substantially reduce animation size. Loopsmith's custom GIF writer currently writes full-canvas frames.
+**ImageIO optimizes frame differences.** The moving-patch animation had a full 128 × 96 first frame and 18 × 8 subsequent image rectangles, with transparency used to retain unchanged pixels. Three identical 512 × 96 frames remained three frames, but the second and third were encoded as transparent 2 × 2 rectangles. The process sample also recorded `GIFWritePlugin::reduceFrame`. This optimization is independent of palette selection and can substantially reduce animation size. Loopsmith’s current custom GIF writer also compares full frames, changed rectangles and transparent differences.
 
 ## Practical interpretation
 
@@ -54,3 +54,7 @@ The optional `--profile` mode runs synthetic GIF encodes for 15 seconds and prin
 ## Public documentation boundary
 
 Apple documents [adding images and per-image properties](https://developer.apple.com/documentation/imageio/cgimagedestinationaddimage(_:_:_:)), the [GIF color map](https://developer.apple.com/documentation/imageio/kcgimagepropertygifimagecolormap), and [global color-map presence](https://developer.apple.com/documentation/imageio/kcgimagepropertygifhasglobalcolormap). The inspected public GIF documentation and SDK headers do not specify a named default quantizer, named default dither, or a stable internal palette-building recipe. Therefore the implementation findings above are explicitly scoped to the tested system. Other macOS apps can use different encoders and settings.
+
+## Comparison before palette-aware Ordered dithering
+
+On an Apple M2, two release runs per clip at 640 × 360 and 15 fps covered a moving box on a grid, landscape, motion and a textured pan (45 frames each). Automatic averaged 0.53 s and 1.94 MB per export. Custom with 256 entries and Ordered dithering averaged 0.94 s and 2.07 MB. Turning off dithering in Custom gave 0.88 s and 1.81 MB. Automatic was fastest on all four clips. These runs used the previous fixed-offset Ordered pattern. The current palette-aware pattern can increase file sizes. These are size and time comparisons only. The palette and dithering differ, so the results do not imply equal visual quality.

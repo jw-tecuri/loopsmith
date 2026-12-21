@@ -172,6 +172,38 @@ public extension Crop {
         return Crop(x: rect.minX / sw, y: rect.minY / sh, width: rect.width / sw, height: rect.height / sh)
     }
 
+    /// Round the longer dimension once and derive its partner. Rounding four
+    /// edges independently can give a square two different pixel dimensions.
+    func snappedToAspect(_ aspect: Double, width sw: Int, height sh: Int, handle: CropHandle? = nil) -> Crop {
+        guard aspect.isFinite, aspect > 0, sw > 0, sh > 0 else { return self }
+        let sourceW = Double(sw), sourceH = Double(sh)
+        let w: Double, h: Double
+        if aspect >= 1 {
+            w = min(sourceW, max(1, (width * sourceW).rounded()))
+            h = min(sourceH, max(1, (w / aspect).rounded()))
+        } else {
+            h = min(sourceH, max(1, (height * sourceH).rounded()))
+            w = min(sourceW, max(1, (h * aspect).rounded()))
+        }
+        // Keep the opposite edge fixed on resize, or the center when fitting a preset.
+        let ax: Double, ay: Double
+        switch handle {
+        case .left, .topLeft, .bottomLeft: ax = 1
+        case .right, .topRight, .bottomRight: ax = 0
+        default: ax = 0.5
+        }
+        switch handle {
+        case .top, .topLeft, .topRight: ay = 1
+        case .bottom, .bottomLeft, .bottomRight: ay = 0
+        default: ay = 0.5
+        }
+        let left = ((x + width * ax) * sourceW - w * ax).rounded()
+        let top = ((y + height * ay) * sourceH - h * ay).rounded()
+        return Crop(x: min(sourceW - w, max(0, left)) / sourceW,
+                    y: min(sourceH - h, max(0, top)) / sourceH,
+                    width: w / sourceW, height: h / sourceH)
+    }
+
     /// Pixel inputs are integer source coordinates. Linked dimensions round to the nearest pixel.
     func settingPixels(_ field: CropPixelField, value: Int, sourceWidth: Int, sourceHeight: Int, lockedAspect: Double?) -> Crop {
         let sw = max(1, sourceWidth), sh = max(1, sourceHeight)

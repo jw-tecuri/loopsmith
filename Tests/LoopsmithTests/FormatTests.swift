@@ -5,6 +5,106 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct FormatTests {
+    @Test func grayscalePreservesSRGBLuminanceAndEveryNeutralShade() throws {
+        // Primaries, secondaries, dark and midtone colors, then the full neutral ramp.
+        let samples: [(UInt8, UInt8, UInt8, UInt8)] = [
+            (255, 0, 0, 127), (0, 255, 0, 220), (0, 0, 255, 76),
+            (255, 255, 0, 247), (0, 255, 255, 229), (255, 0, 255, 145),
+            (1, 3, 7, 3), (10, 20, 30, 19), (19, 83, 210, 93)
+        ] + (UInt8.min...UInt8.max).map { ($0, $0, $0, $0) }
+        let bytes = samples.flatMap { [$0.0, $0.1, $0.2, UInt8(255)] }
+        let provider = try #require(CGDataProvider(data: Data(bytes) as CFData))
+        let image = try #require(CGImage(width: samples.count, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: bytes.count, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let gray = try FrameProcessor.render(image, crop: Crop(), width: samples.count, height: 1, grayscale: true)
+        let expected = samples.flatMap { [$0.3, $0.3, $0.3, UInt8(255)] }
+        #expect(try rgbaBytes(gray) == expected)
+        let color = try FrameProcessor.render(image, crop: Crop(), width: samples.count, height: 1)
+        #expect(try rgbaBytes(color) == bytes)
+    }
+
+    @Test func nativeGrayPNGPreservesTheFullRampAndSparseChanges() throws {
+        let folder = try ExportTests().directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("ramp.png")
+        var settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 256, height: 8, crop: Crop(), format: .apng)
+        settings.grayscale = true
+        let writer = try APNGWriter(url: url, settings: settings, palette: nil, allowKey: true)
+        let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
+        let first = Array(repeating: ramp, count: 8).flatMap { $0 }
+        var modified = first
+        modified.replaceSubrange(20..<24, with: [127, 127, 127, 255])
+        let frames = [first, modified, first]
+        for frame in frames { try writer.add(frame, milliseconds: 100) }
+        try writer.finish()
+        let chunks = try pngChunks(Data(contentsOf: url))
+        #expect(!chunks.contains { $0.type == "tRNS" || $0.type == "PLTE" })
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        for (i, frame) in frames.enumerated() {
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, i, nil))
+            #expect(try rgbaBytes(image).elementsEqual(frame))
+        }
+    }
+
+    @Test func grayPalettesUseAllAvailableShades() {
+        let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
+        for colors in ExportSettings.colorChoices {
+            for reserve in [false, true] {
+                let palette = IndexedPalette.grayscale(colors: colors, reservingTransparency: reserve)
+                let mapped = palette.indices(ramp, width: 256, dither: .none)
+                #expect(Set(mapped).count == colors - (reserve ? 1 : 0))
+                #expect(mapped.first == (reserve ? 1 : 0))
+                #expect(mapped.last == UInt8(colors - 1))
+                for dither in DitherMethod.allCases {
+                    let indices = palette.indices(ramp, width: 256, dither: dither)
+                    #expect(indices.allSatisfy { Int($0) < colors && (!reserve || $0 > 0) })
+                }
+            }
+        }
+    }
+
+    @Test func grayscaleExportsAreNeutralAcrossEncoders() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for format in OutputFormat.allCases {
+            for alternate in [false, true] {
+                var settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 39, height: 23, crop: Crop(),
+                                              format: format, colors: 16, webpLossless: alternate,
+                                              colorMode: alternate ? .automatic : .custom, reduceAPNGColors: alternate)
+                settings.grayscale = true
+                let url = folder.appendingPathComponent("gray-\(alternate).\(format.fileExtension)")
+                try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+                let data = try Data(contentsOf: url)
+                if format == .apng { #expect(data[25] == (alternate ? 3 : 0)) }
+                var bytes = [UInt8](repeating: 0, count: 39 * 23 * 4)
+                if format == .webp {
+                    let ok = bytes.withUnsafeMutableBufferPointer { output in
+                        data.withUnsafeBytes { input in
+                            LoopsmithWebPCopyFrame(input.bindMemory(to: UInt8.self).baseAddress, data.count,
+                                                   0, output.baseAddress, output.count)
+                        }
+                    }
+                    try #require(ok == 1)
+                } else {
+                    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+                    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                    bytes = try rgbaBytes(image)
+                }
+                let spread = stride(from: 0, to: bytes.count, by: 4).map {
+                    max(bytes[$0], bytes[$0+1], bytes[$0+2]) - min(bytes[$0], bytes[$0+1], bytes[$0+2])
+                }.max()!
+                // Lossy WebP can round neutral YUV values a level apart in RGB.
+                let tolerance: UInt8 = format == .webp && !settings.webpLossless ? 1 : 0
+                #expect(spread <= tolerance, "format \(format), alternate \(alternate)")
+                #expect(stride(from: 3, to: bytes.count, by: 4).allSatisfy { bytes[$0] == 255 })
+                #expect(Set(stride(from: 0, to: bytes.count, by: 4).map { bytes[$0] }).count > 1)
+            }
+        }
+    }
+
     @Test func errorDiffusionPreservesAverageToneAndHandlesNarrowImages() {
         let palette = IndexedPalette(rgb: [0,0,0,255,255,255])
         let gray = Array(repeating: [UInt8](arrayLiteral:80,80,80,255), count: 128*64).flatMap { $0 }
@@ -30,13 +130,53 @@ struct FormatTests {
         #expect(outputs[0] != outputs[1])
     }
 
-    @Test func orderedDitherOffsetsAreZeroMeanAndSymmetric() {
-        let offsets = IndexedPalette.orderedOffsets
-        #expect(offsets.count == 64)
-        let total: Int = offsets.reduce(0, +)
-        #expect(total == 0)
-        #expect(offsets.min() == -16 && offsets.max() == 16)
-        #expect(Set(offsets.map(abs)).count == 17) // 0...16
+    @Test func orderedUsesActualGrayscaleIntervals() {
+        for colors in [16, 32, 64, 128, 256] {
+            for reserve in [true, false] {
+                let palette = IndexedPalette.grayscale(colors: colors, reservingTransparency: reserve)
+                for value in 0...255 {
+                    let v = UInt8(value)
+                    let tile = Array(repeating: [v, v, v, UInt8(255)], count: 64).flatMap { $0 }
+                    let indices = palette.indices(tile, width: 8, dither: .ordered)
+                    let sum = indices.reduce(0) { $0 + Int(palette.rgb[Int($1) * 3]) }
+                    if palette.rgb.contains(v) {
+                        #expect(indices.allSatisfy { palette.rgb[Int($0) * 3] == v })
+                    }
+                    // Nearest whole dot, even for the widest interval of 19.
+                    #expect(abs(sum - value * 64) <= 9)
+                }
+            }
+        }
+    }
+
+    @Test func exactPaletteColorsRemainSolid() {
+        // The center of black's 5-bit cell is closer to (8,4,4) than to black.
+        let rgb: [UInt8] = [0,0,0, 8,4,4, 255,255,255]
+        let palette = IndexedPalette(rgb: rgb, reservingTransparency: true)
+        for i in 0..<3 {
+            let pixel = Array(rgb[(3*i)..<(3*i+3)]) + [255]
+            let input = Array(repeating: pixel, count: 64).flatMap { $0 }
+            for method in DitherMethod.allCases {
+                let indices = palette.indices(input, width: 8, dither: method)
+                #expect(indices.allSatisfy { $0 == UInt8(i+1) })
+            }
+        }
+    }
+
+    @Test func smallPalettesMixColorsAcrossWideGaps() {
+        for colors in [16, 32] {
+            let palette = IndexedPalette.fixed(colors: colors, reservingTransparency: true)
+            let pixel: [UInt8] = [60, 100, 180, 255]
+            let input = Array(repeating: pixel, count: 64 * 64).flatMap { $0 }
+            for method in [DitherMethod.ordered, .floydSteinberg, .sierra] {
+                let indices = palette.indices(input, width: 64, dither: method)
+                #expect(!indices.contains(0))
+                for channel in 0..<3 {
+                    let sum = indices.reduce(0) { $0 + Int(palette.rgb[Int($1)*3 + channel]) }
+                    #expect(abs(sum / indices.count - Int(pixel[channel])) <= 10)
+                }
+            }
+        }
     }
 
     @Test func orderedDitherPatternIsCanvasAlignedForAnyWidth() {

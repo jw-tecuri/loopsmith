@@ -72,10 +72,30 @@ struct PaletteHistogram {
     }
 }
 
-struct IndexedPalette {
+/// Owned by one export, which maps its frames sequentially.
+final class IndexedPalette {
     let rgb: [UInt8]
     let lookup: [UInt8]
+    private let grayLevels: Int
+
+    // Use all eight bits for gray. The RGB lookup would collapse them to 32 shades.
+    private init(grayLevels: Int, reserve: Bool) {
+        self.grayLevels = grayLevels
+        var entries: [UInt8] = reserve ? [0, 0, 0] : []
+        for i in 0..<grayLevels {
+            let value = UInt8((i * 255 + (grayLevels - 1) / 2) / (grayLevels - 1))
+            entries += [value, value, value]
+        }
+        rgb = entries
+        lookup = (0..<256).map { UInt8(($0 * (grayLevels - 1) + 127) / 255 + (reserve ? 1 : 0)) }
+    }
+
+    static func grayscale(colors: Int, reservingTransparency reserve: Bool) -> IndexedPalette {
+        IndexedPalette(grayLevels: colors - (reserve ? 1 : 0), reserve: reserve)
+    }
+
     init(rgb: [UInt8], reservingTransparency: Bool = false) {
+        grayLevels = 0
         // Keep index zero out of the color search. A leading key also minimizes PNG tRNS.
         self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
         var table = [UInt8](repeating: 0, count: 32768)
@@ -89,8 +109,16 @@ struct IndexedPalette {
             }
             table[key] = UInt8(index + (reservingTransparency ? 1 : 0))
         }
+        // Prefer a color in the cell over an adjacent color closer to its center.
+        for i in stride(from: 0, to: rgb.count, by: 3) {
+            table[Self.key(rgb, i)] = UInt8(i / 3 + (reservingTransparency ? 1 : 0))
+        }
         lookup = table
     }
+    private static func key(_ bytes: [UInt8], _ i: Int) -> Int {
+        (Int(bytes[i]) >> 3) << 10 | (Int(bytes[i+1]) >> 3) << 5 | (Int(bytes[i+2]) >> 3)
+    }
+
     static func fixed(colors: Int, reservingTransparency: Bool = false) -> IndexedPalette {
         let bits = Int(log2(Double(colors)))
         let rb = (bits+2)/3, gb = (bits+1)/3, bb = bits/3
@@ -105,9 +133,60 @@ struct IndexedPalette {
         }
         return IndexedPalette(rgb: rgb, reservingTransparency: reservingTransparency)
     }
-    /// Bayer 8×8 threshold map (fixed in canvas space to avoid temporal shimmer) as signed offsets
-    /// of about ±16 levels, centered on zero so Ordered dithering does not shift average brightness.
-    static let orderedOffsets: [Int] = bayer.map { (level: Int) -> Int in Int(((Double(level) - 31.5) / 2).rounded()) }
+    // Build the mix table only for Ordered, and share it across frames.
+    private lazy var ordered = grayLevels > 0 ? grayMixes() : colorMixes()
+
+    // Compare the fractional position between actual rounded shades to each
+    // Bayer threshold. Exact palette values always stay solid.
+    private func grayMixes() -> [UInt8] {
+        let first = rgb.count / 3 - grayLevels
+        var table = [UInt8](repeating: 0, count: 256 * 64)
+        var low = first
+        for value in 0...255 {
+            while Int(rgb[3 * (low + 1)]) < value { low += 1 }
+            let a = Int(rgb[3 * low]), b = Int(rgb[3 * (low + 1)])
+            for rank in 0..<64 {
+                let higher = (value - a) * 128 > (2 * rank + 1) * (b - a)
+                table[value * 64 + rank] = UInt8(higher ? low + 1 : low)
+            }
+        }
+        return table
+    }
+
+    // Approximate each 5-bit RGB cell with 16 samples (512 KiB per palette).
+    // Carry the residual within the mix, never between pixels or frames.
+    private func colorMixes() -> [UInt8] {
+        let brightness = stride(from: 0, to: rgb.count, by: 3).map { i in
+            299 * Int(rgb[i]) + 587 * Int(rgb[i+1]) + 114 * Int(rgb[i+2])
+        }
+        var table = [UInt8](repeating: 0, count: lookup.count * 16)
+        var mix = [UInt8](repeating: 0, count: 16)
+        for key in lookup.indices {
+            let nearest = lookup[key]
+            if Self.key(rgb, Int(nearest) * 3) == key {
+                for i in mix.indices { table[key * 16 + i] = nearest }
+                continue
+            }
+            let r = (key >> 10) * 8 + 4, g = ((key >> 5) & 31) * 8 + 4, b = (key & 31) * 8 + 4
+            var er = 0, eg = 0, eb = 0
+            for i in mix.indices {
+                let red = min(255, max(0, r + er)) >> 3
+                let green = min(255, max(0, g + eg)) >> 3
+                let blue = min(255, max(0, b + eb)) >> 3
+                let index = lookup[red << 10 | green << 5 | blue]
+                mix[i] = index
+                let offset = Int(index) * 3
+                er += r - Int(rgb[offset])
+                eg += g - Int(rgb[offset+1])
+                eb += b - Int(rgb[offset+2])
+            }
+            // Give brighter entries consistent positions in neighboring cells.
+            mix.sort { brightness[Int($0)] < brightness[Int($1)] }
+            for i in mix.indices { table[key * 16 + i] = mix[i] }
+        }
+        return table
+    }
+
     private static let bayer: [Int] = [
         0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,
         2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21
@@ -116,14 +195,17 @@ struct IndexedPalette {
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
-        let offsets = Self.orderedOffsets
+        let table = dither == .ordered ? ordered : lookup
         var result = [UInt8](repeating: 0, count: rgba.count/4)
         for pixel in result.indices {
-            let delta = dither == .ordered ? offsets[((pixel/width)&7)*8 + ((pixel%width)&7)] : 0
-            let r = max(0,min(255,Int(rgba[pixel*4])+delta)) >> 3
-            let g = max(0,min(255,Int(rgba[pixel*4+1])+delta)) >> 3
-            let b = max(0,min(255,Int(rgba[pixel*4+2])+delta)) >> 3
-            result[pixel] = lookup[r<<10 | g<<5 | b]
+            let i = pixel * 4
+            let key = grayLevels > 0 ? Int(rgba[i]) : Self.key(rgba, i)
+            if dither == .ordered {
+                let rank = Self.bayer[((pixel/width)&7)*8 + ((pixel%width)&7)]
+                result[pixel] = table[grayLevels > 0 ? key * 64 + rank : key * 16 + rank / 4]
+            } else {
+                result[pixel] = table[key]
+            }
         }
         return result
     }
@@ -150,7 +232,7 @@ struct IndexedPalette {
                 let r = Int(corrected.x.rounded()) >> 3
                 let g = Int(corrected.y.rounded()) >> 3
                 let b = Int(corrected.z.rounded()) >> 3
-                let index = lookup[r << 10 | g << 5 | b]
+                let index = grayLevels > 0 ? lookup[Int(corrected.x.rounded())] : lookup[r << 10 | g << 5 | b]
                 result[pixel] = index
                 let offset = Int(index) * 3
                 let error = corrected - SIMD3(Float(rgb[offset]), Float(rgb[offset+1]), Float(rgb[offset+2]))

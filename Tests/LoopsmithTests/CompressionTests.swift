@@ -88,22 +88,26 @@ struct CompressionTests {
         }
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func pngDeltasPreserveSparseAndRepeatedFrames(indexed: Bool, sparse: Bool) throws {
+    enum PNGMode: CaseIterable, Sendable { case rgb, grayscale, indexed }
+
+    @Test(arguments: PNGMode.allCases, [false, true])
+    func pngDeltasPreserveSparseAndRepeatedFrames(mode: PNGMode, sparse: Bool) throws {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let result = folder.appendingPathComponent("delta.png")
-        let settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
-                                      format: .apng, colors: 16, reduceAPNGColors: indexed)
-        let palette = indexed ? IndexedPalette.fixed(colors: 16, reservingTransparency: true) : nil
+        var settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
+                                      format: .apng, colors: 16, reduceAPNGColors: mode == .indexed)
+        settings.grayscale = mode == .grayscale
+        let palette = mode == .indexed ? IndexedPalette.fixed(colors: 16, reservingTransparency: true) : nil
         let writer = try APNGWriter(url: result, settings: settings, palette: palette, allowKey: true)
         var pictures = [[UInt8]]()
         var state: UInt32 = 123
         var rgba = [UInt8]()
         for _ in 0..<(96 * 64) {
             state = state &* 1664525 &+ 1013904223
-            rgba.append(contentsOf: [UInt8(state >> 25), UInt8(truncatingIfNeeded: state >> 16),
-                                     UInt8(truncatingIfNeeded: state >> 8), 255])
+            let v = UInt8(state >> 25)
+            rgba += settings.grayscale ? [v, v, v, 255] :
+                [v, UInt8(truncatingIfNeeded: state >> 16), UInt8(truncatingIfNeeded: state >> 8), 255]
         }
         for i in 0..<4 {
             if i == 1 { rgba.replaceSubrange(0..<4, with: [255, 255, 255, 255]) }
@@ -167,22 +171,26 @@ struct CompressionTests {
         #expect(decoded.elementsEqual(rgba))
     }
 
-    @Test func lateRGBKeyCollisionRequiresOpaqueRetry() throws {
+    @Test(arguments: [false, true])
+    func lateKeyCollisionRequiresOpaqueRetry(grayscale: Bool) throws {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 64, height: 64,
+        var settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 64, height: 64,
                                       crop: Crop(), format: .apng)
+        settings.grayscale = grayscale
         var first = [UInt8]()
         for i in 0..<4096 {
-            first += [128, UInt8(i % 251), UInt8(i / 64), 255]
+            let v = UInt8(i % 251)
+            first += grayscale ? [v, v, v, 255] : [128, v, UInt8(i / 64), 255]
         }
         var sparse = first
-        sparse[0] = 255
-        sparse[sparse.count - 4] = 255
+        sparse.replaceSubrange(0..<4, with: [255, 255, 255, 255])
+        sparse.replaceSubrange((sparse.count-4)..., with: [255, 255, 255, 255])
         var last = sparse
-        // Every possible (0, 0, blue) key now represents an opaque pixel.
-        for blue in 0..<256 {
-            last.replaceSubrange((4*blue)..<(4*blue+4), with: [0, 0, UInt8(blue), 255])
+        // Every candidate key now represents an opaque pixel.
+        for i in 0..<256 {
+            let v = UInt8(i)
+            last.replaceSubrange((4*i)..<(4*i+4), with: grayscale ? [v, v, v, 255] : [0, 0, v, 255])
         }
         let trial = try APNGWriter(url: folder.appendingPathComponent("trial.png"), settings: settings,
                                    palette: nil, allowKey: true)

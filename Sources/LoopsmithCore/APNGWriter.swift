@@ -7,7 +7,7 @@ final class APNGWriter {
     enum Retry: Error { case opaque(Double) }
 
     private let allowKey: Bool
-    private var usedBlues = [Bool](repeating: false, count: 256)
+    private var usedKeys = [Bool](repeating: false, count: 256)
     private var key: UInt8?
     private var headerEnd: UInt64 = 0
     private let file: FileHandle
@@ -24,7 +24,7 @@ final class APNGWriter {
         self.settings = s
         self.palette = palette
         self.allowKey = allowKey && s.frameCount > 1
-        let channels = palette == nil ? 3 : 1
+        let channels = palette == nil && !s.grayscale ? 3 : 1
         delta = PNGDelta(width: s.width, height: s.height, channels: channels)
         pixels = [UInt8](repeating: 0, count: (s.width * channels + 1) * s.height)
         scratch = [UInt8](repeating: 0, count: Int(compressBound(UInt(pixels.count))))
@@ -35,7 +35,8 @@ final class APNGWriter {
         try file.write(contentsOf: Data([137,80,78,71,13,10,26,10]))
         var header = Data()
         header.put(UInt32(s.width)); header.put(UInt32(s.height))
-        header.append(contentsOf: [8, palette == nil ? 2 : 3, 0, 0, 0])
+        let colorType: UInt8 = palette != nil ? 3 : s.grayscale ? 0 : 2
+        header.append(contentsOf: [8, colorType, 0, 0, 0])
         try file.write(contentsOf: chunk("IHDR", header))
         try file.write(contentsOf: chunk("sRGB", Data([0])))
         if let palette { try file.write(contentsOf: chunk("PLTE", Data(palette.rgb))) }
@@ -102,21 +103,29 @@ final class APNGWriter {
         return first
     }
 
-    private func fillRGB(_ rgba: [UInt8]) throws {
-        let w = settings.width, stride = w * 3 + 1
+    private func fillDirect(_ rgba: [UInt8]) throws {
+        let w = settings.width, stride = w * delta.channels + 1
         var src = 0
         for y in 0..<settings.height {
             let row = y * stride
             var i = row + 1
-            for _ in 0..<w {
-                pixels[i] = rgba[src]; pixels[i+1] = rgba[src+1]; pixels[i+2] = rgba[src+2]
-                // Track candidate keys (0, 0, blue) across the entire animation.
-                if rgba[src] == 0 && rgba[src+1] == 0 { usedBlues[Int(rgba[src+2])] = true }
-                src += 4; i += 3
+            if settings.grayscale {
+                for _ in 0..<w {
+                    pixels[i] = rgba[src]
+                    usedKeys[Int(rgba[src])] = true
+                    src += 4; i += 1
+                }
+            } else {
+                for _ in 0..<w {
+                    pixels[i] = rgba[src]; pixels[i+1] = rgba[src+1]; pixels[i+2] = rgba[src+2]
+                    // Track candidate keys (0, 0, blue) across the entire animation.
+                    if rgba[src] == 0 && rgba[src+1] == 0 { usedKeys[Int(rgba[src+2])] = true }
+                    src += 4; i += 3
+                }
             }
-            pixels[row] = delta.rgbFilter(pixels, row: row)
+            pixels[row] = delta.rowFilter(pixels, row: row)
         }
-        if let key, usedBlues[Int(key)] {
+        if let key, usedKeys[Int(key)] {
             // A later opaque pixel needs the key already used by earlier deltas.
             throw Retry.opaque(Double(frame) / Double(settings.frameCount + 1))
         }
@@ -130,7 +139,7 @@ final class APNGWriter {
                 let i = y * (w+1) + 1
                 pixels.replaceSubrange(i..<(i+w), with: indices[(y*w)..<(y*w+w)])
             }
-        } else { try fillRGB(rgba) }
+        } else { try fillDirect(rgba) }
         var rect = PNGDelta.Region(x: 0, y: 0, width: w, height: h, changed: w*h)
         var blend: UInt8 = 0
         let full = palette == nil
@@ -144,7 +153,12 @@ final class APNGWriter {
                 let data = try compress(delta.scanlines(region, pixels: pixels, previous: previous, transparent: key))
                 guard data.count < best.count else { return }
                 if let key, self.key == nil {
-                    let alpha = chunk("tRNS", palette == nil ? Data([0, 0, 0, 0, 0, key]) : Data([0]))
+                    // Indexed alpha, one 16-bit gray sample, or three 16-bit RGB samples.
+                    let payload: Data
+                    if palette != nil { payload = Data([0]) }
+                    else if settings.grayscale { payload = Data([0, key]) }
+                    else { payload = Data([0, 0, 0, 0, 0, key]) }
+                    let alpha = chunk("tRNS", payload)
                     guard data.count + alpha.count < best.count else { return }
                     try insertTransparency(alpha)
                     self.key = key
@@ -155,8 +169,8 @@ final class APNGWriter {
             }
             if area < w*h { try consider(nil) }
             if allowKey, region.changed > 0, region.changed < area {
-                // Prefer a saturated blue over black to reduce the chance of a later collision.
-                let candidate: UInt8? = palette == nil ? usedBlues.lastIndex(of: false).map { UInt8($0) } : 0
+                // Use an unused shade or blue value. Indexed animations reserve entry zero.
+                let candidate: UInt8? = palette == nil ? usedKeys.lastIndex(of: false).map { UInt8($0) } : 0
                 if let value = key ?? candidate { try consider(value) }
             }
         }

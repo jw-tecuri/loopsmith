@@ -87,6 +87,7 @@ public struct ExportSettings: Sendable {
     public var colorMode: GIFColorMode
     public var format: OutputFormat
     public var colors: Int
+    public var grayscale = false
     public var optimizePalette: Bool
     public var dither: DitherMethod
     public var webpLossless: Bool

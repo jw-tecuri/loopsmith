@@ -288,16 +288,56 @@ public struct VideoInfo: Sendable {
     }
 }
 
+/// Convert encoded sRGB to linear-light luminance, then round back to 8-bit sRGB.
+private enum SRGBGray {
+    private static func linear(_ value: Double) -> Double {
+        let v = value / 255
+        return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+
+    private static let channels = (0...255).map { linear(Double($0)) }
+    // A gray level rounds up at the linear equivalent of its encoded half-step.
+    // The final threshold lies above white, so 255 never rounds up.
+    private static let thresholds = (0...255).map { linear(Double($0) + 0.5) }
+    private static let bins = 4096
+    private static let lowerLevels: [UInt8] = {
+        var level = 0
+        return (0...bins).map { index in
+            let lower = Double(index) / Double(bins)
+            while lower >= thresholds[level] { level += 1 }
+            return UInt8(level)
+        }
+    }()
+
+    static func value(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> UInt8 {
+        let luminance = 0.2126 * channels[Int(red)] + 0.7152 * channels[Int(green)] + 0.0722 * channels[Int(blue)]
+        // A bin is narrower than the smallest sRGB step (1 / (255 * 12.92)).
+        // One comparison gives exact rounding without a per-pixel power function.
+        let level = lowerLevels[Int(luminance * Double(bins))]
+        return luminance >= thresholds[Int(level)] ? level + 1 : level
+    }
+}
+
 public enum FrameProcessor {
-    public static func render(_ image: CGImage, crop: Crop, width: Int, height: Int) throws -> CGImage {
+    public static func render(_ image: CGImage, crop: Crop, width: Int, height: Int, grayscale: Bool = false) throws -> CGImage {
         guard crop.isValid, width > 0, height > 0 else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
         let rect = crop.pixelRect(width: image.width, height: image.height)
         guard !rect.isEmpty, let cropped = image.cropping(to: rect),
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw LoopsmithError.imageProcessing }
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { throw LoopsmithError.imageProcessing }
         ctx.interpolationQuality = .high
         ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if grayscale {
+            guard let data = ctx.data else { throw LoopsmithError.imageProcessing }
+            for y in 0..<height {
+                let row = data.advanced(by: y * ctx.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+                for i in stride(from: 0, to: width * 4, by: 4) {
+                    let gray = SRGBGray.value(row[i], row[i+1], row[i+2])
+                    row[i] = gray; row[i+1] = gray; row[i+2] = gray
+                }
+            }
+        }
         guard let result = ctx.makeImage() else { throw LoopsmithError.imageProcessing }
         return result
     }

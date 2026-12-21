@@ -1,4 +1,4 @@
-/// RGB or indexed scanlines with one filter byte at the start of each row.
+/// RGB, grayscale or indexed scanlines with one filter byte at the start of each row.
 struct PNGDelta {
     let width: Int
     let height: Int
@@ -21,14 +21,14 @@ struct PNGDelta {
 
     /// Score signed residuals at every seventh byte so the sample cycles
     /// through all RGB channels without evaluating five filters for every byte.
-    func rgbFilter(_ pixels: [UInt8], row: Int) -> UInt8 {
+    func rowFilter(_ pixels: [UInt8], row: Int) -> UInt8 {
         func cost(_ byte: UInt8) -> Int { abs(Int(Int8(bitPattern: byte))) }
         var none = 0, sub = 0, up = 0, average = 0, paeth = 0
         var i = row + 1
         while i < row + stride {
-            let v = pixels[i], a = i > row + 3 ? pixels[i - 3] : 0
+            let v = pixels[i], a = i > row + channels ? pixels[i - channels] : 0
             let b = row > 0 ? pixels[i - stride] : 0
-            let c = row > 0 && i > row + 3 ? pixels[i - stride - 3] : 0
+            let c = row > 0 && i > row + channels ? pixels[i - stride - channels] : 0
             none += cost(v)
             sub += cost(v &- a)
             up += cost(v &- b)

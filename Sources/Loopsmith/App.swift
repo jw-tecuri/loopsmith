@@ -187,6 +187,7 @@ final class Editor: ObservableObject {
     @Published var format: OutputFormat = .gif
     @Published var colors = 256
     @Published var optimizePalette = true
+    @Published var grayscale = false
     @Published var dither: DitherMethod = .ordered
     @Published var compression = ExportSettings.Compression()
     @Published var webpLossless = false
@@ -467,14 +468,16 @@ final class Editor: ObservableObject {
         }
         return position
     }
-    /// Frames are counted from the first frame, which can start after 0 (an empty edit before the video).
-    var videoFrameCount: Int { info?.frameCount ?? 1 }
     /// 1-based number of the frame on screen, from the file's frame times.
     func frameNumber(at time: Double) -> Int { (info?.frameIndex(at: time) ?? 0) + 1 }
     var currentFrame: Int { frameNumber(at: playhead) }
-    var normalizedCropRatio: Double? {
-        guard keepCropRatio, let info else { return nil }
-        return cropAspect * Double(info.height) / Double(info.width)
+    /// Source raster positions, independent of export step, speed and loop delay.
+    var selectionPosition: (frame: Int, count: Int, seconds: Double, duration: Double)? {
+        guard let info else { return nil }
+        let first = frameNumber(at: start)
+        let offset = currentFrame - first
+        let last = endMarker == info.duration ? info.frameCount : frameNumber(at: endMarker) - (endIsBoundary ? 1 : 0)
+        return (offset < 0 ? offset : offset + 1, last - first + 1, playhead - start, selectionEnd - start)
     }
     /// Crop in source pixels, exactly as the export will cut it.
     func pixelCrop(_ field: CropPixelField) -> Int {
@@ -523,7 +526,14 @@ final class Editor: ObservableObject {
         }
         let sourceAspect = Double(info.width) / Double(info.height)
         cropAspect = preset == .original ? sourceAspect : preset.ratio ?? cropPixelAspect
-        crop = crop.fitting(ratio: cropAspect / sourceAspect)
+        // Fit the exported pixels. An already rounded 16:9 crop (e.g. 102×57)
+        // must not lose another pixel each time the preset is applied.
+        let rect = crop.pixelRect(width: info.width, height: info.height)
+        let fits = cropAspect >= 1 ? (rect.width / cropAspect).rounded() == rect.height
+                                   : (rect.height * cropAspect).rounded() == rect.width
+        let pixels = crop.snappedToPixels(width: info.width, height: info.height)
+        crop = fits ? pixels : pixels.fitting(ratio: cropAspect / sourceAspect)
+            .snappedToAspect(cropAspect, width: info.width, height: info.height)
     }
     var busy: Bool { loading || exporting }
     /// Width / height of the current crop in the source pixels the export uses.
@@ -543,6 +553,7 @@ final class Editor: ObservableObject {
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         settings.compression = compression
+        settings.grayscale = grayscale
         return info.map { settings.forVideo($0) } ?? settings
     }
     var sampleTimes: [Double] { sampleTimes(in: nil) }
