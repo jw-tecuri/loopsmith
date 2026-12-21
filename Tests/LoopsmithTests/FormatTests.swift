@@ -284,7 +284,7 @@ struct FormatTests {
                                               loopType: .palindrome, loopCount: loop ? 0 : 1)
                 if format == .webp && loop {
                     settings.compression.webpMethod = 6
-                    settings.compression.webpMinimizeSize = true
+                    settings.compression.webpMinimizeLosslessSize = true
                     settings.compression.webpEffort = 90
                 }
                 let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))

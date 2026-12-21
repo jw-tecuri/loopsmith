@@ -5,21 +5,29 @@ import Testing
 @testable import Loopsmith
 
 struct CompressionTests {
-    @MainActor @Test func controlsReachOnlyTheirEncoder() throws {
+    @MainActor @Test func webpModesKeepSeparateSlidersAndMinimizeChoicesButShareMethod() {
         let model = Editor()
         let defaults = model.settings.compression
         #expect(defaults.pngLevel == 6)
-        #expect(!defaults.webpMinimizeSize && defaults.webpMethod == 4 && defaults.webpEffort == 75)
+        #expect(defaults.webpMethod == 4 && defaults.webpEffort == 50)
+        model.format = .webp
+        #expect(model.settings.webpMinimizeSize && model.settings.webpEncoderQuality == 80)
+        model.webpLossless = true
+        #expect(!model.settings.webpMinimizeSize && model.settings.webpEncoderQuality == 50)
+        model.webpLossless = false
         model.compression.pngLevel = 9
-        model.compression.webpMinimizeSize = true
+        model.compression.webpMinimizeLossySize = false
         model.compression.webpMethod = 5
         model.compression.webpEffort = 99
-        model.format = .webp
         model.webpQuality = 43
         #expect(model.settings.webpEncoderQuality == 43)
         model.webpLossless = true
         #expect(model.settings.webpEncoderQuality == 99)
-        #expect(model.settings.compression.webpMethod == 5 && model.settings.compression.webpMinimizeSize)
+        model.compression.webpMinimizeLosslessSize = true
+        model.webpLossless = false
+        #expect(!model.settings.webpMinimizeSize && model.settings.webpEncoderQuality == 43)
+        model.webpLossless = true
+        #expect(model.settings.compression.webpMethod == 5 && model.settings.webpMinimizeSize)
         model.format = .apng
         #expect(model.settings.compression.pngLevel == 9)
     }
@@ -41,6 +49,8 @@ struct CompressionTests {
         settings.webpLossless = true
         #expect(settings.problem(duration: 1) != nil)
         settings.compression.webpMethod = 6
+        #expect(settings.problem(duration: 1) != nil)
+        settings.compression.webpEffort = .nan
         #expect(settings.problem(duration: 1) != nil)
         settings.compression.webpEffort = 100
         #expect(settings.problem(duration: 1) == nil)

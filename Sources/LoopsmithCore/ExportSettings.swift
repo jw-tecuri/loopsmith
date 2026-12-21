@@ -51,19 +51,22 @@ public struct ExportSettings: Sendable {
     public struct Compression: Sendable {
         public static let pngLevels = 1...9
         public static let webpMethods = 0...6
-        public static let webpEfforts = 0...100
         public var pngLevel = 6
-        public var webpMinimizeSize = false
+        public var webpMinimizeLossySize = true
+        public var webpMinimizeLosslessSize = false
         public var webpMethod = 4
-        public var webpEffort = 75
+        public var webpEffort = 50.0
         public init() {}
     }
     public var compression = Compression()
     public var reservesTransparency: Bool {
         usesPalette && frameCount > 1
     }
+    public var webpMinimizeSize: Bool {
+        webpLossless ? compression.webpMinimizeLosslessSize : compression.webpMinimizeLossySize
+    }
     /// libwebp interprets quality as encoding effort in lossless mode.
-    public var webpEncoderQuality: Double { webpLossless ? Double(compression.webpEffort) : webpQuality }
+    public var webpEncoderQuality: Double { webpLossless ? compression.webpEffort : webpQuality }
     /// GIF and APNG use 16-bit delay counts; WebP uses 24-bit millisecond delays.
     private var maximumFrameDelayTicks: Double {
         switch format {
@@ -227,10 +230,8 @@ public struct ExportSettings: Sendable {
         if usesPalette && !Self.colorChoices.contains(colors) { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
         if format == .webp {
             guard Compression.webpMethods.contains(compression.webpMethod) else { return "Set a WebP method of 0–6." }
-            if webpLossless {
-                guard Compression.webpEfforts.contains(compression.webpEffort) else { return "Set WebP effort to 0–100." }
-            } else if !Self.webpQualityRange.contains(webpQuality) {
-                return "Set a WebP quality of 0–100."
+            guard Self.webpQualityRange.contains(webpEncoderQuality) else {
+                return webpLossless ? "Set WebP effort to 0–100." : "Set a WebP quality of 0–100."
             }
         }
         if format == .apng, !Compression.pngLevels.contains(compression.pngLevel) {

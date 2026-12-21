@@ -355,19 +355,22 @@ struct ContentView: View {
                     Toggle("Lossless", isOn: $model.webpLossless)
                         .buttonHelp("Preserve the rendered pixels without lossy compression.")
                     if model.webpLossless {
-                        integerControl("Effort", value: $model.compression.webpEffort, range: ExportSettings.Compression.webpEfforts,
-                                       help: "Lossless compression effort (0–100). Higher values take longer and preserve the same pixels.")
+                        webpSlider("Effort", value: $model.compression.webpEffort,
+                                   help: "Higher effort can reduce file size but takes longer. All settings preserve the same pixels.")
                     } else {
-                        HStack { Text("Quality"); Spacer(); Text("\(Int(model.webpQuality))").monospacedDigit() }
-                        Slider(value: $model.webpQuality, in: ExportSettings.webpQualityRange, step: 1).accessibilityLabel("WebP quality")
-                            .controlHelp("Higher quality preserves more detail and usually increases file size.")
+                        webpSlider("Quality", value: $model.webpQuality,
+                                   help: "Higher quality preserves more detail and usually increases file size.")
                     }
-                    note(model.webpLossless ? "Lossless compression." : "Higher quality preserves more detail and usually increases file size.")
-                    integerControl("Method", value: $model.compression.webpMethod, range: ExportSettings.Compression.webpMethods,
-                                   help: "WebP encoding method. 0 is fastest, 4 is standard and 6 can be much slower.")
-                    Toggle("Minimize size", isOn: $model.compression.webpMinimizeSize)
+                    Picker("Method", selection: $model.compression.webpMethod) {
+                        ForEach(ExportSettings.Compression.webpMethods, id: \.self) { method in Text("\(method)").tag(method) }
+                    }
+                    .buttonHelp("WebP encoding method. 0 is fastest, 4 is standard and 6 can be much slower.")
+                    let minimizeSize = model.webpLossless
+                        ? $model.compression.webpMinimizeLosslessSize
+                        : $model.compression.webpMinimizeLossySize
+                    Toggle("Minimize size", isOn: minimizeSize)
                         .buttonHelp("Spend more time comparing ways to encode each frame. Disables periodic keyframes.")
-                    if model.compression.webpMethod == 6 || model.compression.webpMinimizeSize {
+                    if model.compression.webpMethod == 6 || minimizeSize.wrappedValue {
                         note("Extra compression can make export much slower.")
                     }
                 case .apng:
@@ -389,6 +392,16 @@ struct ContentView: View {
                 .padding(.trailing, 14)
         }.disabled(model.info == nil)
     }
+
+    @ViewBuilder
+    private func webpSlider(_ label: String, value: Binding<Double>, help: String) -> some View {
+        HStack { Text(label); Spacer(); Text("\(Int(value.wrappedValue))").monospacedDigit() }
+        Slider(value: value, in: ExportSettings.webpQualityRange, step: 1)
+            .accessibilityLabel("WebP \(label.lowercased())")
+            .controlHelp(help)
+        note(help)
+    }
+
     var paletteControls: some View {
         Group {
             Picker(model.grayscale ? "Shades" : "Colors", selection: $model.colors) {

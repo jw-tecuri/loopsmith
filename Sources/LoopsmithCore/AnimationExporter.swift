@@ -160,7 +160,7 @@ public actor AnimationExporter {
         if settings.format == .webp {
             webp = LoopsmithWebPCreate(Int32(settings.width), Int32(settings.height), Int32(settings.loopCount),
                                       settings.webpLossless ? 1 : 0, Float(settings.webpEncoderQuality),
-                                      Int32(settings.compression.webpMethod), settings.compression.webpMinimizeSize ? 1 : 0, webpByteLimit)
+                                      Int32(settings.compression.webpMethod), settings.webpMinimizeSize ? 1 : 0, webpByteLimit)
             guard webp != nil else { throw LoopsmithError.encoding("libwebp could not start the encoder") }
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
