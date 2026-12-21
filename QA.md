@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Ordered RGB dithering. 135 tests passed. Release build and 480 benchmark exports completed. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 128 tests passed with serialized editor cases and the simplified Ordered brightness calculation. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Weighted K-means refinement. 128 tests passed. Compared release exports with the five-iteration prototype. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Selection readout, locked crops, grayscale and palette-aware dithering. 125 tests passed. No manual GUI pass. |
@@ -37,7 +38,7 @@ APNG checks cover all nine compression levels, sparse and repeated frames, RGB a
 
 Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
 
-Optimized palette tests cover pixel weighting, the five-iteration cap, rounding and adjacent bins that fit without merging. Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
+Optimized palette tests cover pixel weighting, the five-iteration cap, rounding and adjacent bins that fit without merging. Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. RGB tests fill every supported palette size, check blends within occupied 5-bit cells and exercise opaque index 255 with transparency reserved. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
 
 ## Rechecking performance
 
@@ -89,6 +90,12 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 22 | Grayscale | landscape | Enable Grayscale and export each format, including both GIF modes and APNG with and without Reduce colors. In custom GIF and reduced-color APNG, try 16 shades, enable Optimize palette, switch to 256 and back, then toggle Grayscale. | The source preview stays in color. Export Preview shows shades of gray. Grayscale optimization starts off, is hidden at 256 shades and returns checked at 16. The RGB setting is independent. |
 
 # Testing history
+
+## Ordered RGB dithering within occupied palette cells — 2026-12-21
+
+Compared against `f54dead` on a dark gradient, a color gradient, a test chart and a moving fractal. Each synthetic clip contributed 24 frames at 320 × 180. Ran three release exports per setting with 16, 32, 64, 128 and 256 palette slots, fixed and optimized RGB palettes, custom GIF and reduced-color APNG (480 exports). All 80 GIF/APNG pairs decoded to matching pixels. Times include palette preparation and writing. Each scene uses the median of three runs.
+
+With a 256-entry limit and optimization enabled, RGB RMSE measured on 4 × 4 block averages fell 27.2% against full-color renders. Individual pixel RMSE rose 1.4% from added texture. Mean GIF size grew 37.4% and time grew 3.9%. Mean APNG size grew 31.5% and time grew 13.5%. The dark gradient previously showed solid bands with Ordered. Its GIF grew from 66,655 to 243,219 bytes as local error fell 81%. The test chart's local error rose 0.4%. Fixed palettes changed little across sizes. Check smooth gradients and fine detail separately at native scale.
 
 ## Optimized RGB palettes — 2026-12-21
 

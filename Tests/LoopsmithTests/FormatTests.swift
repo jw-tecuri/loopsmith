@@ -232,6 +232,47 @@ struct FormatTests {
         }
     }
 
+    @Test func orderedRGBUsesLowBitsEvenWhenEverySampledCellFits() {
+        // Every bin has a palette entry. The old lookup rendered this ramp as
+        // solid bands even though most input colors were between entries.
+        for colors in ExportSettings.colorChoices {
+            var histogram = PaletteHistogram()
+            var samples: [UInt8] = [36, 36, 36, 255, 44, 44, 44, 255]
+            // Fill the remaining opaque slots with distinct bins far from the ramp.
+            for i in 0..<(colors - 3) {
+                samples += [UInt8(i / 32 * 8), UInt8(i % 32 * 8), 240, 255]
+            }
+            histogram.add(samples)
+            let palette = IndexedPalette(rgb: histogram.palette(colors: colors - 1), reservingTransparency: true)
+            #expect(palette.rgb.count == colors * 3)
+            for value in UInt8(36)...44 {
+                let tile = Array(repeating: [value, value, value, UInt8(255)], count: 64).flatMap { $0 }
+                let indices = palette.indices(tile, width: 8, dither: .ordered)
+                #expect(!indices.contains(0))
+                let sum = indices.reduce(0) { $0 + Int(palette.rgb[Int($1) * 3]) }
+                #expect(sum == 64 * Int(value))
+                #expect(Set(indices).count == (value == 36 || value == 44 ? 1 : 2))
+                #expect(indices == palette.indices(tile, width: 8, dither: .ordered))
+            }
+        }
+    }
+
+    @Test func orderedRGBDistinguishesColorsSharingOneCell() {
+        // Both reds share a cell. In an animated 256-entry palette the second
+        // one uses index 255, which must remain a valid opaque color.
+        var rgb = (0..<253).flatMap { (i: Int) -> [UInt8] in [0, UInt8(i), 200] }
+        rgb += [96, 0, 0, 102, 0, 0]
+        let palette = IndexedPalette(rgb: rgb, reservingTransparency: true)
+        let cases: [(UInt8, Int)] = [(96, 0), (99, 32), (102, 64)]
+        for (red, expectedHigh) in cases {
+            let pixel: [UInt8] = [red, 0, 0, 255]
+            let tile = Array(repeating: pixel, count: 64).flatMap { $0 }
+            let indices = palette.indices(tile, width: 8, dither: .ordered)
+            #expect(indices.allSatisfy { $0 == 254 || $0 == 255 })
+            #expect(indices.filter { $0 == 255 }.count == expectedHigh)
+        }
+    }
+
     @Test func smallPalettesMixColorsAcrossWideGaps() {
         for colors in [16, 32] {
             let palette = IndexedPalette.fixed(colors: colors, reservingTransparency: true)
