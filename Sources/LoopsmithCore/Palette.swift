@@ -205,8 +205,11 @@ final class IndexedPalette {
     // Approximate each 5-bit RGB cell with 16 samples (512 KiB per palette).
     // Carry the residual within the mix, never between pixels or frames.
     private func colorMixes() -> [UInt8] {
-        let brightness = stride(from: 0, to: rgb.count, by: 3).map { i in
-            299 * Int(rgb[i]) + 587 * Int(rgb[i+1]) + 114 * Int(rgb[i+2])
+        let brightness = stride(from: 0, to: rgb.count, by: 3).map { i -> Int in
+            let red = 299 * Int(rgb[i])
+            let green = 587 * Int(rgb[i+1])
+            let blue = 114 * Int(rgb[i+2])
+            return red + green + blue
         }
         var table = [UInt8](repeating: 0, count: lookup.count * 16)
         var mix = [UInt8](repeating: 0, count: 16)

@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 128 tests passed with serialized editor cases and the simplified Ordered brightness calculation. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Weighted K-means refinement. 128 tests passed. Compared release exports with the five-iteration prototype. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Selection readout, locked crops, grayscale and palette-aware dithering. 125 tests passed. No manual GUI pass. |
 | 2026-12-20 | Apple M2 | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Compression controls. All 112 tests passed. Checked sidebar layout and compared release exports. |
@@ -25,6 +26,8 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 macOS 14 is still the declared minimum. The table records a historical build and automated test run on macOS 14; the app has not been checked there manually. GitHub retired `macos-14`, so hosted CI now targets `macos-latest`. Ongoing verification on the minimum OS would require a separate macOS 14 environment. ImageIO behavior (loop metadata, APNG timing, finalization) was investigated on macOS 27 only (`docs/IMAGEIO_AUTOMATIC.md`).
 
 ## Automated
+
+The editor suite runs one test case at a time, including parameterized playback cases. While a test awaits the main queue, AVPlayer keeps advancing. Concurrent players can cause a test to miss the first pass or sample a different queue item. Other suites still run in parallel.
 
 `bash scripts/test.sh` synthesizes its own clips and decodes the real GIF, WebP and APNG output: frame boundaries on millisecond, 90 kHz and variable-rate clocks, frames presented between track ticks (a movie clock and edit-list offset independent of the track clock), samples taking the frame whose interval contains them (24 → 50 fps on exact and millisecond clocks, a 1 ms first frame, an explicit Start just before a boundary), same-rate exports taking every frame once on rounded clocks, stable cadence and correct late export samples after a one-tick timestamp outlier, lead-ins, sub-millisecond sample spacing, crop geometry, palettes and dithering, cancellation while frames are added (including after ImageIO has started writing its scratch file; cancelling during ImageIO's finalization is manual check 12), validation reasons and the Automatic GIF memory limit, the WebP byte budget (size refusal preserves the previous file and merged samples fit a small budget), and the editor model without a window (import supersession, undecodable files, linked output size, frame-based positions, Start and End snapping, fixed End markers, loop boundaries and sample order, the frame counter around boundaries with and without a lead-in, and pausing onto a frame start).
 

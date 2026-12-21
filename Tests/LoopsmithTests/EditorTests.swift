@@ -10,6 +10,9 @@ import LoopsmithCore
 @testable import Loopsmith
 
 /// The editor model without a window: its invariants and asynchronous steps, driven the way the views do.
+// MainActor tasks interleave at every await. Run one editor case at a time
+// so other players cannot starve the main queue while playback clocks advance.
+@Suite(.serialized)
 @MainActor struct EditorTests {
     let helper = ExportTests()
 
