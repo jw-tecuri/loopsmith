@@ -124,7 +124,7 @@ struct CompressionTests {
         }
         try writer.finish()
         let data = try Data(contentsOf: result)
-        let chunks = try IndexedAPNGTests().chunks(data)
+        let chunks = try pngChunks(data)
         #expect(chunks.contains { $0.type == "tRNS" } == sparse)
         let controls = chunks.filter { $0.type == "fcTL" }
         try #require(controls.count == 4)
@@ -135,6 +135,36 @@ struct CompressionTests {
             let image = try #require(CGImageSourceCreateImageAtIndex(after, i, nil))
             #expect(try rgbaBytes(image) == pictures[i])
         }
+    }
+
+    @Test func insertingTransparencyPreservesLargeFirstFrame() throws {
+        let folder = try ExportTests().directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("large.png")
+        let settings = ExportSettings(start: 0, end: 0.2, fps: 10, width: 800, height: 480,
+                                      crop: Crop(), format: .apng)
+        let writer = try APNGWriter(url: url, settings: settings, palette: nil, allowKey: true)
+        var state: UInt32 = 123
+        var rgba = [UInt8]()
+        for _ in 0..<(settings.width * settings.height) {
+            state = state &* 1664525 &+ 1013904223
+            rgba.append(contentsOf: [UInt8(state >> 24) | 1, UInt8(truncatingIfNeeded: state >> 16),
+                                     UInt8(truncatingIfNeeded: state >> 8), 255])
+        }
+        try writer.add(rgba, milliseconds: 100)
+        rgba[0] ^= 1
+        rgba[rgba.count - 4] ^= 1
+        try writer.add(rgba, milliseconds: 100)
+        try writer.finish()
+        let chunks = try pngChunks(Data(contentsOf: url))
+        // Inserting tRNS must shift more than one 1 MiB block without altering IDAT.
+        let first = try #require(chunks.first { $0.type == "IDAT" })
+        #expect(first.payload.count > 1 << 20)
+        #expect(chunks.contains { $0.type == "tRNS" })
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 1, nil))
+        let decoded = try rgbaBytes(image)
+        #expect(decoded.elementsEqual(rgba))
     }
 
     @Test func lateRGBKeyCollisionRequiresOpaqueRetry() throws {

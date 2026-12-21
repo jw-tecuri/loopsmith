@@ -36,18 +36,18 @@ final class APNGWriter {
         var header = Data()
         header.put(UInt32(s.width)); header.put(UInt32(s.height))
         header.append(contentsOf: [8, palette == nil ? 2 : 3, 0, 0, 0])
-        try chunk("IHDR",header)
-        try chunk("sRGB",Data([0]))
-        if let palette { try chunk("PLTE", Data(palette.rgb)) }
+        try file.write(contentsOf: chunk("IHDR", header))
+        try file.write(contentsOf: chunk("sRGB", Data([0])))
+        if let palette { try file.write(contentsOf: chunk("PLTE", Data(palette.rgb))) }
         headerEnd = try file.offset()
         if s.frameCount > 1 {
             var animation = Data()
             animation.put(UInt32(s.frameCount)); animation.put(UInt32(s.loopCount))
-            try chunk("acTL",animation)
+            try file.write(contentsOf: chunk("acTL", animation))
         }
     }
 
-    private func chunk(_ kind: String, _ payload: Data) throws {
+    private func chunk(_ kind: String, _ payload: Data) -> Data {
         var bytes = Data()
         let numbered = kind == "fcTL" || kind == "fdAT"
         bytes.put(UInt32(payload.count + (numbered ? 4 : 0)))
@@ -56,14 +56,13 @@ final class APNGWriter {
         bytes.append(payload)
         let crc = bytes.withUnsafeBytes { crc32(0, $0.bindMemory(to: UInt8.self).baseAddress! + 4, UInt32($0.count - 4)) }
         bytes.put(UInt32(crc))
-        try file.write(contentsOf: bytes)
+        return bytes
     }
 
     /// tRNS must precede all frame data. Insert it once, only when the first
     /// transparent frame pays for the chunk. Move existing bytes back to front.
-    private func enableTransparency(_ value: UInt8) throws {
-        let payload = palette == nil ? Data([0, 0, 0, 0, 0, value]) : Data([0])
-        let gap = UInt64(payload.count + 12)
+    private func insertTransparency(_ bytes: Data) throws {
+        let gap = UInt64(bytes.count)
         let end = try file.offset()
         var cursor = end
         while cursor > headerEnd {
@@ -78,9 +77,8 @@ final class APNGWriter {
             try file.write(contentsOf: block)
         }
         try file.seek(toOffset: headerEnd)
-        try chunk("tRNS", payload)
+        try file.write(contentsOf: bytes)
         try file.seek(toOffset: end + gap)
-        key = value
     }
 
     private func compress(_ rows: [UInt8], full: Bool = false) throws -> Data {
@@ -104,7 +102,6 @@ final class APNGWriter {
         return first
     }
 
-    /// Sample residuals across all three channels and choose one PNG filter per row.
     private func fillRGB(_ rgba: [UInt8]) throws {
         let w = settings.width, stride = w * 3 + 1
         var src = 0
@@ -117,27 +114,7 @@ final class APNGWriter {
                 if rgba[src] == 0 && rgba[src+1] == 0 { usedBlues[Int(rgba[src+2])] = true }
                 src += 4; i += 3
             }
-            var none = 0, sub = 0, up = 0, avg = 0, paeth = 0
-            i = row + 1
-            while i < row + stride {
-                let v = pixels[i], a = i > row + 3 ? pixels[i-3] : 0
-                let b = y > 0 ? pixels[i-stride] : 0
-                let c = y > 0 && i > row + 3 ? pixels[i-stride-3] : 0
-                let p = delta.predictor(4, a, b, c)
-                func cost(_ byte: UInt8) -> Int { abs(Int(Int8(bitPattern: byte))) }
-                none += cost(v)
-                sub += cost(v &- a)
-                up += cost(v &- b)
-                avg += cost(v &- UInt8((Int(a)+Int(b))/2))
-                paeth += cost(v &- p)
-                i += 7
-            }
-            let best = min(none,sub,up,avg,paeth)
-            if y > 0 && best == up { pixels[row] = 2 }
-            else if best == sub { pixels[row] = 1 }
-            else if best == paeth { pixels[row] = 4 }
-            else if best == avg { pixels[row] = 3 }
-            else { pixels[row] = 0 }
+            pixels[row] = delta.rgbFilter(pixels, row: row)
         }
         if let key, usedBlues[Int(key)] {
             // A later opaque pixel needs the key already used by earlier deltas.
@@ -156,16 +133,22 @@ final class APNGWriter {
         } else { try fillRGB(rgba) }
         var rect = PNGDelta.Region(x: 0, y: 0, width: w, height: h, changed: w*h)
         var blend: UInt8 = 0
-        var best = try compress(palette == nil ? delta.scanlines(rect, pixels: pixels, previous: previous, transparent: nil) : pixels, full: true)
+        let full = palette == nil
+            ? delta.scanlines(rect, pixels: pixels, previous: previous, transparent: nil)
+            : pixels
+        var best = try compress(full, full: true)
         if frame > 0 {
             let region = delta.changes(pixels, from: previous)
             let area = region.width * region.height
             func consider(_ key: UInt8?) throws {
                 let data = try compress(delta.scanlines(region, pixels: pixels, previous: previous, transparent: key))
-                let firstKey = key != nil && self.key == nil
-                let overhead = firstKey ? (palette == nil ? 18 : 13) : 0
-                guard data.count + overhead < best.count else { return }
-                if firstKey, let key { try enableTransparency(key) }
+                guard data.count < best.count else { return }
+                if let key, self.key == nil {
+                    let alpha = chunk("tRNS", palette == nil ? Data([0, 0, 0, 0, 0, key]) : Data([0]))
+                    guard data.count + alpha.count < best.count else { return }
+                    try insertTransparency(alpha)
+                    self.key = key
+                }
                 best = data
                 rect = region
                 blend = key == nil ? 0 : 1
@@ -179,19 +162,21 @@ final class APNGWriter {
         }
         if settings.frameCount > 1 {
             var control = Data()
-            for v in [rect.width,rect.height,rect.x,rect.y] { control.put(UInt32(v)) }
+            for value in [rect.width, rect.height, rect.x, rect.y] { control.put(UInt32(value)) }
             control.put(UInt16(milliseconds)); control.put(UInt16(1000))
-            control.append(contentsOf: [0,blend])
-            try chunk("fcTL",control)
+            control.append(contentsOf: [0, blend])
+            try file.write(contentsOf: chunk("fcTL", control))
         }
-        try chunk(frame == 0 ? "IDAT" : "fdAT",best)
-        if previous.isEmpty && settings.frameCount > 1 { previous = [UInt8](repeating: 0, count: pixels.count) }
-        swap(&previous, &pixels)
+        try file.write(contentsOf: chunk(frame == 0 ? "IDAT" : "fdAT", best))
         frame += 1
+        if frame < settings.frameCount {
+            if previous.isEmpty { previous = [UInt8](repeating: 0, count: pixels.count) }
+            swap(&previous, &pixels)
+        }
     }
     func finish() throws {
         guard frame == settings.frameCount else { throw LoopsmithError.encoding("Incomplete APNG") }
-        try chunk("IEND",Data())
+        try file.write(contentsOf: chunk("IEND", Data()))
         try file.close()
     }
 }

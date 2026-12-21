@@ -181,7 +181,7 @@ struct FormatTests {
             let outcome = try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
             let data = try Data(contentsOf: url)
             if format == .apng {
-                let chunks = pngChunkTypes(in: data)
+                let chunks = try pngChunks(data).map(\.type)
                 #expect(chunks.contains("IDAT"))
                 #expect(!chunks.contains("acTL"))
                 #expect(outcome == .stillImage)
@@ -206,12 +206,13 @@ struct FormatTests {
         #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         settings.loopCount -= 1
         let png = try Data(contentsOf: url)
-        let control = try #require(png.range(of: Data("fcTL".utf8))).upperBound
-        let image = try #require(png.range(of: Data("fdAT".utf8))).upperBound
+        let chunks = try pngChunks(png)
+        let control = try #require(chunks.first { $0.type == "fcTL" }).payloadOffset
+        let image = try #require(chunks.first { $0.type == "fdAT" }).payloadOffset
         // Break the sequence, shrink the default image, or move it beyond the canvas.
         for index in [control + 3, image + 3, control + 7, control + 15] {
             var broken = png
-            broken[index] ^= 1
+            broken[index] ^= index == control + 7 ? 8 : 1
             try broken.write(to: url)
             #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         }
@@ -219,16 +220,6 @@ struct FormatTests {
             try prefix.write(to: url)
             #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         }
-    }
-
-    private func pngChunkTypes(in data: Data) -> [String] {
-        var kinds: [String] = [], offset = 8
-        while offset + 12 <= data.count {
-            let length = data[offset..<offset+4].reduce(0) { ($0 << 8) | Int($1) }
-            kinds.append(String(decoding: data[offset+4..<offset+8], as: UTF8.self))
-            offset += 12 + length
-        }
-        return kinds
     }
 
     @Test func slowTimeLapsePreservesTimingInEachEncoder() async throws {

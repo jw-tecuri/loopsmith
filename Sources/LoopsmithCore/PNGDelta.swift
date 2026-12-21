@@ -1,5 +1,3 @@
-import Foundation
-
 /// RGB or indexed scanlines with one filter byte at the start of each row.
 struct PNGDelta {
     let width: Int
@@ -7,7 +5,7 @@ struct PNGDelta {
     let channels: Int
     private var stride: Int { width * channels + 1 }
 
-    func predictor(_ filter: UInt8, _ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 {
+    private func predictor(_ filter: UInt8, _ a: UInt8, _ b: UInt8, _ c: UInt8) -> UInt8 {
         switch filter {
         case 1: return a
         case 2: return b
@@ -19,6 +17,31 @@ struct PNGDelta {
             return pb <= pc ? b : c
         default: return 0
         }
+    }
+
+    /// Score signed residuals at every seventh byte so the sample cycles
+    /// through all RGB channels without evaluating five filters for every byte.
+    func rgbFilter(_ pixels: [UInt8], row: Int) -> UInt8 {
+        func cost(_ byte: UInt8) -> Int { abs(Int(Int8(bitPattern: byte))) }
+        var none = 0, sub = 0, up = 0, average = 0, paeth = 0
+        var i = row + 1
+        while i < row + stride {
+            let v = pixels[i], a = i > row + 3 ? pixels[i - 3] : 0
+            let b = row > 0 ? pixels[i - stride] : 0
+            let c = row > 0 && i > row + 3 ? pixels[i - stride - 3] : 0
+            none += cost(v)
+            sub += cost(v &- a)
+            up += cost(v &- b)
+            average += cost(v &- predictor(3, a, b, c))
+            paeth += cost(v &- predictor(4, a, b, c))
+            i += 7
+        }
+        let best = min(none, sub, up, average, paeth)
+        if row > 0 && best == up { return 2 }
+        if best == sub { return 1 }
+        if best == paeth { return 4 }
+        if best == average { return 3 }
+        return 0
     }
 
     struct Region {

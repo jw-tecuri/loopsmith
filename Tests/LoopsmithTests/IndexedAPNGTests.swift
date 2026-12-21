@@ -1,25 +1,36 @@
 import Testing
 import Foundation
 import ImageIO
+import zlib
 @testable import LoopsmithCore
 
-struct IndexedAPNGTests {
-    struct Chunk { let type: String; let payload: Data }
-    func chunks(_ data: Data) throws -> [Chunk] {
-        let pngSignature: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10]
-        #expect(Array(data.prefix(8)) == pngSignature)
-        var offset = 8, chunks = [Chunk]()
-        while offset+12 <= data.count {
-            let length = data[offset..<offset+4].reduce(0) { $0*256+Int($1) }
-            let end = offset+12+length
-            try #require(end <= data.count)
-            chunks.append(Chunk(type: String(decoding:data[offset+4..<offset+8],as:UTF8.self), payload: data.subdata(in:offset+8..<offset+8+length)))
-            offset = end
-        }
-        #expect(offset == data.count)
-        return chunks
-    }
+struct PNGChunk {
+    let type: String
+    let payload: Data
+    let payloadOffset: Int
+}
 
+func pngChunks(_ data: Data) throws -> [PNGChunk] {
+    try #require(data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+    var offset = 8, chunks = [PNGChunk]()
+    while offset + 12 <= data.count {
+        let length = data[offset..<(offset + 4)].reduce(0) { $0 * 256 + Int($1) }
+        let start = offset + 8, end = start + length
+        try #require(end + 4 <= data.count)
+        let checksum = data[end..<(end + 4)].reduce(0) { $0 * 256 + Int($1) }
+        let expected = data.withUnsafeBytes { bytes in
+            crc32(0, bytes.bindMemory(to: UInt8.self).baseAddress! + offset + 4, UInt32(length + 4))
+        }
+        #expect(checksum == Int(expected))
+        let type = String(decoding: data[(offset + 4)..<start], as: UTF8.self)
+        chunks.append(PNGChunk(type: type, payload: data.subdata(in: start..<end), payloadOffset: start))
+        offset = end + 4
+    }
+    #expect(offset == data.count)
+    return chunks
+}
+
+struct IndexedAPNGTests {
     @Test(arguments: DitherMethod.allCases, [16,256])
     func indexedAPNGHasOnePaletteAndCorrectDecodedFrames(dither: DitherMethod, colors: Int) async throws {
         let helper = ExportTests(), folder = try helper.directory()
@@ -32,7 +43,7 @@ struct IndexedAPNGTests {
                 optimizePalette: optimized, dither: dither, colorMode: .automatic, loopType: .palindrome,
                 loopCount: 3, loopDelayMS: 125, reduceAPNGColors: true)
             try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
-            let stored = try chunks(Data(contentsOf: url))
+            let stored = try pngChunks(Data(contentsOf: url))
             let header = try #require(stored.first { $0.type == "IHDR" })
             #expect(header.payload[9] == 3) // PNG indexed-color type, not RGB with a suggested palette
             let palettes = stored.filter { $0.type == "PLTE" }
