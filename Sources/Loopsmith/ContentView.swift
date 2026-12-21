@@ -286,12 +286,21 @@ struct ContentView: View {
             }.frame(height: 22)
         }.textFieldStyle(.roundedBorder)
     }
+    private func pickerOption<Value: Hashable>(_ value: Value, defaultValue: Value, title: String) -> some View {
+        let isDefault = value == defaultValue
+        return Text(isDefault ? "\(title)  ★" : title)
+            .accessibilityLabel(isDefault ? "\(title), default" : title)
+            .tag(value)
+    }
+
     var outputControls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 heading("EXPORT SETTINGS")
                 Picker("Format", selection: $model.format) {
-                    ForEach(OutputFormat.allCases, id: \.self) { format in Text(format.rawValue).tag(format) }
+                    ForEach(OutputFormat.allCases, id: \.self) {
+                        pickerOption($0, defaultValue: ExportSettings.defaultFormat, title: $0.rawValue)
+                    }
                 }
                 .buttonHelp("Choose the file format for the exported animation.")
                 Toggle("Grayscale", isOn: $model.grayscale)
@@ -317,7 +326,9 @@ struct ContentView: View {
                 }
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
-                    ForEach(LoopType.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(LoopType.allCases, id: \.self) {
+                        pickerOption($0, defaultValue: ExportSettings.defaultLoopType, title: $0.rawValue)
+                    }
                 }
                 .buttonHelp("Choose forward, reverse, or back-and-forth playback for the export. The preview always plays forward.")
                 let loopCounts = model.settings.allowedLoopCounts
@@ -362,7 +373,9 @@ struct ContentView: View {
                                    help: "Higher quality preserves more detail and usually increases file size.")
                     }
                     Picker("Method", selection: $model.compression.webpMethod) {
-                        ForEach(ExportSettings.Compression.webpMethods, id: \.self) { method in Text("\(method)").tag(method) }
+                        ForEach(ExportSettings.Compression.webpMethods, id: \.self) {
+                            pickerOption($0, defaultValue: ExportSettings.Compression().webpMethod, title: String($0))
+                        }
                     }
                     .buttonHelp("WebP encoding method. 0 is fastest, 4 is standard and 6 can be much slower.")
                     let minimizeSize = model.webpLossless
@@ -375,7 +388,9 @@ struct ContentView: View {
                     }
                 case .apng:
                     Picker("Compression", selection: $model.compression.pngLevel) {
-                        ForEach(ExportSettings.Compression.pngLevels, id: \.self) { level in Text("\(level)").tag(level) }
+                        ForEach(ExportSettings.Compression.pngLevels, id: \.self) {
+                            pickerOption($0, defaultValue: ExportSettings.Compression().pngLevel, title: String($0))
+                        }
                     }
                     .buttonHelp("Lossless PNG compression (1–9). Higher levels usually take longer and may produce smaller files.")
                     heading("PALETTE")
@@ -387,7 +402,8 @@ struct ContentView: View {
                         note(model.grayscale ? "Lossless grayscale with all 256 shades." : "Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
                     }
                 }
-                note("Silent preview · export has no audio").padding(.top, 8)
+                note("★ Default menu option").padding(.top, 8)
+                note("Silent preview · export has no audio")
             }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 14)
         }.disabled(model.info == nil)
@@ -405,7 +421,9 @@ struct ContentView: View {
     var paletteControls: some View {
         Group {
             Picker(model.grayscale ? "Shades" : "Colors", selection: $model.colors) {
-                ForEach(ExportSettings.colorChoices, id: \.self) { Text("\($0)").tag($0) }
+                ForEach(ExportSettings.colorChoices, id: \.self) {
+                    pickerOption($0, defaultValue: ExportSettings.defaultColors, title: String($0))
+                }
             }
             .buttonHelp(model.settings.reservesTransparency
                         ? "Set the palette size. One entry is reserved for transparent pixels in delta frames."
@@ -418,7 +436,9 @@ struct ContentView: View {
                 note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
             }
             Picker("Dithering", selection: $model.dither) {
-                ForEach(DitherMethod.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(DitherMethod.allCases, id: \.self) {
+                    pickerOption($0, defaultValue: ExportSettings.defaultDither, title: $0.rawValue)
+                }
             }
             .buttonHelp("Choose how to approximate colors that are missing from the palette.")
             note(model.dither.explanation)

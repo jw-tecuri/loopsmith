@@ -155,7 +155,7 @@ final class Editor: ObservableObject {
     @Published var loopCount = 0 {
         didSet { if endIsBoundary != isEndBoundary(for: loopType, loopCount: oldValue) { selectionChanged() } }
     }
-    @Published var loopType: LoopType = .normal {
+    @Published var loopType = ExportSettings.defaultLoopType {
         didSet { if endIsBoundary != isEndBoundary(for: oldValue, loopCount: loopCount) { selectionChanged() } }
     }
     @Published var loopDelayMS = 0
@@ -184,11 +184,11 @@ final class Editor: ObservableObject {
     /// Opens a window by scene id; set by the editor window. Opens the preview after an export and the
     /// editor for an export error, a Dock reopen, or Open Video (`AppDelegate.showEditor`).
     var openWindow: ((String) -> Void)?
-    @Published var format: OutputFormat = .gif
-    @Published var colors = 256
+    @Published var format = ExportSettings.defaultFormat
+    @Published var colors = ExportSettings.defaultColors
     @Published var optimizePalette = true
     @Published var grayscale = false
-    @Published var dither: DitherMethod = .ordered
+    @Published var dither = ExportSettings.defaultDither
     @Published var compression = ExportSettings.Compression()
     @Published var webpLossless = false
     @Published var webpQuality = 80.0

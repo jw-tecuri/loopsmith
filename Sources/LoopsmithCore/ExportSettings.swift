@@ -46,6 +46,10 @@ public struct ExportSettings: Sendable {
     public static let loopDelayRangeMS = 0...60_000
     /// Playback speed, 12.5–800% (three doublings either way of 100%).
     public static let speedPercentRange = 12.5...800.0
+    public static let defaultFormat: OutputFormat = .gif
+    public static let defaultColors: Int = 256
+    public static let defaultLoopType: LoopType = .normal
+    public static let defaultDither: DitherMethod = .ordered
     public static let colorChoices = [16, 32, 64, 128, 256]
     public static let webpQualityRange = 0.0...100.0
     public struct Compression: Sendable {
@@ -98,9 +102,9 @@ public struct ExportSettings: Sendable {
     public var reduceAPNGColors: Bool
     private var clipSourceFrameCount: Double?
     public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
-                format: OutputFormat = .gif, colors: Int = 256, grayscale: Bool = false, optimizePalette: Bool = true,
-                dither: DitherMethod = .ordered, webpLossless: Bool = false, webpQuality: Double = 80,
-                colorMode: GIFColorMode = .custom, loopType: LoopType = .normal, loopCount: Int = 0,
+                format: OutputFormat = ExportSettings.defaultFormat, colors: Int = ExportSettings.defaultColors, grayscale: Bool = false, optimizePalette: Bool = true,
+                dither: DitherMethod = ExportSettings.defaultDither, webpLossless: Bool = false, webpQuality: Double = 80,
+                colorMode: GIFColorMode = .custom, loopType: LoopType = ExportSettings.defaultLoopType, loopCount: Int = 0,
                 loopDelayMS: Int = 0, speedPercent: Double = 100, reduceAPNGColors: Bool = false) {
         self.start = start; self.end = end; self.fps = fps; self.width = width
         self.height = height; self.crop = crop
