@@ -94,7 +94,7 @@ final class APNGWriter {
         let level = settings.compression.pngLevel
         let count = try encode(level: level)
         let first = Data(scratch.prefix(count))
-        // Level 1 can beat higher levels on noisy RGB. Limit the extra work
+        // Level 1 can beat higher levels on noisy RGB or grayscale frames. Limit the extra work
         // to full images that compressed by less than half.
         if full, palette == nil, level > 1, count > rows.count / 2 {
             let fast = try encode(level: 1)

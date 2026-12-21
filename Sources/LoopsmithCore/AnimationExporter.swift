@@ -114,11 +114,13 @@ public actor AnimationExporter {
             return try await generator.image(at: time).image
         }
         var palette: IndexedPalette?
+        var paletteProgress = 0.0
         if settings.usesPalette {
             let reserve = settings.reservesTransparency
             if settings.grayscale {
                 palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
             } else if settings.optimizePalette {
+                paletteProgress = 0.2
                 var histogram = PaletteHistogram()
                 let samples = min(60, settings.sourceFrameCount)
                 let scale = min(1, 160.0/Double(max(settings.width,settings.height)))
@@ -130,7 +132,7 @@ public actor AnimationExporter {
                             width: max(1,Int(Double(settings.width)*scale)), height: max(1,Int(Double(settings.height)*scale)))
                         histogram.add(try rgbaBytes(small))
                     }
-                    await progress(0.2*Double(sample+1)/Double(samples))
+                    await progress(paletteProgress * Double(sample + 1) / Double(samples))
                 }
                 try Task.checkCancellation()
                 let rgb = histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
@@ -163,7 +165,6 @@ public actor AnimationExporter {
         }
         defer { if let webp { LoopsmithWebPDestroy(webp) } }
         var timestamp = 0
-        let base = settings.usesPalette && !settings.grayscale && settings.optimizePalette ? 0.2 : 0
         let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
         let order = settings.frameIndices
         let progressSteps = Double(order.count + (png == nil ? 0 : 1)) // verify the PNG before reporting 100%
@@ -190,7 +191,7 @@ public actor AnimationExporter {
                 }
             }
             if webp != nil { timestamp += Int(delayTicks) }
-            await progress(base + (framesDone-base)*Double(outputIndex+1)/progressSteps)
+            await progress(paletteProgress + (framesDone - paletteProgress) * Double(outputIndex + 1) / progressSteps)
         }
         batch.removeAll()
         try Task.checkCancellation()

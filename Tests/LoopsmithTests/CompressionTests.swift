@@ -95,9 +95,8 @@ struct CompressionTests {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let result = folder.appendingPathComponent("delta.png")
-        var settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
-                                      format: .apng, colors: 16, reduceAPNGColors: mode == .indexed)
-        settings.grayscale = mode == .grayscale
+        let settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
+                                      format: .apng, colors: 16, grayscale: mode == .grayscale, reduceAPNGColors: mode == .indexed)
         let palette = mode == .indexed ? IndexedPalette.fixed(colors: 16, reservingTransparency: true) : nil
         let writer = try APNGWriter(url: result, settings: settings, palette: palette, allowKey: true)
         var pictures = [[UInt8]]()
@@ -175,9 +174,8 @@ struct CompressionTests {
     func lateKeyCollisionRequiresOpaqueRetry(grayscale: Bool) throws {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        var settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 64, height: 64,
-                                      crop: Crop(), format: .apng)
-        settings.grayscale = grayscale
+        let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 64, height: 64,
+                                      crop: Crop(), format: .apng, grayscale: grayscale)
         var first = [UInt8]()
         for i in 0..<4096 {
             let v = UInt8(i % 251)

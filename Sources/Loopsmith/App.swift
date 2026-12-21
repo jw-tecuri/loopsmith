@@ -548,12 +548,11 @@ final class Editor: ObservableObject {
     var maximumFrameStep: Int { max(1, Int((info?.frameRate ?? 30).rounded())) }
     var settings: ExportSettings {
         var settings = ExportSettings(start: start, end: selectionEnd, fps: outputFrameRate, width: width, height: height, crop: crop,
-                       format: format, colors: colors, optimizePalette: optimizePalette, dither: dither,
+                       format: format, colors: colors, grayscale: grayscale, optimizePalette: optimizePalette, dither: dither,
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         settings.compression = compression
-        settings.grayscale = grayscale
         return info.map { settings.forVideo($0) } ?? settings
     }
     var sampleTimes: [Double] { sampleTimes(in: nil) }

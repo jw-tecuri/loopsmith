@@ -29,8 +29,8 @@ struct FormatTests {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("ramp.png")
-        var settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 256, height: 8, crop: Crop(), format: .apng)
-        settings.grayscale = true
+        let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 256, height: 8, crop: Crop(),
+                                      format: .apng, grayscale: true)
         let writer = try APNGWriter(url: url, settings: settings, palette: nil, allowKey: true)
         let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
         let first = Array(repeating: ramp, count: 8).flatMap { $0 }
@@ -71,10 +71,9 @@ struct FormatTests {
         let info = try await VideoInfo.load(helper.fixture(in: folder))
         for format in OutputFormat.allCases {
             for alternate in [false, true] {
-                var settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 39, height: 23, crop: Crop(),
-                                              format: format, colors: 16, webpLossless: alternate,
+                let settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 39, height: 23, crop: Crop(),
+                                              format: format, colors: 16, grayscale: true, webpLossless: alternate,
                                               colorMode: alternate ? .automatic : .custom, reduceAPNGColors: alternate)
-                settings.grayscale = true
                 let url = folder.appendingPathComponent("gray-\(alternate).\(format.fileExtension)")
                 try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
                 let data = try Data(contentsOf: url)
@@ -131,7 +130,7 @@ struct FormatTests {
     }
 
     @Test func orderedUsesActualGrayscaleIntervals() {
-        for colors in [16, 32, 64, 128, 256] {
+        for colors in ExportSettings.colorChoices {
             for reserve in [true, false] {
                 let palette = IndexedPalette.grayscale(colors: colors, reservingTransparency: reserve)
                 for value in 0...255 {

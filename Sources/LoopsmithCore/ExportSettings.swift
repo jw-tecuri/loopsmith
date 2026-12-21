@@ -87,7 +87,7 @@ public struct ExportSettings: Sendable {
     public var colorMode: GIFColorMode
     public var format: OutputFormat
     public var colors: Int
-    public var grayscale = false
+    public var grayscale: Bool
     public var optimizePalette: Bool
     public var dither: DitherMethod
     public var webpLossless: Bool
@@ -95,7 +95,7 @@ public struct ExportSettings: Sendable {
     public var reduceAPNGColors: Bool
     private var clipSourceFrameCount: Double?
     public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
-                format: OutputFormat = .gif, colors: Int = 256, optimizePalette: Bool = true,
+                format: OutputFormat = .gif, colors: Int = 256, grayscale: Bool = false, optimizePalette: Bool = true,
                 dither: DitherMethod = .ordered, webpLossless: Bool = false, webpQuality: Double = 80,
                 colorMode: GIFColorMode = .custom, loopType: LoopType = .normal, loopCount: Int = 0,
                 loopDelayMS: Int = 0, speedPercent: Double = 100, reduceAPNGColors: Bool = false) {
@@ -103,7 +103,7 @@ public struct ExportSettings: Sendable {
         self.height = height; self.crop = crop
         self.loopType = loopType; self.loopCount = loopCount; self.loopDelayMS = loopDelayMS
         self.speedPercent = speedPercent; self.colorMode = colorMode
-        self.format = format; self.colors = colors
+        self.format = format; self.colors = colors; self.grayscale = grayscale
         self.optimizePalette = optimizePalette; self.dither = dither
         self.webpLossless = webpLossless; self.webpQuality = webpQuality
         self.reduceAPNGColors = reduceAPNGColors
