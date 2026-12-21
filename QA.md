@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Full-precision RGB matching. 137 tests passed. Release build and custom GIF benchmarks completed. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Ordered RGB dithering. 135 tests passed. Release build and 480 benchmark exports completed. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 128 tests passed with serialized editor cases and the simplified Ordered brightness calculation. |
 | 2026-12-21 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Weighted K-means refinement. 128 tests passed. Compared release exports with the five-iteration prototype. |
@@ -38,7 +39,7 @@ APNG checks cover all nine compression levels, sparse and repeated frames, RGB a
 
 Clip-end cases cover rounded durations with a real final picture, held pictures at larger frame steps, coarse clocks, and high source frame rates. Automatic GIF cases cover readable clipped deltas and preservation of an existing destination when the canvas or compressed frame data fails verification. Editor tests cover marker grabs, frame tooltips, sub-millisecond positions, zoom and pan gestures, automatic scrolling, visible sample ticks on long clips, and live crop edits. Playback tests check repeated pauses, picture readiness across both markers, starting outside the selection, and replacing the loop while paused past End. Hover tests check the one-second delay, cancellation and repeated updates during playback.
 
-Optimized palette tests cover pixel weighting, the five-iteration cap, rounding and adjacent bins that fit without merging. Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. RGB tests fill every supported palette size, check blends within occupied 5-bit cells and exercise opaque index 255 with transparency reserved. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
+Optimized palette tests cover pixel weighting, the five-iteration cap, rounding and adjacent bins that fit without merging. Ordered dithering tests check canvas alignment, exact palette colors and the local average of every gray level at each palette size. RGB tests fill every supported palette size, check blends within occupied 5-bit cells and exercise opaque index 255 with transparency reserved. Tests for None, Floyd–Steinberg and Sierra verify that two colors in the same cell stay solid on uniform inputs. The nearest-color test compares all 6,144 RGB values in 12 adjacent cells with a full search of the opaque palette. The small-palette test also checks Floyd–Steinberg and Sierra on a color between widely spaced palette entries.
 
 ## Rechecking performance
 
@@ -90,6 +91,20 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 22 | Grayscale | landscape | Enable Grayscale and export each format, including both GIF modes and APNG with and without Reduce colors. In custom GIF and reduced-color APNG, try 16 shades, enable Optimize palette, switch to 256 and back, then toggle Grayscale. | The source preview stays in color. Export Preview shows shades of gray. Grayscale optimization starts off, is hidden at 256 shades and returns checked at 16. The RGB setting is independent. |
 
 # Testing history
+
+## Full-precision RGB matching — 2026-12-21
+
+Compared None, Floyd–Steinberg and Sierra against `89f77a3` on a dark gradient, a color gradient, a chart and a moving fractal. Each clip contributed 24 frames at 320 × 180. Tested optimized custom GIF at 16, 32, 64, 128 and 256 palette slots. Measured RGB RMSE against full-color renders both per pixel and after averaging 4 × 4 blocks. The percentages below compare means across the 20 cases per mode. Export times include palette preparation and writing and use the median of three release runs per case.
+
+| Mode | Pixel RMSE | Block RMSE | File size | Export time |
+| --- | ---: | ---: | ---: | ---: |
+| None | −5.9% | −9.6% | +9.3% | +9.5% |
+| Floyd–Steinberg | −4.0% | −3.1% | −7.4% | +9.5% |
+| Sierra | −3.5% | −3.0% | −6.1% | +8.7% |
+
+With None, the 64-slot chart now reproduces all 202,561 pixels of RGB (0, 221, 0) exactly. Previously the lookup replaced them with (6, 216, 0). Preserving finer distinctions also increased the dark gradient GIF from 66,655 to 124,187 bytes at 256 slots. Error diffusion can still change an exact source color when neighboring pixels contribute error.
+
+All 60 GIFs matched the initial full-precision implementation byte for byte after compacting cached palette indices. Allocating the range table explicitly on first use avoided a slowdown with Swift's lazy array property on detailed clips.
 
 ## Ordered RGB dithering within occupied palette cells — 2026-12-21
 

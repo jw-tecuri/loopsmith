@@ -244,7 +244,7 @@ final class IndexedPalette {
     // visited cell. Squared distance differences are linear, so the corner
     // furthest towards a competitor is its best case.
     private var competitors = [UInt8]()
-    private lazy var competitorRanges = [Range<Int>?](repeating: nil, count: lookup.count)
+    private var competitorRanges = [Range<Int>?]()
 
     private func findCompetitors(_ key: Int, base: Int) -> Range<Int> {
         let start = competitors.count
@@ -432,7 +432,11 @@ final class IndexedPalette {
     }
 
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        if dither == .ordered && !isGrayscale { return orderedRGB(rgba, width: width) }
+        if !isGrayscale {
+            if dither == .ordered { return orderedRGB(rgba, width: width) }
+            // Allocate once per palette. Mutating a lazy array per cell can copy the table.
+            if competitorRanges.isEmpty { competitorRanges = Array(repeating: nil, count: lookup.count) }
+        }
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
