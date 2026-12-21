@@ -257,12 +257,16 @@ struct FormatTests {
         }
     }
 
-    @Test func orderedRGBDistinguishesColorsSharingOneCell() {
+    private func paletteWithSharedCell() -> IndexedPalette {
         // Both reds share a cell. In an animated 256-entry palette the second
         // one uses index 255, which must remain a valid opaque color.
         var rgb = (0..<253).flatMap { (i: Int) -> [UInt8] in [0, UInt8(i), 200] }
         rgb += [96, 0, 0, 102, 0, 0]
-        let palette = IndexedPalette(rgb: rgb, reservingTransparency: true)
+        return IndexedPalette(rgb: rgb, reservingTransparency: true)
+    }
+
+    @Test func orderedRGBDistinguishesColorsSharingOneCell() {
+        let palette = paletteWithSharedCell()
         let cases: [(UInt8, Int)] = [(96, 0), (99, 32), (102, 64)]
         for (red, expectedHigh) in cases {
             let pixel: [UInt8] = [red, 0, 0, 255]
@@ -270,6 +274,43 @@ struct FormatTests {
             let indices = palette.indices(tile, width: 8, dither: .ordered)
             #expect(indices.allSatisfy { $0 == 254 || $0 == 255 })
             #expect(indices.filter { $0 == 255 }.count == expectedHigh)
+        }
+    }
+
+    @Test func exactRGBMatchesStaySolidWhenPaletteColorsShareACell() {
+        let palette = paletteWithSharedCell()
+        for method in [DitherMethod.none, .floydSteinberg, .sierra] {
+            for index in [254, 255] {
+                let pixel: [UInt8] = [palette.rgb[index * 3], 0, 0, 255]
+                let tile = Array(repeating: pixel, count: 64).flatMap { $0 }
+                let indices = palette.indices(tile, width: 8, dither: method)
+                #expect(indices.allSatisfy { $0 == UInt8(index) })
+            }
+        }
+    }
+
+    @Test func nearestRGBMatchesFullSearchAcrossCellBoundaries() {
+        // Include occupied and empty cells, and a competitor in a neighboring cell.
+        let colors: [UInt8] = [95, 98, 102, 101, 100, 96, 103, 96, 102, 110, 107, 108]
+        let palette = IndexedPalette(rgb: colors, reservingTransparency: true)
+        var pixels = [UInt8]()
+        for r in 88..<112 {
+            for g in 96..<112 {
+                for b in 96..<112 { pixels += [UInt8(r), UInt8(g), UInt8(b), 255] }
+            }
+        }
+        let indices = palette.indices(pixels, width: 16, dither: .none)
+        for (pixel, index) in indices.enumerated() {
+            func distance(_ offset: Int) -> Int {
+                var sum = 0
+                for c in 0..<3 {
+                    let delta = Int(pixels[pixel * 4 + c]) - Int(palette.rgb[offset + c])
+                    sum += delta * delta
+                }
+                return sum
+            }
+            let best = stride(from: 3, to: palette.rgb.count, by: 3).map(distance).min()
+            #expect(index != 0 && distance(Int(index) * 3) == best)
         }
     }
 

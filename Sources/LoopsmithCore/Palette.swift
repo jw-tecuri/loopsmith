@@ -14,6 +14,10 @@ public enum DitherMethod: String, CaseIterable, Sendable {
     }
 }
 
+private func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
+    (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
+}
+
 /// A bounded 5-bit RGB histogram sampled across the selected clip.
 struct PaletteHistogram {
     private var count = [Int](repeating: 0, count: 32768)
@@ -23,7 +27,7 @@ struct PaletteHistogram {
     mutating func add(_ rgba: [UInt8]) {
         for i in stride(from: 0, to: rgba.count, by: 4) {
             let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
-            let key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
+            let key = rgbCell(r, g, b)
             count[key] += 1; red[key] += r; green[key] += g; blue[key] += b
         }
     }
@@ -233,7 +237,50 @@ final class IndexedPalette {
         lookup = table
     }
     private static func key(_ bytes: [UInt8], _ i: Int) -> Int {
-        (Int(bytes[i]) >> 3) << 10 | (Int(bytes[i+1]) >> 3) << 5 | (Int(bytes[i+2]) >> 3)
+        rgbCell(Int(bytes[i]), Int(bytes[i+1]), Int(bytes[i+2]))
+    }
+
+    // Cache only competitors that can beat the lookup color somewhere in a
+    // visited cell. Squared distance differences are linear, so the corner
+    // furthest towards a competitor is its best case.
+    private var competitors = [UInt8]()
+    private lazy var competitorRanges = [Range<Int>?](repeating: nil, count: lookup.count)
+
+    private func findCompetitors(_ key: Int, base: Int) -> Range<Int> {
+        let start = competitors.count
+        let r = Int(rgb[base]), g = Int(rgb[base+1]), b = Int(rgb[base+2])
+        let dr = (key >> 10) * 8 - r
+        let dg = ((key >> 5) & 31) * 8 - g
+        let db = (key & 31) * 8 - b
+        for i in stride(from: firstOpaqueIndex * 3, to: rgb.count, by: 3) {
+            let x = Int(rgb[i]) - r, y = Int(rgb[i+1]) - g, z = Int(rgb[i+2]) - b
+            // For a pixel offset p and competitor offset v from the base,
+            // |p-v|² < |p|² iff 2p·v > |v|². Each channel spans offsets 0...7.
+            let dot = dr*x + dg*y + db*z + 7 * (max(0, x) + max(0, y) + max(0, z))
+            if 2 * dot > x*x + y*y + z*z { competitors.append(UInt8(i / 3)) }
+        }
+        let range = start..<competitors.count
+        competitorRanges[key] = range
+        return range
+    }
+
+    private func nearestRGB(_ r: Int, _ g: Int, _ b: Int) -> UInt8 {
+        let key = rgbCell(r, g, b)
+        let index = lookup[key]
+        let base = Int(index) * 3
+        let range = competitorRanges[key] ?? findCompetitors(key, base: base)
+        if range.isEmpty { return index }
+        func distance(_ i: Int) -> Int {
+            let dr = r - Int(rgb[i]), dg = g - Int(rgb[i+1]), db = b - Int(rgb[i+2])
+            return dr*dr + dg*dg + db*db
+        }
+        var best = distance(base), nearest = index
+        for j in range {
+            let candidate = competitors[j]
+            let d = distance(Int(candidate) * 3)
+            if d < best { best = d; nearest = candidate }
+        }
+        return nearest
     }
 
     static func fixed(colors: Int, reservingTransparency: Bool = false) -> IndexedPalette {
@@ -385,20 +432,21 @@ final class IndexedPalette {
     }
 
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
+        if dither == .ordered && !isGrayscale { return orderedRGB(rgba, width: width) }
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
-        if dither == .ordered && !isGrayscale { return orderedRGB(rgba, width: width) }
         let table = dither == .ordered ? ordered : lookup
         var result = [UInt8](repeating: 0, count: rgba.count/4)
         for pixel in result.indices {
             let i = pixel * 4
-            let key = isGrayscale ? Int(rgba[i]) : Self.key(rgba, i)
-            if dither == .ordered {
+            if !isGrayscale {
+                result[pixel] = nearestRGB(Int(rgba[i]), Int(rgba[i+1]), Int(rgba[i+2]))
+            } else if dither == .ordered {
                 let rank = Self.bayerRank(pixel, width: width)
-                result[pixel] = table[key * 64 + rank]
+                result[pixel] = table[Int(rgba[i]) * 64 + rank]
             } else {
-                result[pixel] = table[key]
+                result[pixel] = table[Int(rgba[i])]
             }
         }
         return result
@@ -423,10 +471,8 @@ final class IndexedPalette {
                 let input = SIMD3(Float(rgba[pixel*4]), Float(rgba[pixel*4+1]), Float(rgba[pixel*4+2])) + errors[slot]
                 errors[slot] = .zero
                 let corrected = SIMD3(max(0,min(255,input.x)), max(0,min(255,input.y)), max(0,min(255,input.z)))
-                let r = Int(corrected.x.rounded()) >> 3
-                let g = Int(corrected.y.rounded()) >> 3
-                let b = Int(corrected.z.rounded()) >> 3
-                let index = isGrayscale ? lookup[Int(corrected.x.rounded())] : lookup[r << 10 | g << 5 | b]
+                let r = Int(corrected.x.rounded())
+                let index = isGrayscale ? lookup[r] : nearestRGB(r, Int(corrected.y.rounded()), Int(corrected.z.rounded()))
                 result[pixel] = index
                 let offset = Int(index) * 3
                 let error = corrected - SIMD3(Float(rgb[offset]), Float(rgb[offset+1]), Float(rgb[offset+2]))
