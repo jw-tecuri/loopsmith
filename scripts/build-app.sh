@@ -41,15 +41,15 @@ if [[ -n "$REVISION" ]]; then
   TAG_VERSION="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$REVISION" 2>/dev/null || true)"
   BUILD_DIRTY=false
 fi
-# The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag or 0.6.0.
+# The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag or 0.8.0.
 VERSION="${LOOPSMITH_VERSION:-${TAG_VERSION#v}}"
-VERSION="${VERSION:-0.6.0}"
+VERSION="${VERSION:-0.8.0}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Version %s is not of the form 1.2.3.\n' "$VERSION" >&2; exit 1; fi
 # Keep the package path stable for SwiftPM's incremental cache, under the shared lock.
 SOURCE_PREPARED=1
 rm -rf "$SOURCE"
 mkdir -p "$SOURCE"
-inputs=(Package.swift Package.resolved Sources Tests Vendor Resources scripts/build-icon.sh)
+inputs=(LICENSE THIRD_PARTY_NOTICES.md Package.swift Package.resolved Sources Tests Vendor Resources scripts/build-icon.sh)
 for input in "${inputs[@]}"; do
   if [[ -L "$input" ]]; then printf 'Build input is a symbolic link: %s\n' "$input" >&2; exit 1; fi
   if [[ -e "$input" ]]; then
@@ -89,6 +89,7 @@ printf '%s\n' "$DIGEST" > "$STAMP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bash "$SOURCE/scripts/build-icon.sh"
 cp "$SOURCE/.build/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$SOURCE/LICENSE" "$SOURCE/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/libwebp"
 cp "$SOURCE/Vendor/libwebp/"{COPYING,AUTHORS,PATENTS} "$APP/Contents/Resources/libwebp/"
 BIN_DIR="$(swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache" --show-bin-path)"

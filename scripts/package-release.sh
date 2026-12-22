@@ -61,7 +61,7 @@ Loopsmith $VERSION (build $BUILD), $PLATFORM, macOS ${MINIMUM%.0} or newer, ad-h
 **Install**
 1. Quit Loopsmith if it is running.
 2. Unzip \`Loopsmith.zip\` and move **Loopsmith.app** to **/Applications**.
-3. First launch: macOS blocks it, because the app is not notarized. Go to **System Settings → Privacy & Security** and click **Open Anyway**, or run \`xattr -dr com.apple.quarantine /Applications/Loopsmith.app\`.
+3. Try opening the app. If macOS blocks it, verify the download and checksum first. If you trust this copy, use **System Settings → Privacy & Security → Open Anyway**.
 
 **Why macOS warns**
 The app is ad-hoc signed: its code signature keeps the bundle intact, but it carries no Apple Developer ID, so Gatekeeper cannot confirm who built it. $SOURCE.
