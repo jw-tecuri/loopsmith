@@ -93,7 +93,9 @@ cp "$SOURCE/LICENSE" "$SOURCE/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/libwebp"
 cp "$SOURCE/Vendor/libwebp/"{COPYING,AUTHORS,PATENTS} "$APP/Contents/Resources/libwebp/"
 BIN_DIR="$(swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache" --show-bin-path)"
-cp "$BIN_DIR/Loopsmith" "$APP/Contents/MacOS/Loopsmith"
+# Remove the linker's debug map, which embeds absolute paths from the build machine.
+# Strip only the bundled copy, before signing, so local SwiftPM builds remain debuggable.
+strip -S -o "$APP/Contents/MacOS/Loopsmith" "$BIN_DIR/Loopsmith"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

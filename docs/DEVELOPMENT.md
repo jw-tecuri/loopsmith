@@ -24,6 +24,8 @@ LOOPSMITH_VERSION=0.8.0 bash scripts/build-app.sh
 RELEASE_EXPECTED_REVISION="$(git rev-parse HEAD)" bash scripts/package-release.sh
 ```
 
+The app builder strips debug symbols from the bundled executable before signing so the linker’s debug map does not expose local build paths. The original SwiftPM executable remains available for debugging.
+
 The package script checks the signature and revision embedded in the app. It writes the ZIP and notes with a SHA-256 checksum under `dist/`. The checksum identifies that ZIP only. A separate build can have a different checksum.
 
 The release workflow requires a clean build whose recorded revision matches the release target. After packaging it creates the remote version tag at that exact commit and refuses to publish if that tag already exists. Release repositories must protect `v*` tags from updates and deletions so the ZIP and GitHub source archives remain tied to the same revision. If publication fails after tag creation, check for existing drafts and published releases and verify the tag's commit. Finish a draft only after checking its tag, notes, and ZIP, or remove the abandoned draft. If neither a draft nor a published release exists, an authorized maintainer can remove only that failed run's tag and rerun the original workflow run from the same commit. Never move an existing release tag.
