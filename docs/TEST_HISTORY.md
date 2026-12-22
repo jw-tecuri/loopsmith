@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## WebP format selection — 2026-12-22
+
+In 0.8.0, selecting WebP could abort the app before export. The crash reports showed that measuring the native slider knob inside a SwiftUI layout pass triggered another layout update. The editor now defers the measurement until the slider appears and reuses the result for Quality and Effort.
+
+The automated alignment check covers both defaults. For the first-use path, a local test opened the Format menu on three fresh launches with the landscape fixture, selected WebP and completed eight rounds of mode and format changes per launch. The original build also passed some runs, so keep the fresh-launch step in manual check 21.
+
 ## Export safety, progress and edited movies — 2026-12-22
 
 The preceding CI run sampled 0 s instead of 3 s at the first positive player rate. The failure did not recur in 480 local starts. The resume test now waits for the paused seek to complete. It and the immediate-play tests capture the first [playing transition](https://developer.apple.com/documentation/avfoundation/avplayer/timecontrolstatus-swift.property) synchronously and require the clock to be inside the requested frame. A separate local run passed 120 starts alternating settled seeks and immediate play after a burst. The cause of the original 0 s reading remains unconfirmed.

@@ -7,6 +7,7 @@ import LoopsmithCore
 
 struct ContentView: View {
     @ObservedObject var model: Editor
+    private var webpThumbInset = State<CGFloat?>(initialValue: nil)
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         VStack(spacing: 0) {
@@ -410,17 +411,17 @@ struct ContentView: View {
     }
 
     // SwiftUI lays out the alignment rect. AppKit measures the thumb from the full frame.
-    private static let webpThumbInset: CGFloat = {
+    static func measureWebPThumbInset() -> CGFloat {
         let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
         slider.numberOfTickMarks = 2
         guard let cell = slider.cell as? NSSliderCell else { return 0 }
         return cell.knobRect(flipped: slider.isFlipped).width / 2 - slider.alignmentRectInsets.left
-    }()
+    }
 
-    static func webpTickPosition(value: Double, width: CGFloat) -> CGFloat {
+    static func webpTickPosition(value: Double, width: CGFloat, inset: CGFloat) -> CGFloat {
         let range = ExportSettings.webpQualityRange
         let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
-        return webpThumbInset + (width - 2 * webpThumbInset) * fraction
+        return inset + (width - 2 * inset) * fraction
     }
 
     @ViewBuilder
@@ -429,12 +430,20 @@ struct ContentView: View {
         Slider(value: value, in: ExportSettings.webpQualityRange, step: 1)
             .overlay(alignment: .bottom) {
                 GeometryReader { track in
-                    Capsule().fill(.secondary).frame(width: 2, height: 6)
-                        .position(x: Self.webpTickPosition(value: defaultValue, width: track.size.width), y: 7)
+                    if let inset = webpThumbInset.wrappedValue {
+                        let x = Self.webpTickPosition(value: defaultValue, width: track.size.width, inset: inset)
+                        Capsule().fill(.secondary).frame(width: 2, height: 6).position(x: x, y: 7)
+                    }
                 }
                 .frame(height: 6)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            }
+            .onAppear {
+                // AppKit can trigger another layout pass while measuring the knob.
+                // Wait until SwiftUI has finished inserting the slider.
+                guard webpThumbInset.wrappedValue == nil else { return }
+                DispatchQueue.main.async { webpThumbInset.wrappedValue = Self.measureWebPThumbInset() }
             }
             .accessibilityLabel("WebP \(label.lowercased())")
             .accessibilityHint("Default: \(Int(defaultValue))")

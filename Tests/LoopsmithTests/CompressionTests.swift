@@ -12,12 +12,13 @@ struct CompressionTests {
         slider.numberOfTickMarks = Int(range.upperBound - range.lowerBound) + 1
         slider.allowsTickMarkValuesOnly = true
         let cell = try #require(slider.cell as? NSSliderCell)
+        let inset = ContentView.measureWebPThumbInset()
         for width: CGFloat in [193, 208] {
             slider.frame = slider.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: width, height: 20))
             for value in [ExportSettings.defaultWebPQuality, ExportSettings.Compression().webpEffort] {
                 slider.doubleValue = value
                 let center = cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
-                let tick = ContentView.webpTickPosition(value: value, width: width)
+                let tick = ContentView.webpTickPosition(value: value, width: width, inset: inset)
                 #expect(abs(center - tick) <= 0.5)
             }
         }
