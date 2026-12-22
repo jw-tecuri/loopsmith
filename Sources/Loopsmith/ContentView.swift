@@ -9,6 +9,11 @@ struct ContentView: View {
     @ObservedObject var model: Editor
     private var webpThumbInset = State<CGFloat?>(initialValue: nil)
     @Environment(\.openWindow) private var openWindow
+
+    init(model: Editor) {
+        self.model = model
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
