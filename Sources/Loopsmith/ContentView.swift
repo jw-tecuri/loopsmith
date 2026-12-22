@@ -288,7 +288,7 @@ struct ContentView: View {
     }
     private func pickerOption<Value: Hashable>(_ value: Value, defaultValue: Value, title: String) -> some View {
         let isDefault = value == defaultValue
-        return Text(isDefault ? "\(title)  ★" : title)
+        return Text(isDefault ? "\(title)  ☆" : title)
             .accessibilityLabel(isDefault ? "\(title), default" : title)
             .tag(value)
     }
@@ -299,7 +299,7 @@ struct ContentView: View {
                 heading("EXPORT SETTINGS")
                 Picker("Format", selection: $model.format) {
                     ForEach(OutputFormat.allCases, id: \.self) {
-                        pickerOption($0, defaultValue: ExportSettings.defaultFormat, title: $0.rawValue)
+                        Text($0.rawValue).tag($0)
                     }
                 }
                 .buttonHelp("Choose the file format for the exported animation.")
@@ -327,7 +327,7 @@ struct ContentView: View {
                 Divider()
                 Picker("Loop type", selection: $model.loopType) {
                     ForEach(LoopType.allCases, id: \.self) {
-                        pickerOption($0, defaultValue: ExportSettings.defaultLoopType, title: $0.rawValue)
+                        Text($0.rawValue).tag($0)
                     }
                 }
                 .buttonHelp("Choose forward, reverse, or back-and-forth playback for the export. The preview always plays forward.")
@@ -402,7 +402,6 @@ struct ContentView: View {
                         note(model.grayscale ? "Lossless grayscale with all 256 shades." : "Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
                     }
                 }
-                note("★ Default menu option").padding(.top, 8)
                 note("Silent preview · export has no audio")
             }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 14)
