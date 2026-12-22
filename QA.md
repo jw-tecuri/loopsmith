@@ -6,6 +6,7 @@ Run this before a release and after changes to timing, selection, crop, focus, o
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 146 tests passed, including destination protection, export progress and edit-list mapping. No manual GUI pass. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | [Export scaling investigation](docs/IMAGE_SCALING.md). Checked crop boundaries, pixel alignment, aliasing and five full-color APNG first frames. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | RGB dithering review. 142 tests passed. Checked 80 exports against prototype bytes and 1,600 samples against exhaustive search. No manual GUI pass. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | Knoll and Two-color. 140 tests passed. Release build and 240 benchmark exports completed. No manual GUI pass. |
@@ -94,6 +95,12 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 | 22 | Grayscale | landscape | Enable Grayscale and export each format, including both GIF modes and APNG with and without Reduce colors. In custom GIF and reduced-color APNG, try 16 shades, enable Optimize palette, switch to 256 and back, then toggle Grayscale. | The source preview stays in color. Export Preview shows shades of gray. Grayscale optimization starts off, is hidden at 256 shades and returns checked at 16. The RGB setting is independent. Select Ordered 2, switch to grayscale and confirm Ordered is the only ordered option and is selected. Turning grayscale off restores Ordered 2. |
 
 # Testing history
+
+## Export safety, progress and edited movies — 2026-12-22
+
+Destination checks cover the source video itself, another name for the same file via a hard link, and a directory at publication time. Check that the input and existing output survive rejection. Both GIF modes, APNG and WebP must reach 100% exactly once after publication. Automatic GIF must reach its finishing threshold exactly, including with three frames where floating-point operation order matters.
+
+The edit-list test covers a mid-picture cut, reordered and repeated ranges, different playback rates, duplicate timestamps, a held final picture and an empty sample list. To compare mapping cost, use an optimized build with 18,000 sorted samples at 30 fps. Divide them into equal contiguous edits in reverse edit order at normal speed. Median mapping times over three runs on Apple Silicon were 2.6 → 2.9 ms for one edit, 15.2 → 2.6 ms for 100 and 41.8 → 2.6 ms for 300. All timestamps matched. This measures mapping only, excluding file I/O and decoding.
 
 ## Knoll and Two-color — 2026-12-22
 
