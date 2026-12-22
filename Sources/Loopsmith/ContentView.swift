@@ -382,7 +382,7 @@ struct ContentView: View {
                         ? $model.compression.webpMinimizeLosslessSize
                         : $model.compression.webpMinimizeLossySize
                     Toggle("Minimize size", isOn: minimizeSize)
-                        .buttonHelp("Spend more time comparing ways to encode each frame. Disables periodic keyframes.")
+                        .buttonHelp("Compare additional frame encoding options to reduce file size. May increase export time.")
                     if model.compression.webpMethod == 6 || minimizeSize.wrappedValue {
                         note("Extra compression can make export much slower.")
                     }
@@ -402,7 +402,6 @@ struct ContentView: View {
                         note(model.grayscale ? "Lossless grayscale with all 256 shades." : "Full-color lossless animation. Files can be substantially larger than GIF or WebP.")
                     }
                 }
-                note("Silent preview · export has no audio")
             }.textFieldStyle(.roundedBorder).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 14)
         }.disabled(model.info == nil)
