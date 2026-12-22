@@ -23,8 +23,8 @@ public enum DitherMethod: String, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .knoll: return "Knoll uses a fixed pattern to smooth gradients."
-        case .twoColor: return "Two-color can reduce grain and file size. It takes longer and may show more banding."
+        case .knoll: return "Knoll can mix several palette colors to smooth gradients. It usually exports faster than \(DitherMethod.twoColor.rawValue)."
+        case .twoColor: return "Two-color uses up to two palette colors per input color. It can reduce shimmer and file size but may cause banding."
         case .ordered: return "Ordered dithering reduces banding with a stable pattern."
         case .sierra: return "Sierra spreads color error over nearby pixels for smooth gradients. The grain can shift between frames."
         case .floydSteinberg: return "Floyd–Steinberg spreads color error to adjacent pixels for fine-grained shading. The grain can shift between frames."
