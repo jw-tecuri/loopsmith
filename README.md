@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jw-tecuri/loopsmith/releases">Releases</a> ·
+  <a href="https://github.com/jw-tecuri/loopsmith/releases/latest"><strong>Download latest release</strong></a> ·
   <a href="docs/USER_GUIDE.md">User guide</a> ·
   <a href="docs/EXPORT_SETTINGS.md">Export settings</a> ·
   <a href="#build-from-source">Build from source</a>
@@ -48,7 +48,7 @@ The [export guide](docs/EXPORT_SETTINGS.md) covers grayscale, palette optimizati
 
 ## Installation
 
-1. Download `Loopsmith.zip` from [Releases](https://github.com/jw-tecuri/loopsmith/releases). Compare `shasum -a 256 Loopsmith.zip` with the checksum in the release notes.
+1. Download `Loopsmith.zip` from [the latest release](https://github.com/jw-tecuri/loopsmith/releases/latest). Compare `shasum -a 256 Loopsmith.zip` with the checksum in the release notes.
 2. Unzip it and move **Loopsmith.app** to **Applications**.
 3. Open the app. Releases are ad-hoc signed and have no Apple notarization. If macOS blocks launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only use **System Settings → Privacy & Security → Open Anyway** if you trust the download.
 

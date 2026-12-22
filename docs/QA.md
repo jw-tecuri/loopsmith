@@ -2,10 +2,15 @@
 
 Run this before a release and after changes to timing, selection, crop, focus, or export. Record each run in the platform table, and add a [history entry](TEST_HISTORY.md) for anything new that was found.
 
+## README screenshots
+
+Before committing a screenshot, use a standard color profile such as Display P3 and check for personal details in both the pixels and metadata. A macOS screenshot can embed a display serial number in its ICC profile. Check the embedded profile even if the image viewer reports Display P3.
+
 ## Platforms
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 0.8.0 release candidate. All 149 tests passed locally and in GitHub Actions. Verified the downloaded ZIP checksum, app signature, build revision and bundled notices. Launched the app and confirmed the editor window opened. No full manual GUI pass. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 146 tests passed, including destination protection, export progress and edit-list mapping. No manual GUI pass. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | [Export scaling investigation](IMAGE_SCALING.md). Checked crop boundaries, pixel alignment, aliasing and five full-color APNG first frames. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | RGB dithering review. 142 tests passed. Checked 80 exports against prototype bytes and 1,600 samples against exhaustive search. No manual GUI pass. |
