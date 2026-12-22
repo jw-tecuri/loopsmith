@@ -1,0 +1,57 @@
+# Using Loopsmith
+
+[Installation](../README.md#installation) · [Export settings](EXPORT_SETTINGS.md) · [Build from source](DEVELOPMENT.md)
+
+## Open and trim a clip
+
+1. Choose **Open Video…** (⌘O) or drop a video into the window. Supported codecs are those readable by the installed AVFoundation/QuickTime stack. A file whose frames cannot be decoded is rejected when it is opened, and a playback failure is reported.
+2. Scrub the timeline and set start/end times using the green **S** and red **E** markers or **Set Start / Set End**. Hover over either marker or the playhead to see its frame number. The tooltip follows as you drag. The initial selection covers the full video, from the first frame to the clip boundary. Click the timeline to seek to the nearest frame. Pausing moves the playhead to the start of the frame on screen, and the previous/next controls step one raster frame at a time. Start marks the first frame of the source selection, snaps to a frame start, and stops at End. Dragging **E** or pressing **Set End** normally snaps End to the nearest Frame step tick measured from Start. To select the clip boundary even when it is off-grid, drag **E** all the way right. End stays fixed when Start or Frame step changes. **Go to End** shows the frame at the marker, or the final raster frame at the clip boundary. Pressing **Set End** on that final frame preserves an existing clip boundary.
+
+   Below the timeline, the buttons run from **Set Start** (green S) through **Go to Start**, **Previous frame**, **Play/Pause**, **Next frame**, **Go to End**, and **Set End** (red E). Hold the pointer over a button for one second to see its action.
+
+   **Zoom to Selection** (the magnifying glass) fits a short selection with space on either side. Pinch or hold ⌘ and scroll up or down over the timeline to zoom around the pointer. To pan, scroll left or right without ⌘ or drag the gray thumb below the track. During playback or frame stepping, the timeline scrolls when the playhead leaves the visible range and keeps your zoom level. After manual zooming or panning, the magnifying glass first fits the selection again. Click it once more to show the full video, or double-click the timeline to go there directly. When the markers are close together, their handles spread apart while their stems stay at the exact frames.
+
+![A short selection on a zoomed timeline with the playhead at frame 31](images/zoom.png)
+
+### How frame timing works
+
+Loopsmith reads the source frame timestamps and places the controls on a regular frame grid, or raster. The grid uses the frame duration for constant-rate footage and the most common duration for variable-rate footage. A held picture can span several raster frames. Near the clip boundary, Loopsmith keeps a final sample backed by a new picture even when the remaining duration is only a fraction of a frame. If the clip has an empty lead-in before the first video frame, the selection and playhead stop at that first frame.
+
+Exports use the picture shown at each sample time, based on the source frame timestamps. Some files round frame times to their clock's ticks (30 fps on a millisecond clock stores 33, 67, 100 ms), so a frame can start up to one tick after its place on the regular grid. When Start is on or within a tick of a frame's start, later samples aim up to just under one tick late, so a same-rate export still takes every frame once instead of repeating one and skipping the next. A sample never takes a frame that starts a full tick or more after it, and files whose frame times fit their clock exactly get no allowance.
+
+## Crop and resize
+
+![A square crop over the sunset, with WebP export controls](images/crop.png)
+
+3. Use the **Crop** controls below the timeline. You can toggle Crop and adjust the rectangle while the video keeps playing. Use the arrows beside **X, Y, W, H** to adjust the crop one pixel at a time. Enter exact source-pixel values (pixels of the displayed frame: rotation and any non-square pixel aspect are applied, so a 720 × 480 anamorphic file can show as 872 × 480), or turn on the **Crop** toggle and draw a rectangle. Drag inside it to move it (by whole source pixels, so its exported size stays the same) or drag any of its eight handles to resize. Drag outside (or Option-drag anywhere) to draw a new rectangle. Editing crop values or choosing a ratio turns the toggle on; turn it off to see the cropped output, which shows exactly the source pixels the export uses.
+   - The ratio menu (lock icon) offers **Free**, **Lock current ratio**, **Original**, common ratios (1:1, 4:3, 3:2, 16:9 and their portrait forms), and an **iPad** submenu of device display ratios. Choosing a ratio fits the crop around its center on the source pixel grid. Dragging with a ratio locked rounds the longer side first and derives the other side to the nearest pixel. Squares stay exactly square. Numeric edits derive the other dimension from the value you enter. **Free** only unlocks.
+   - **Reset** (circular arrow) asks for confirmation. Reset restores the full frame without interrupting playback. A retained lock becomes **Original**.
+   - The **→** button copies the crop's pixel size to the output dimensions, scaling down proportionally only if needed to stay within 4096 pixels.
+4. Set output dimensions (or use the 320 / 480 / 640 width presets) and choose **Frame step** to control the sampling rate. With the output lock on, dimensions follow the crop's proportions, and both sides scale down together if one would exceed 4096 pixels; turn the lock off to stretch to custom dimensions.
+
+## Export and preview
+
+5. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview** (reopen it with **Preview**), with a **Show in Finder** button in the main window. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.
+
+## Playback and navigation
+
+Preview and exported animations have no audio. Play (Space) starts at the current frame and runs at the original rate. From before Start, playback continues through the selection and loops back to Start at the end of the range. If you start on a hollow End tick or beyond the selection, playback finishes the video once and then loops the selection. A solid End tick belongs to the selection, so playback includes that frame before wrapping. The native player uses AVPlayerLooper to wrap without a seek. Playback cuts follow nearby presentation timestamps when the source clock rounds them. Cuts inside held pictures stay on the raster.
+
+Use Left/Right arrows, the previous/next frame buttons, or the timeline to navigate. Dragging the playhead or stepping pauses playback. Hold an arrow key to step repeatedly. When you scrub or step quickly in either direction, the counter updates immediately. The preview finishes decoding the current request and then jumps to the latest requested frame. While editing a text field, arrows navigate its text.
+
+The readout below playback counts source frames and time from Start (frame 1 at 0.00 s). Before Start, both values are negative. Beyond the selection, the counter continues past the totals. Totals include a solid End frame and exclude a hollow boundary. Frame step, export speed and loop delay do not change this readout. Timeline tooltips keep absolute frame numbers. If the source fails during playback, Loopsmith stops and reports the error without losing your trim settings. The animation preview displays the encoded result. The loaded filename appears in the title bar; Open and Export are in the bottom bar.
+
+## Loop and timing controls
+
+Start and end controls flank the playback buttons below the timeline, beside crop and output size controls. The right sidebar scrolls when needed and includes these controls for all three formats:
+
+- **Frame step** exports every Nth raster frame from Start. The default targets 15 fps. Increasing the step reduces the sampling rate down to about 1 fps. For sources above 240 fps, choose a step that brings the sampling rate to 240 fps or below. Sampling is by time on the raster, so on variable-rate footage a long frame keeps its duration. The timeline marks the sampled frames when there is room to draw the ticks. A hollow End tick marks an export boundary.
+- **Loop type** is Normal, Reverse, or Palindrome. Repeating Normal and Reverse use the samples before the End tick. Reverse plays those samples backward. Palindrome turns around on the last sample and repeats without duplicating either endpoint. For Palindrome and single plays, the frame at End is included when it falls on a Frame step tick. A single palindrome returns to Start. The clip end is always available as an exclusive boundary, even when it falls between Frame step ticks. Setting End on Start exports just the Start frame. When End falls between ticks, the summary reports a shorter seam for repeating Normal or Reverse loops, including partial frames at the clip boundary. For other modes it reports the actual endpoint.
+- **Loop count**: 0 means forever, 1 plays once, and larger values specify total plays (up to 65,535). Loopsmith translates this into each format's loop metadata. Automatic GIF is limited to 32,767 plays, because ImageIO writes no loop metadata for larger totals.
+- **Loop delay**: milliseconds added to the final output frame, holding it before a restart (or before stopping on a single play). GIF rounds the added delay to the nearest 10 ms, with ties rounded up.
+- **Frame timing** uses a full Frame step interval for every output frame, adjusted by Speed and rounded to the format's timing precision. Loop delay adds a hold to the final frame.
+- **Speed**: 12.5–800% on a logarithmic slider with 100% at the center and a tick at each doubling; adjusts frame timing without changing which frames are exported. Loop delay is unaffected. Browsers stretch frames of 10 ms or less to 100 ms, so each format has a shortest delay it plays as written: 20 ms for GIF (which stores hundredths of a second) and 11 ms for WebP and APNG. Faster frames are held at that minimum, and a note below the slider says so and gives the speed the animation actually plays at (for example 333% when 800% asks for 8 ms GIF frames); a larger frame step plays faster. GIF timing rounds to 10 ms, WebP/APNG to 1 ms.
+
+The summary shows output frames and encoded duration **per play**, including the final pause. When the settings cannot be exported, it says why instead (for example, the trim range, the frame limit, or the memory limit below). Source preview stays forward-only at the source speed; the exported preview shows the actual timing and loop type.
+
+See [Export settings](EXPORT_SETTINGS.md) for grayscale, format choices and file size controls.

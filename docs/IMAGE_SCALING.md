@@ -2,7 +2,7 @@
 
 **Decision on 2026-12-22 — keep Core Graphics for now.** The checks found no crop or export correctness defect. The strongest reason to revisit scaling is residual striping when reducing 1080p to 720p. Start there with moving fine detail before considering a replacement.
 
-Baseline `0714180`, Apple Silicon, macOS 27.3 (26C62). [FrameProcessor.render](../Sources/LoopsmithCore/Video.swift) crops to rounded source-pixel edges, draws into an opaque 8-bit sRGB bitmap using Core Graphics `.high` interpolation, then optionally converts to grayscale. [AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) uses this path for GIF, APNG, WebP and the smaller samples used to build optimized palettes. Live playback uses [AVPlayerLayer](../Sources/Loopsmith/PlayerSurface.swift). Judge exported pixels from decoded files to avoid display scaling.
+Baseline `47d635c`, Apple Silicon, macOS 27.3 (26C62). [FrameProcessor.render](../Sources/LoopsmithCore/Video.swift) crops to rounded source-pixel edges, draws into an opaque 8-bit sRGB bitmap using Core Graphics `.high` interpolation, then optionally converts to grayscale. [AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) uses this path for GIF, APNG, WebP and the smaller samples used to build optimized palettes. Live playback uses [AVPlayerLayer](../Sources/Loopsmith/PlayerSurface.swift). Judge exported pixels from decoded files to avoid display scaling.
 
 Apple describes [interpolation quality](https://developer.apple.com/documentation/coregraphics/cgcontext/interpolationquality) as a hint. The following measurements characterize this Mac and OS. The exact filter and its behavior on other systems remain unknown.
 

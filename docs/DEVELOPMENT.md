@@ -1,0 +1,31 @@
+# Development
+
+## Build and verify
+
+No package installation, network services, or API keys are needed to build or run the app. ARM64 libwebp 1.6.0 static libraries are included with their BSD license and patent grant in `Vendor/libwebp`; the app bundles these notices. `scripts/build-webp.sh` can regenerate the libraries from the checksum-pinned official source for macOS 14+, applying the bundled animation size-limit patch. Each rebuild uses a fresh temporary directory and takes the app build lock while copying the libraries and headers into the project. For both the app and tests, use Xcode or Apple’s Command Line Tools with Swift 6 or newer and the macOS 15 SDK or newer. The SDK provides SwiftUI’s pointer styling API. On macOS 14 the app uses AppKit for the pointing hand.
+
+```sh
+bash scripts/build-app.sh
+bash scripts/test.sh
+```
+
+The build script emits a standalone ARM64 app in `dist`. Pass `--clean` to clear the app’s SwiftPM build cache before compiling. The cache is also cleared whenever the contents of the private build snapshot change. The app uses SwiftUI/AppKit, AVFoundation, Core Graphics, ImageIO, zlib, WebKit for local animation previews, and statically linked libwebp. There is no runtime Homebrew or FFmpeg dependency. See [Architecture](ARCHITECTURE.md) for the source layout.
+
+Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check crop geometry, and drive the editor model (imports, linked sizes, Set Start/End lookups) without a window; the test target imports the app target for that. The build script assembles and signs the bundle in a staging folder of its own and replaces `dist/Loopsmith.app` only after the new bundle verifies, putting the previous app back if the handoff fails or is interrupted; builds compile from a private snapshot of the build inputs, and a system-managed lock (`dist/.artifact.lock`) serializes cleaning, compiling, and packaging. `.github/workflows/test.yml` runs the tests and the build on `macos-latest`, recording the OS and toolchain versions (see [QA](QA.md) for results). The test script explicitly loads the bundled Swift Testing macro plug-in when present to accommodate Command Line Tools versions that omit automatic discovery.
+
+## Releases
+
+From **main**, choose **Actions → Release → Run workflow** and enter a three-part version such as `0.8.0`. The read-only macOS job tests and packages that revision. A separate Linux job with write access downloads the ZIP and notes, creates the tag and publishes the release. The build number is the commit count.
+
+To verify packaging locally without publishing, run the following from the repository root.
+
+```sh
+LOOPSMITH_VERSION=0.8.0 bash scripts/build-app.sh
+RELEASE_EXPECTED_REVISION="$(git rev-parse HEAD)" bash scripts/package-release.sh
+```
+
+The package script checks the signature and revision embedded in the app. It writes the ZIP and notes with a SHA-256 checksum under `dist/`. The checksum identifies that ZIP only. A separate build can have a different checksum.
+
+The release workflow requires a clean build whose recorded revision matches the release target. After packaging it creates the remote version tag at that exact commit and refuses to publish if that tag already exists. Release repositories must protect `v*` tags from updates and deletions so the ZIP and GitHub source archives remain tied to the same revision. If publication fails after tag creation, check for existing drafts and published releases and verify the tag's commit. Finish a draft only after checking its tag, notes, and ZIP, or remove the abandoned draft. If neither a draft nor a published release exists, an authorized maintainer can remove only that failed run's tag and rerun the original workflow run from the same commit. Never move an existing release tag.
+
+Local and release builds use ad-hoc signing. See [installation](../README.md#installation) for the macOS warning. Without a version override, local builds use the latest reachable release tag or the fallback in `scripts/build-app.sh`. Source archives report the revision as unavailable.
