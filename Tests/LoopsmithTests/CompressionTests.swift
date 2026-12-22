@@ -39,26 +39,48 @@ struct CompressionTests {
         #expect(model.settings.effectiveDither == .sierra)
     }
 
-    @MainActor @Test func fullGrayscalePaletteSkipsDitheringWithoutLosingTheSelection() {
+    @MainActor @Test(arguments: DitherMethod.choices(grayscale: false))
+    func grayscalePaletteSizesAndDitheringFollowTheFormat(method: DitherMethod) {
         let model = Editor()
+        model.dither = method
+        model.grayscale = true
+        #expect(model.settings.colors == 256 && !model.settings.canAdjustPalette)
+        #expect(model.settings.effectiveDither == .none)
         model.reduceAPNGColors = true
+        let expected = method.effective(grayscale: true)
         for format in [OutputFormat.gif, .apng] {
             model.format = format
-            for method in DitherMethod.choices(grayscale: false) {
-                model.dither = method
-                model.colors = 256
-                #expect(model.settings.canAdjustPalette && model.settings.effectiveDither == method)
-                model.grayscale = true
-                #expect(!model.settings.canAdjustPalette && model.settings.effectiveDither == .none)
-                for count in ExportSettings.colorChoices where count < 256 {
-                    model.colors = count
-                    #expect(model.settings.canAdjustPalette)
-                    #expect(model.settings.effectiveDither == method.effective(grayscale: true))
-                }
-                model.grayscale = false
-                #expect(model.dither == method)
+            if format == .apng {
+                #expect(model.settings.paletteChoices == [16, 32, 64, 128])
+                #expect(model.settings.defaultPaletteSize == 128 && model.settings.colors == 128)
+            }
+            for count in model.settings.paletteChoices where count < 256 {
+                if format == .apng { model.apngShades = count } else { model.colors = count }
+                #expect(model.settings.colors == count && model.settings.canAdjustPalette)
+                #expect(model.settings.effectiveDither == expected)
             }
         }
+        model.grayscale = false
+        #expect(model.settings.effectiveDither == method)
+    }
+
+    @MainActor @Test func reducedAPNGRemembersItsOwnShadeCount() {
+        let model = Editor()
+        model.format = .apng
+        model.grayscale = true
+        model.reduceAPNGColors = true
+        model.apngShades = 32
+        model.reduceAPNGColors = false
+        #expect(!model.settings.usesPalette)
+        model.reduceAPNGColors = true
+        #expect(model.settings.colors == 32)
+        model.format = .gif
+        #expect(model.settings.colors == 256)
+        model.colors = 64
+        model.format = .apng
+        #expect(model.settings.colors == 32)
+        model.grayscale = false
+        #expect(model.settings.colors == 64)
     }
 
     @MainActor @Test func grayscaleOptimizationIsIndependentAndOnlyActiveBelow256Shades() {

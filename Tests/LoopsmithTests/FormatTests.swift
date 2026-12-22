@@ -111,6 +111,22 @@ struct FormatTests {
         }
     }
 
+    @Test func reducedGrayscaleAPNGDefaultsTo128AndRejects256() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        let url = folder.appendingPathComponent("gray.png")
+        var settings = ExportSettings(start: 0, end: 0.5, fps: 10, width: 40, height: 24, crop: Crop(),
+                                      format: .apng, grayscale: true, reduceAPNGColors: true)
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        let chunks = try pngChunks(Data(contentsOf: url))
+        #expect(chunks.first { $0.type == "PLTE" }?.payload.count == 128 * 3)
+        settings.colors = 256
+        #expect(settings.problem(duration: info.duration) != nil)
+        settings.grayscale = false
+        #expect(settings.problem(duration: info.duration) == nil)
+    }
+
     @Test func gifAndAPNGShareTheOptimizedGrayscalePalette() async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

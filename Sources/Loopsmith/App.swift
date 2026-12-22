@@ -186,6 +186,7 @@ final class Editor: ObservableObject {
     var openWindow: ((String) -> Void)?
     @Published var format = ExportSettings.defaultFormat
     @Published var colors = ExportSettings.defaultColors
+    @Published var apngShades = ExportSettings.defaultAPNGShades
     @Published var optimizePalette = true
     @Published var optimizeGrayscalePalette = false
     @Published var grayscale = false
@@ -560,6 +561,7 @@ final class Editor: ObservableObject {
                        webpLossless: webpLossless, webpQuality: webpQuality,
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
+        if settings.usesAPNGShades { settings.colors = apngShades }
         settings.compression = compression
         settings.optimizeGrayscalePalette = optimizeGrayscalePalette
         return info.map { settings.forVideo($0) } ?? settings

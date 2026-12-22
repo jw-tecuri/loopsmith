@@ -50,7 +50,10 @@ public struct ExportSettings: Sendable {
     public static let defaultColors: Int = 256
     public static let defaultLoopType: LoopType = .normal
     public static let defaultDither: DitherMethod = .knoll
-    public static let colorChoices = [16, 32, 64, 128, 256]
+    public static let defaultAPNGShades = 128
+    // Full grayscale APNG already preserves all 256 levels without a palette.
+    private static let apngShadeChoices = [16, 32, 64, 128]
+    public static let colorChoices = apngShadeChoices + [256]
     public static let defaultWebPQuality = 80.0
     public static let webpQualityRange = 0.0...100.0
     public struct Compression: Sendable {
@@ -94,7 +97,14 @@ public struct ExportSettings: Sendable {
     public var speedPercent: Double
     public var colorMode: GIFColorMode
     public var format: OutputFormat
-    public var colors: Int
+    public var usesAPNGShades: Bool { format == .apng && grayscale && reduceAPNGColors }
+    public var paletteChoices: [Int] { usesAPNGShades ? Self.apngShadeChoices : Self.colorChoices }
+    public var defaultPaletteSize: Int { usesAPNGShades ? Self.defaultAPNGShades : Self.defaultColors }
+    private var selectedColors: Int?
+    public var colors: Int {
+        get { selectedColors ?? defaultPaletteSize }
+        set { selectedColors = newValue }
+    }
     public var grayscale: Bool
     public var optimizePalette: Bool
     public var optimizeGrayscalePalette = false
@@ -110,7 +120,7 @@ public struct ExportSettings: Sendable {
     public var reduceAPNGColors: Bool
     private var clipSourceFrameCount: Double?
     public init(start: Double, end: Double, fps: Double, width: Int, height: Int, crop: Crop,
-                format: OutputFormat = ExportSettings.defaultFormat, colors: Int = ExportSettings.defaultColors, grayscale: Bool = false, optimizePalette: Bool = true,
+                format: OutputFormat = ExportSettings.defaultFormat, colors: Int? = nil, grayscale: Bool = false, optimizePalette: Bool = true,
                 dither: DitherMethod = ExportSettings.defaultDither, webpLossless: Bool = false, webpQuality: Double = ExportSettings.defaultWebPQuality,
                 colorMode: GIFColorMode = .custom, loopType: LoopType = ExportSettings.defaultLoopType, loopCount: Int = 0,
                 loopDelayMS: Int = 0, speedPercent: Double = 100, reduceAPNGColors: Bool = false) {
@@ -118,7 +128,7 @@ public struct ExportSettings: Sendable {
         self.height = height; self.crop = crop
         self.loopType = loopType; self.loopCount = loopCount; self.loopDelayMS = loopDelayMS
         self.speedPercent = speedPercent; self.colorMode = colorMode
-        self.format = format; self.colors = colors; self.grayscale = grayscale
+        self.format = format; self.selectedColors = colors; self.grayscale = grayscale
         self.optimizePalette = optimizePalette; self.dither = dither
         self.webpLossless = webpLossless; self.webpQuality = webpQuality
         self.reduceAPNGColors = reduceAPNGColors
@@ -239,7 +249,10 @@ public struct ExportSettings: Sendable {
         guard frameCount <= Self.maximumFrameCount else {
             return "This export has more than \(Self.maximumFrameCount.formatted()) output frames. Shorten the selection, use a larger frame step, or use the Normal loop type."
         }
-        if usesPalette && !Self.colorChoices.contains(colors) { return "Choose \(Self.colorChoices.map(String.init).joined(separator: ", ")) colors." }
+        if usesPalette && !paletteChoices.contains(colors) {
+            let unit = grayscale ? "shades" : "colors"
+            return "Choose \(paletteChoices.map(String.init).joined(separator: ", ")) \(unit)."
+        }
         if format == .webp {
             guard Compression.webpMethods.contains(compression.webpMethod) else { return "Set a WebP method of 0–6." }
             guard Self.webpQualityRange.contains(webpEncoderQuality) else {

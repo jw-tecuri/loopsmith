@@ -395,7 +395,9 @@ struct ContentView: View {
                     .buttonHelp("Lossless PNG compression (1–9). Higher levels usually take longer and may produce smaller files.")
                     heading("PALETTE")
                     Toggle("Reduce colors", isOn: $model.reduceAPNGColors)
-                        .buttonHelp("Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
+                        .buttonHelp(model.grayscale
+                            ? "Use a shared palette of up to 128 shades. Turn off to preserve all 256 gray levels."
+                            : "Use one shared palette for the animation. Reducing colors can reduce file size at the cost of color fidelity.")
                     if model.reduceAPNGColors {
                         paletteControls
                     } else {
@@ -443,9 +445,10 @@ struct ContentView: View {
     var paletteControls: some View {
         let settings = model.settings
         return Group {
-            Picker(model.grayscale ? "Shades" : "Colors", selection: $model.colors) {
-                ForEach(ExportSettings.colorChoices, id: \.self) {
-                    pickerOption($0, defaultValue: ExportSettings.defaultColors, title: String($0))
+            let size = settings.usesAPNGShades ? $model.apngShades : $model.colors
+            Picker(model.grayscale ? "Shades" : "Colors", selection: size) {
+                ForEach(settings.paletteChoices, id: \.self) {
+                    pickerOption($0, defaultValue: settings.defaultPaletteSize, title: String($0))
                 }
             }
             .buttonHelp(settings.reservesTransparency
