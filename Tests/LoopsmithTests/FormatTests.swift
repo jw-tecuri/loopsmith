@@ -57,6 +57,11 @@ struct FormatTests {
                 #expect(Set(mapped).count == colors - (reserve ? 1 : 0))
                 #expect(mapped.first == (reserve ? 1 : 0))
                 #expect(mapped.last == UInt8(colors - 1))
+                if colors == 256 {
+                    var expected = Array(UInt8.min...UInt8.max)
+                    if reserve { expected[127] = 128 }
+                    #expect(mapped.map { palette.rgb[3 * Int($0)] } == expected)
+                }
                 for dither in DitherMethod.choices(grayscale: true) {
                     let indices = palette.indices(ramp, width: 256, dither: dither)
                     #expect(indices.allSatisfy { Int($0) < colors && (!reserve || $0 > 0) })

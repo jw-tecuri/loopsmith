@@ -98,11 +98,13 @@ public struct ExportSettings: Sendable {
     public var grayscale: Bool
     public var optimizePalette: Bool
     public var optimizeGrayscalePalette = false
-    public var canOptimizeGrayscalePalette: Bool { usesPalette && grayscale && colors < 256 }
+    // A 256-entry grayscale palette lacks at most one shade (reserved transparency).
+    public var canAdjustPalette: Bool { usesPalette && (!grayscale || colors < 256) }
     public var usesOptimizedPalette: Bool {
-        grayscale ? canOptimizeGrayscalePalette && optimizeGrayscalePalette : usesPalette && optimizePalette
+        canAdjustPalette && (grayscale ? optimizeGrayscalePalette : optimizePalette)
     }
     public var dither: DitherMethod
+    public var effectiveDither: DitherMethod { canAdjustPalette ? dither.effective(grayscale: grayscale) : .none }
     public var webpLossless: Bool
     public var webpQuality: Double
     public var reduceAPNGColors: Bool

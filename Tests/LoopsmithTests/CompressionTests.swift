@@ -26,16 +26,39 @@ struct CompressionTests {
     @MainActor @Test func ditherSelectionMatchesExportAcrossGrayscaleChanges() {
         let model = Editor()
         #expect(model.dither == .knoll)
+        model.colors = 128
         model.dither = .twoColor
         model.grayscale = true
-        #expect(model.dither == .ordered && model.settings.dither == .ordered)
+        #expect(model.dither == .ordered && model.settings.effectiveDither == .ordered)
         model.dither = .ordered
         model.grayscale = false
-        #expect(model.dither == .twoColor && model.settings.dither == .twoColor)
+        #expect(model.dither == .twoColor && model.settings.effectiveDither == .twoColor)
         model.grayscale = true
         model.dither = .sierra
         model.grayscale = false
-        #expect(model.settings.dither == .sierra)
+        #expect(model.settings.effectiveDither == .sierra)
+    }
+
+    @MainActor @Test func fullGrayscalePaletteSkipsDitheringWithoutLosingTheSelection() {
+        let model = Editor()
+        model.reduceAPNGColors = true
+        for format in [OutputFormat.gif, .apng] {
+            model.format = format
+            for method in DitherMethod.choices(grayscale: false) {
+                model.dither = method
+                model.colors = 256
+                #expect(model.settings.canAdjustPalette && model.settings.effectiveDither == method)
+                model.grayscale = true
+                #expect(!model.settings.canAdjustPalette && model.settings.effectiveDither == .none)
+                for count in ExportSettings.colorChoices where count < 256 {
+                    model.colors = count
+                    #expect(model.settings.canAdjustPalette)
+                    #expect(model.settings.effectiveDither == method.effective(grayscale: true))
+                }
+                model.grayscale = false
+                #expect(model.dither == method)
+            }
+        }
     }
 
     @MainActor @Test func grayscaleOptimizationIsIndependentAndOnlyActiveBelow256Shades() {
@@ -43,11 +66,11 @@ struct CompressionTests {
         model.colors = 32
         #expect(model.settings.usesOptimizedPalette)
         model.grayscale = true
-        #expect(model.settings.canOptimizeGrayscalePalette && !model.settings.usesOptimizedPalette)
+        #expect(model.settings.canAdjustPalette && !model.settings.usesOptimizedPalette)
         model.optimizeGrayscalePalette = true
         #expect(model.settings.usesOptimizedPalette)
         model.colors = 256
-        #expect(!model.settings.canOptimizeGrayscalePalette && !model.settings.usesOptimizedPalette)
+        #expect(!model.settings.canAdjustPalette && !model.settings.usesOptimizedPalette)
         model.colors = 32
         model.colorMode = .automatic
         #expect(!model.settings.usesOptimizedPalette)

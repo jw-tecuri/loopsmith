@@ -191,7 +191,7 @@ public actor AnimationExporter {
             try autoreleasepool {
                 let rendered = try FrameProcessor.render(frame, crop: settings.crop, width: settings.width, height: settings.height, grayscale: settings.grayscale)
                 if let palette, let gif {
-                    try gif.add(palette.indices(rgbaBytes(rendered), width: settings.width, dither: settings.dither), delay: delay)
+                    try gif.add(palette.indices(rgbaBytes(rendered), width: settings.width, dither: settings.effectiveDither), delay: delay)
                 } else if let automaticGIF {
                     CGImageDestinationAddImage(automaticGIF, rendered, [kCGImagePropertyGIFDictionary: [
                         kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay

@@ -134,7 +134,7 @@ final class APNGWriter {
     func add(_ rgba: [UInt8], milliseconds: Int) throws {
         let w = settings.width, h = settings.height
         if let palette {
-            let indices = palette.indices(rgba, width: w, dither: settings.dither)
+            let indices = palette.indices(rgba, width: w, dither: settings.effectiveDither)
             for y in 0..<h {
                 let i = y * (w+1) + 1
                 pixels.replaceSubrange(i..<(i+w), with: indices[(y*w)..<(y*w+w)])

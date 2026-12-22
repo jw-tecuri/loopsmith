@@ -452,7 +452,7 @@ struct ContentView: View {
                         ? "Set the palette size. One entry is reserved for transparent pixels in delta frames."
                         : "Set the maximum number of colors in the animation’s palette.")
             if model.grayscale {
-                if settings.canOptimizeGrayscalePalette {
+                if settings.canAdjustPalette {
                     Toggle("Optimize palette", isOn: $model.optimizeGrayscalePalette)
                         .buttonHelp("Choose shades from the cropped selection. This can reduce grain but may increase file size and export time.")
                 }
@@ -464,14 +464,16 @@ struct ContentView: View {
                     .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
                 note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
             }
-            let gray = model.grayscale
-            Picker("Dithering", selection: $model.dither) {
-                ForEach(DitherMethod.choices(grayscale: gray), id: \.self) {
-                    pickerOption($0, defaultValue: ExportSettings.defaultDither.effective(grayscale: gray), title: $0.rawValue)
+            if settings.canAdjustPalette {
+                let gray = model.grayscale
+                Picker("Dithering", selection: $model.dither) {
+                    ForEach(DitherMethod.choices(grayscale: gray), id: \.self) {
+                        pickerOption($0, defaultValue: ExportSettings.defaultDither.effective(grayscale: gray), title: $0.rawValue)
+                    }
                 }
+                .buttonHelp("Choose how to approximate colors that are missing from the palette.")
+                note(model.dither.explanation)
             }
-            .buttonHelp("Choose how to approximate colors that are missing from the palette.")
-            note(model.dither.explanation)
         }
     }
     static func frameTimingReadout(delay: Double, locale: Locale = .autoupdatingCurrent) -> String {
