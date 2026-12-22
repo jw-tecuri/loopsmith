@@ -98,6 +98,8 @@ When driving the app by script, the timeline and crop overlay need mouse events 
 
 ## Export safety, progress and edited movies — 2026-12-22
 
+The preceding [CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51050956272) sampled 0 s instead of 3 s at the first positive player rate. The failure did not recur in 480 local starts. The resume test now waits for the paused seek to complete. It and the immediate-play tests capture the first [playing transition](https://developer.apple.com/documentation/avfoundation/avplayer/timecontrolstatus-swift.property) synchronously and require the clock to be inside the requested frame. A separate local run passed 120 starts alternating settled seeks and immediate play after a burst. The cause of the original 0 s reading remains unconfirmed.
+
 Destination checks cover the source video itself, another name for the same file via a hard link, and a directory at publication time. Check that the input and existing output survive rejection. Both GIF modes, APNG and WebP must reach 100% exactly once after publication. Automatic GIF must reach its finishing threshold exactly, including with three frames where floating-point operation order matters.
 
 The edit-list test covers a mid-picture cut, reordered and repeated ranges, different playback rates, duplicate timestamps, a held final picture and an empty sample list. To compare mapping cost, use an optimized build with 18,000 sorted samples at 30 fps. Divide them into equal contiguous edits in reverse edit order at normal speed. Median mapping times over three runs on Apple Silicon were 2.6 → 2.9 ms for one edit, 15.2 → 2.6 ms for 100 and 41.8 → 2.6 ms for 300. All timestamps matched. This measures mapping only, excluding file I/O and decoding.

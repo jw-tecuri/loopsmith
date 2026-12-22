@@ -232,16 +232,18 @@ import LoopsmithCore
         try await eventually("the seek to \(seconds) s") { showing(editor, info.nearestFrameStart(seconds)) }
     }
 
-    /// Sample the clock when the rate first becomes positive. Polling later could
-    /// let playback from an earlier, superseded seek run into the expected frame.
+    /// A positive rate can precede playback while AVPlayer waits for media.
+    /// Capture the first playing clock synchronously so a superseded seek
+    /// cannot run into the expected frame before the test samples it.
     func expectPlaybackStart(_ editor: Editor, at target: Double) async throws {
         let player = editor.player
         let first = OSAllocatedUnfairLock(initialState: Double?.none)
-        let observation = player.publisher(for: \.rate).compactMap { rate -> Double? in
-            guard rate > 0 else { return nil }
-            let clock = player.currentTime().seconds
-            return clock.isFinite ? clock : nil
-        }.first().sink { clock in first.withLock { $0 = clock } }
+        let observation = player.publisher(for: \.timeControlStatus)
+            .first { $0 == .playing }
+            .sink { _ in
+                let clock = player.currentTime().seconds
+                first.withLock { $0 = clock }
+            }
         defer { observation.cancel() }
         editor.togglePlayback()
         #expect(editor.currentFrame == editor.frameNumber(at: target))
@@ -1108,6 +1110,11 @@ import LoopsmithCore
         let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
         editor.setStart(0.3); editor.setEnd(7.5)
         try await show(editor, 3.0)
+        // This case resumes a settled position. The burst tests exercise Play
+        // with a pending seek and use the same first-frame assertion.
+        try await eventually("the paused seek to finish") {
+            editor.seekID == nil && showing(editor, 3.0)
+        }
         defer { editor.pause() }
         try await expectPlaybackStart(editor, at: 3)
     }
