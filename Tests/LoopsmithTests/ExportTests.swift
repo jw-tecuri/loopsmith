@@ -216,6 +216,41 @@ struct ExportTests {
         #expect(!remaining.contains { $0.hasPrefix(".loopsmith-") })
     }
 
+    @Test func exportProtectsSourceAndNonFileDestinations() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(fixture(in: folder))
+        let original = try Data(contentsOf: info.url)
+        let link = folder.appendingPathComponent("linked.gif")
+        try FileManager.default.linkItem(at: info.url, to: link)
+        let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 40, height: 24, crop: Crop())
+        for destination in [info.url, link, folder] {
+            await #expect(throws: LoopsmithError.self) {
+                try await AnimationExporter().export(info: info, settings: settings, to: destination) { _ in
+                    Issue.record("An invalid destination reached the encoder")
+                }
+            }
+        }
+        #expect(try Data(contentsOf: info.url) == original)
+        #expect(try Data(contentsOf: link) == original)
+    }
+
+    @Test func publicationRechecksDestinationAfterEncoding() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.mov")
+        let temporary = folder.appendingPathComponent("temporary.gif")
+        let destination = folder.appendingPathComponent("output.gif")
+        try Data([1]).write(to: source)
+        try Data([2]).write(to: temporary)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        #expect(throws: LoopsmithError.self) {
+            try AnimationExporter.publish(temporary, to: destination, source: source, automaticGIF: nil)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        #expect(try Data(contentsOf: temporary) == Data([2]))
+    }
+
     @Test func testInvalidSettings() throws {
         for crop in [Crop(x: -0.1), Crop(width: 0), Crop(x: 0.5, width: 0.7)] {
             let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 20, height: 20, crop: crop)

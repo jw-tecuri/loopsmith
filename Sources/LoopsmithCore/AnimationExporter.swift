@@ -50,6 +50,8 @@ public actor AnimationExporter {
     @discardableResult
     public func export(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
                        progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
+        try Task.checkCancellation()
+        _ = try Self.canReplace(url, source: info.url)
         do {
             return try await encode(info: info, settings: requestedSettings, to: url, allowKey: true, progress: progress)
         } catch APNGWriter.Retry.opaque(let completed) {
@@ -223,17 +225,32 @@ public actor AnimationExporter {
         } else {
             outcome = .asRequested
         }
-        try Self.publish(temporary, to: url, automaticGIF: automaticGIF == nil ? nil : settings)
+        try Self.publish(temporary, to: url, source: info.url, automaticGIF: automaticGIF == nil ? nil : settings)
         await progress(1)
         return outcome
     }
 
-    static func publish(_ temporary: URL, to url: URL, automaticGIF: ExportSettings?) throws {
+    // Check before doing expensive work and again just before replacing an existing file.
+    // Compare file identities so a different spelling or hard link cannot hide the input.
+    private static func canReplace(_ url: URL, source: URL) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        let target = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .fileResourceIdentifierKey])
+        guard target.isRegularFile == true else {
+            throw LoopsmithError.invalidSettings("Choose a regular file as the export destination.")
+        }
+        let input = try source.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey])
+        guard let id = input.fileResourceIdentifier, let other = target.fileResourceIdentifier, !id.isEqual(other) else {
+            throw LoopsmithError.invalidSettings("Choose a different file to avoid replacing the source video.")
+        }
+        return true
+    }
+
+    static func publish(_ temporary: URL, to url: URL, source: URL, automaticGIF: ExportSettings?) throws {
         if let automaticGIF {
             try verifyAutomaticGIF(at: temporary, settings: automaticGIF)
         }
         try Task.checkCancellation()
-        if FileManager.default.fileExists(atPath: url.path) {
+        if try canReplace(url, source: source) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         } else { try FileManager.default.moveItem(at: temporary, to: url) }
     }

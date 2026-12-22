@@ -1052,7 +1052,7 @@ struct FormatTests {
             #expect(try !GIFValidation.complete(malformed, width: 2, height: 1, frameCount: 1))
             try malformed.write(to: temporary)
             #expect(throws: LoopsmithError.incompleteAutomaticGIF) {
-                try AnimationExporter.publish(temporary, to: destination, automaticGIF: settings)
+                try AnimationExporter.publish(temporary, to: destination, source: temporary, automaticGIF: settings)
             }
             #expect(try Data(contentsOf: destination) == original)
         }
