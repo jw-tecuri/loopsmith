@@ -23,6 +23,21 @@ struct CompressionTests {
         }
     }
 
+    @MainActor @Test func ditherSelectionMatchesExportAcrossGrayscaleChanges() {
+        let model = Editor()
+        #expect(model.dither == .knoll)
+        model.dither = .twoColor
+        model.grayscale = true
+        #expect(model.dither == .ordered && model.settings.dither == .ordered)
+        model.dither = .ordered
+        model.grayscale = false
+        #expect(model.dither == .twoColor && model.settings.dither == .twoColor)
+        model.grayscale = true
+        model.dither = .sierra
+        model.grayscale = false
+        #expect(model.settings.dither == .sierra)
+    }
+
     @MainActor @Test func grayscaleOptimizationIsIndependentAndOnlyActiveBelow256Shades() {
         let model = Editor()
         model.colors = 32
@@ -109,8 +124,11 @@ struct CompressionTests {
     func fixedPaletteReservesTransparency(colors: Int) {
         let palette = IndexedPalette.fixed(colors: colors, reservingTransparency: true)
         #expect(palette.rgb.count == colors * 3)
-        #expect(!palette.lookup.contains(0))
-        #expect(Set(palette.lookup).count == colors - 1)
+        let pixels = (1..<colors).flatMap { i in
+            Array(palette.rgb[(3*i)..<(3*i+3)]) + [UInt8(255)]
+        }
+        let indices = palette.indices(pixels, width: colors - 1, dither: .none)
+        #expect(indices == (1..<colors).map { UInt8($0) })
     }
 
     @Test func deltaGIFPreservesRepeatedFramesAndSparseChanges() throws {

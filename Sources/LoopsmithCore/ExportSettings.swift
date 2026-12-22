@@ -49,7 +49,7 @@ public struct ExportSettings: Sendable {
     public static let defaultFormat: OutputFormat = .gif
     public static let defaultColors: Int = 256
     public static let defaultLoopType: LoopType = .normal
-    public static let defaultDither: DitherMethod = .ordered
+    public static let defaultDither: DitherMethod = .knoll
     public static let colorChoices = [16, 32, 64, 128, 256]
     public static let defaultWebPQuality = 80.0
     public static let webpQualityRange = 0.0...100.0

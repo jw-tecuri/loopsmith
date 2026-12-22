@@ -189,7 +189,14 @@ final class Editor: ObservableObject {
     @Published var optimizePalette = true
     @Published var optimizeGrayscalePalette = false
     @Published var grayscale = false
-    @Published var dither = ExportSettings.defaultDither
+    @Published private var preferredDither = ExportSettings.defaultDither
+    var dither: DitherMethod {
+        get { preferredDither.effective(grayscale: grayscale) }
+        set {
+            // Re-selecting Ordered in grayscale should preserve the RGB variant.
+            if newValue != self.dither { preferredDither = newValue }
+        }
+    }
     @Published var compression = ExportSettings.Compression()
     @Published var webpLossless = false
     @Published var webpQuality = ExportSettings.defaultWebPQuality

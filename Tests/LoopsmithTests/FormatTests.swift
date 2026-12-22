@@ -57,7 +57,7 @@ struct FormatTests {
                 #expect(Set(mapped).count == colors - (reserve ? 1 : 0))
                 #expect(mapped.first == (reserve ? 1 : 0))
                 #expect(mapped.last == UInt8(colors - 1))
-                for dither in DitherMethod.allCases {
+                for dither in DitherMethod.choices(grayscale: true) {
                     let indices = palette.indices(ramp, width: 256, dither: dither)
                     #expect(indices.allSatisfy { Int($0) < colors && (!reserve || $0 > 0) })
                 }
@@ -93,7 +93,7 @@ struct FormatTests {
                 #expect(shades.first == 0 && shades.last == 255)
                 #expect(shades == Set(shades).sorted())
                 #expect(shades.filter { (16...47).contains($0) }.count > colors / 8)
-                for dither in DitherMethod.allCases {
+                for dither in DitherMethod.choices(grayscale: true) {
                     let indices = palette.indices(ramp, width: 256, dither: dither)
                     #expect(indices.allSatisfy { (start..<colors).contains(Int($0)) })
                     if dither == .none || dither == .ordered {
@@ -225,14 +225,14 @@ struct FormatTests {
         for i in 0..<3 {
             let pixel = Array(rgb[(3*i)..<(3*i+3)]) + [255]
             let input = Array(repeating: pixel, count: 64).flatMap { $0 }
-            for method in DitherMethod.allCases {
+            for method in DitherMethod.choices(grayscale: false) {
                 let indices = palette.indices(input, width: 8, dither: method)
                 #expect(indices.allSatisfy { $0 == UInt8(i+1) })
             }
         }
     }
 
-    @Test func orderedRGBUsesLowBitsEvenWhenEverySampledCellFits() {
+    @Test func knollUsesLowBitsEvenWhenEverySampledCellFits() {
         // Every bin has a palette entry. The old lookup rendered this ramp as
         // solid bands even though most input colors were between entries.
         for colors in ExportSettings.colorChoices {
@@ -247,12 +247,12 @@ struct FormatTests {
             #expect(palette.rgb.count == colors * 3)
             for value in UInt8(36)...44 {
                 let tile = Array(repeating: [value, value, value, UInt8(255)], count: 64).flatMap { $0 }
-                let indices = palette.indices(tile, width: 8, dither: .ordered)
+                let indices = palette.indices(tile, width: 8, dither: .knoll)
                 #expect(!indices.contains(0))
                 let sum = indices.reduce(0) { $0 + Int(palette.rgb[Int($1) * 3]) }
                 #expect(sum == 64 * Int(value))
                 #expect(Set(indices).count == (value == 36 || value == 44 ? 1 : 2))
-                #expect(indices == palette.indices(tile, width: 8, dither: .ordered))
+                #expect(indices == palette.indices(tile, width: 8, dither: .knoll))
             }
         }
     }
@@ -265,13 +265,14 @@ struct FormatTests {
         return IndexedPalette(rgb: rgb, reservingTransparency: true)
     }
 
-    @Test func orderedRGBDistinguishesColorsSharingOneCell() {
+    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    func orderedRGBDistinguishesColorsSharingOneCell(method: DitherMethod) {
         let palette = paletteWithSharedCell()
         let cases: [(UInt8, Int)] = [(96, 0), (99, 32), (102, 64)]
         for (red, expectedHigh) in cases {
             let pixel: [UInt8] = [red, 0, 0, 255]
             let tile = Array(repeating: pixel, count: 64).flatMap { $0 }
-            let indices = palette.indices(tile, width: 8, dither: .ordered)
+            let indices = palette.indices(tile, width: 8, dither: method)
             #expect(indices.allSatisfy { $0 == 254 || $0 == 255 })
             #expect(indices.filter { $0 == 255 }.count == expectedHigh)
         }
@@ -319,7 +320,7 @@ struct FormatTests {
             let palette = IndexedPalette.fixed(colors: colors, reservingTransparency: true)
             let pixel: [UInt8] = [60, 100, 180, 255]
             let input = Array(repeating: pixel, count: 64 * 64).flatMap { $0 }
-            for method in [DitherMethod.ordered, .floydSteinberg, .sierra] {
+            for method in [DitherMethod.knoll, .floydSteinberg, .sierra] {
                 let indices = palette.indices(input, width: 64, dither: method)
                 #expect(!indices.contains(0))
                 for channel in 0..<3 {
@@ -330,16 +331,98 @@ struct FormatTests {
         }
     }
 
-    @Test func orderedDitherPatternIsCanvasAlignedForAnyWidth() {
+    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    func orderedDitherPatternIsCanvasAlignedForAnyWidth(method: DitherMethod) {
         let palette = IndexedPalette(rgb: [0,0,0,255,255,255])
         func dithered(width: Int) -> [UInt8] {
             let gray = Array(repeating: [UInt8](arrayLiteral:128,128,128,255), count: width*16).flatMap { $0 }
-            return palette.indices(gray, width: width, dither: .ordered)
+            return palette.indices(gray, width: width, dither: method)
         }
         let reference = dithered(width: 16)
         for width in [13, 8, 3] {
             let output = dithered(width: width)
             #expect((0..<16).allSatisfy { y in (0..<width).allSatisfy { x in output[y*width+x] == reference[y*16+x] } }, "width \(width)")
+        }
+    }
+
+    @Test func rgbDefaultsToKnollAndGrayscaleKeepsOrderedShades() {
+        #expect(ExportSettings.defaultDither == .knoll)
+        #expect(DitherMethod.choices(grayscale: false) == [.none, .knoll, .twoColor, .floydSteinberg, .sierra])
+        #expect(DitherMethod.choices(grayscale: true) == [.none, .ordered, .floydSteinberg, .sierra])
+        #expect(DitherMethod.ordered.effective(grayscale: false) == .knoll)
+        let palette = IndexedPalette.grayscale(colors: 16, reservingTransparency: true)
+        let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
+        let expected = palette.indices(ramp, width: 16, dither: .ordered)
+        for method in [DitherMethod.knoll, .twoColor] {
+            #expect(method.effective(grayscale: true) == .ordered)
+            #expect(palette.indices(ramp, width: 16, dither: method) == expected)
+        }
+    }
+
+    @Test func positionalMixesStayIndependentAcrossFramesAndMethods() {
+        let palette = paletteWithSharedCell()
+        func tile(_ red: UInt8) -> [UInt8] {
+            Array(repeating: [red, 0, 0, UInt8(255)], count: 64).flatMap { $0 }
+        }
+        let input = tile(97)
+        let knoll = palette.indices(input, width: 8, dither: .knoll)
+        // Unit error feedback selects three high samples out of sixteen.
+        #expect(knoll.filter { $0 == 255 }.count == 12)
+        let smooth = palette.indices(input, width: 8, dither: .twoColor)
+        #expect(smooth.allSatisfy { $0 == 254 })
+        for method in [DitherMethod.knoll, .twoColor] {
+            let halfway = palette.indices(tile(99), width: 8, dither: method)
+            #expect(halfway.filter { $0 == 255 }.count == 32)
+            #expect(halfway.filter { $0 == 254 }.count == 32)
+        }
+        #expect(palette.indices(input, width: 8, dither: .knoll) == knoll)
+    }
+
+    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    func orderedCacheCollisionsPreserveOpaqueColors(method: DitherMethod) {
+        // RGB 0x000000 and 0x0590f5 collide in the 19-bit mix cache.
+        // Zero is a valid opaque index in a still image.
+        let palette = IndexedPalette(rgb: [0, 0, 0, 5, 144, 245])
+        let pixels: [UInt8] = [0, 0, 0, 255, 5, 144, 245, 255, 0, 0, 0, 255]
+        #expect(palette.indices(pixels, width: 3, dither: method) == [0, 1, 0])
+    }
+
+    @Test func twoColorMatchesExhaustivePairAndRatioSearch() {
+        let colors: [SIMD3<Double>] = [
+            [0,0,0], [8,4,4], [96,0,0], [102,0,0], [255,50,20],
+            [0,230,60], [20,10,250], [130,125,155], [255,255,255]
+        ]
+        let rgb = colors.flatMap { [UInt8($0.x), UInt8($0.y), UInt8($0.z)] }
+        let mixer = TwoColorMixer(rgb: [0,0,0] + rgb, firstOpaqueIndex: 1)
+        func distance(_ v: SIMD3<Double>) -> Double {
+            let weights = SIMD3<Double>(0.299, 0.587, 0.114)
+            let luma = (v * weights).sum()
+            return 0.75 * (v * v * weights).sum() + luma * luma
+        }
+        for r in [0, 7, 96, 103, 128, 135, 248, 255] {
+            for g in [0, 7, 64, 71, 248, 255] {
+                for b in [0, 7, 160, 167, 248, 255] {
+                    let target = SIMD3(Double(r), Double(g), Double(b))
+                    func cost(_ i: Int, _ j: Int, _ count: Int) -> Double {
+                        let t = Double(count) / 16
+                        let mix = colors[i] * (1-t) + colors[j] * t
+                        let penalty = 0.1 * max(t, 1-t) * distance(colors[i] - colors[j])
+                        return distance(target - mix) + penalty
+                    }
+                    var best = Double.infinity
+                    for i in colors.indices {
+                        for j in i..<colors.count {
+                            for n in 1...15 { best = min(best, cost(i, j, n)) }
+                        }
+                    }
+                    let mix = mixer.mix(r, g, b)
+                    let a = Int(mix[0]), z = Int(mix[15])
+                    let count = (0..<16).filter { Int(mix[$0]) == z }.count
+                    #expect(a > 0 && z > 0)
+                    guard a > 0 && z > 0 else { return }
+                    #expect(abs(cost(a-1, z-1, count) - best) < 0.02)
+                }
+            }
         }
     }
 
@@ -420,7 +503,7 @@ struct FormatTests {
             }
         }
         #expect(error(optimized) < error(fixed)/2)
-        #expect(optimized.indices(rgba, width: 128, dither: .ordered) != optimized.indices(rgba, width: 128, dither: .none))
+        #expect(optimized.indices(rgba, width: 128, dither: .knoll) != optimized.indices(rgba, width: 128, dither: .none))
         #expect(optimized.rgb.count <= 64*3)
     }
 

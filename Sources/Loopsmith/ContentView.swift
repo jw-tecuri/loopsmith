@@ -466,9 +466,10 @@ struct ContentView: View {
                     .buttonHelp("Choose colors from the selected clip. A shared palette keeps colors consistent between frames.")
                 note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
             }
+            let gray = model.grayscale
             Picker("Dithering", selection: $model.dither) {
-                ForEach(DitherMethod.allCases, id: \.self) {
-                    pickerOption($0, defaultValue: ExportSettings.defaultDither, title: $0.rawValue)
+                ForEach(DitherMethod.choices(grayscale: gray), id: \.self) {
+                    pickerOption($0, defaultValue: ExportSettings.defaultDither.effective(grayscale: gray), title: $0.rawValue)
                 }
             }
             .buttonHelp("Choose how to approximate colors that are missing from the palette.")

@@ -2,10 +2,29 @@ import Foundation
 import CoreGraphics
 
 public enum DitherMethod: String, CaseIterable, Sendable {
-    case none = "None", ordered = "Ordered", floydSteinberg = "Floyd–Steinberg", sierra = "Sierra"
+    case none = "None"
+    case knoll = "Ordered 1"
+    case twoColor = "Ordered 2"
+    case ordered = "Ordered"
+    case floydSteinberg = "Floyd–Steinberg"
+    case sierra = "Sierra"
+
+    public func effective(grayscale: Bool) -> Self {
+        switch self {
+        case .knoll, .twoColor: return grayscale ? .ordered : self
+        case .ordered: return grayscale ? .ordered : .knoll
+        default: return self
+        }
+    }
+
+    public static func choices(grayscale: Bool) -> [Self] {
+        allCases.filter { $0.effective(grayscale: grayscale) == $0 }
+    }
 
     public var explanation: String {
         switch self {
+        case .knoll: return "Knoll uses a fixed pattern to smooth gradients."
+        case .twoColor: return "Two-color can reduce grain and file size. It takes longer and may show more banding."
         case .ordered: return "Ordered dithering reduces banding with a stable pattern."
         case .sierra: return "Sierra spreads color error over nearby pixels for smooth gradients. The grain can shift between frames."
         case .floydSteinberg: return "Floyd–Steinberg spreads color error to adjacent pixels for fine-grained shading. The grain can shift between frames."
@@ -14,8 +33,13 @@ public enum DitherMethod: String, CaseIterable, Sendable {
     }
 }
 
-private func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
+func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
     (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
+}
+
+// Encoded RGB luma for ordered dithering. Grayscale conversion uses linear sRGB.
+func paletteLuma(_ r: Int, _ g: Int, _ b: Int) -> Int {
+    299 * r + 587 * g + 114 * b
 }
 
 /// A bounded 5-bit RGB histogram sampled across the selected clip.
@@ -176,7 +200,7 @@ struct GrayscaleHistogram {
 /// Owned by one export, which maps its frames sequentially.
 final class IndexedPalette {
     let rgb: [UInt8]
-    let lookup: [UInt8]
+    private var lookup = [UInt8]()
     private let isGrayscale: Bool
     private let firstOpaqueIndex: Int
 
@@ -219,25 +243,29 @@ final class IndexedPalette {
         firstOpaqueIndex = reservingTransparency ? 1 : 0
         // Keep index zero out of the color search. A leading key also minimizes PNG tRNS.
         self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
+    }
+
+    // Two-color uses a different metric and never needs this lookup.
+    private func prepareRGBLookup() {
         var table = [UInt8](repeating: 0, count: 32768)
-        for key in 0..<32768 {
-            let r = ((key >> 10) & 31)*8+4, g = ((key >> 5) & 31)*8+4, b = (key & 31)*8+4
-            var best = Int.max, index = 0
-            for i in 0..<(rgb.count/3) {
-                let dr = r-Int(rgb[i*3]), dg = g-Int(rgb[i*3+1]), db = b-Int(rgb[i*3+2])
+        let opaque = stride(from: firstOpaqueIndex * 3, to: rgb.count, by: 3)
+        for key in table.indices {
+            let r = (key >> 10)*8+4, g = ((key >> 5) & 31)*8+4, b = (key & 31)*8+4
+            var best = Int.max, index = firstOpaqueIndex
+            for i in opaque {
+                let dr = r-Int(rgb[i]), dg = g-Int(rgb[i+1]), db = b-Int(rgb[i+2])
                 let distance = dr*dr + dg*dg + db*db
-                if distance < best { best = distance; index = i }
+                if distance < best { best = distance; index = i / 3 }
             }
-            table[key] = UInt8(index + firstOpaqueIndex)
+            table[key] = UInt8(index)
         }
         // Prefer a color in the cell over an adjacent color closer to its center.
-        for i in stride(from: 0, to: rgb.count, by: 3) {
-            table[Self.key(rgb, i)] = UInt8(i / 3 + firstOpaqueIndex)
+        for i in opaque {
+            let key = rgbCell(Int(rgb[i]), Int(rgb[i+1]), Int(rgb[i+2]))
+            table[key] = UInt8(i / 3)
         }
         lookup = table
-    }
-    private static func key(_ bytes: [UInt8], _ i: Int) -> Int {
-        rgbCell(Int(bytes[i]), Int(bytes[i+1]), Int(bytes[i+2]))
+        competitorRanges = Array(repeating: nil, count: table.count)
     }
 
     // Cache only competitors that can beat the lookup color somewhere in a
@@ -297,8 +325,8 @@ final class IndexedPalette {
         }
         return IndexedPalette(rgb: rgb, reservingTransparency: reservingTransparency)
     }
-    // Build the mix table only for Ordered, and share it across frames.
-    private lazy var ordered = isGrayscale ? grayMixes() : colorMixes()
+
+    private lazy var orderedShades = grayMixes()
 
     // Compare the fractional position between actual rounded shades to each
     // Bayer threshold. Exact palette values always stay solid.
@@ -316,109 +344,71 @@ final class IndexedPalette {
         return table
     }
 
-    // Only used to order colors within a mix. Grayscale conversion uses linear sRGB.
-    private static func brightness(_ r: Int, _ g: Int, _ b: Int) -> Int {
-        299 * r + 587 * g + 114 * b
-    }
-
-    // Approximate unoccupied 5-bit RGB cells with 16 samples (512 KiB per palette).
-    // Carry the residual within the mix, never between pixels or frames.
-    private func colorMixes() -> [UInt8] {
-        let brightness = stride(from: 0, to: rgb.count, by: 3).map { i -> Int in
-            Self.brightness(Int(rgb[i]), Int(rgb[i+1]), Int(rgb[i+2]))
-        }
-        var table = [UInt8](repeating: 0, count: lookup.count * 16)
-        var mix = [UInt8](repeating: 0, count: 16)
-        for key in lookup.indices {
-            let nearest = lookup[key]
-            // Cells containing a palette color use the original 8-bit RGB below.
-            if Self.key(rgb, Int(nearest) * 3) == key { continue }
-            let r = (key >> 10) * 8 + 4, g = ((key >> 5) & 31) * 8 + 4, b = (key & 31) * 8 + 4
-            var er = 0, eg = 0, eb = 0
-            for i in mix.indices {
-                let red = min(255, max(0, r + er)) >> 3
-                let green = min(255, max(0, g + eg)) >> 3
-                let blue = min(255, max(0, b + eb)) >> 3
-                let index = lookup[red << 10 | green << 5 | blue]
-                mix[i] = index
-                let offset = Int(index) * 3
-                er += r - Int(rgb[offset])
-                eg += g - Int(rgb[offset+1])
-                eb += b - Int(rgb[offset+2])
-            }
-            // Give brighter entries consistent positions in neighboring cells.
-            mix.sort { brightness[Int($0)] < brightness[Int($1)] }
-            for i in mix.indices { table[key * 16 + i] = mix[i] }
-        }
-        return table
-    }
-
-    // The 3 low bits of each channel distinguish 512 colors within a lookup cell.
-    // Cache only cells with a palette entry, at most 256 * 512 * 3 bytes.
-    private struct FineMix {
-        var low: UInt8 = 0
-        var high: UInt8 = 0
-        var split: UInt8 = .max // 0...16 are valid splits. Only .max means uncached.
-    }
-    private var fineMixes = [FineMix]()
-
-    // Project the source onto each segment from the cell's palette color to a
-    // second color. Penalize the variance of the mix to limit high-contrast
-    // dots when the improvement in the 16-sample mean is small.
-    private func fineMix(_ base: UInt8, _ r: Int, _ g: Int, _ b: Int) -> FineMix {
-        let i = Int(base) * 3
-        let red = Int(rgb[i]), green = Int(rgb[i+1]), blue = Int(rgb[i+2])
-        let dr = r - red, dg = g - green, db = b - blue
-        var best = Double(dr*dr + dg*dg + db*db)
-        var mix = FineMix(low: base, high: base, split: 16)
-        if best == 0 { return mix }
-        for j in stride(from: firstOpaqueIndex * 3, to: rgb.count, by: 3) {
-            let x = Int(rgb[j]) - red, y = Int(rgb[j+1]) - green, z = Int(rgb[j+2]) - blue
-            let dot = dr*x + dg*y + db*z
-            guard dot > 0 else { continue }
-            let lengthSquared = x*x + y*y + z*z
-            let count = min(16, (16*dot + lengthSquared/2) / lengthSquared)
-            guard count > 0 else { continue }
-            let t = Double(count) / 16
-            let er = Double(dr) - t * Double(x)
-            let eg = Double(dg) - t * Double(y)
-            let eb = Double(db) - t * Double(z)
-            let variance = t * (1 - t) * Double(lengthSquared)
-            let error = er*er + eg*eg + eb*eb + variance / 16
-            if error < best {
-                best = error
-                let other = UInt8(j / 3)
-                let lightness = Self.brightness(x, y, z)
-                mix = lightness < 0 || (lightness == 0 && other < base)
-                    ? FineMix(low: other, high: base, split: UInt8(count))
-                    : FineMix(low: base, high: other, split: UInt8(16 - count))
+    // Knoll pattern dithering with unit feedback. Error stays within one
+    // mix. When the residual returns to zero the remaining sequence repeats.
+    private func knollMix(_ r: Int, _ g: Int, _ b: Int) -> SIMD16<UInt8> {
+        var er = 0, eg = 0, eb = 0
+        var mix = SIMD16<UInt8>()
+        for j in 0..<16 {
+            let color = nearestRGB(min(255, max(0, r+er)), min(255, max(0, g+eg)), min(255, max(0, b+eb)))
+            mix[j] = color
+            let i = Int(color) * 3
+            er += r - Int(rgb[i])
+            eg += g - Int(rgb[i+1])
+            eb += b - Int(rgb[i+2])
+            if er == 0 && eg == 0 && eb == 0 {
+                for k in (j+1)..<16 { mix[k] = mix[k-j-1] }
+                break
             }
         }
         return mix
     }
 
-    private func orderedRGB(_ rgba: [UInt8], width: Int) -> [UInt8] {
-        let table = ordered
-        if fineMixes.isEmpty {
-            fineMixes = [FineMix](repeating: FineMix(), count: rgb.count / 3 * 512)
+    private lazy var twoColor = TwoColorMixer(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
+    private lazy var luma = stride(from: 0, to: rgb.count, by: 3).map {
+        paletteLuma(Int(rgb[$0]), Int(rgb[$0+1]), Int(rgb[$0+2]))
+    }
+
+    // One slot per hash, with full RGB and method checked on every hit.
+    // Collisions cost a recomputation, never a change in the output.
+    private var keys = [UInt32]()
+    private var mixes = [SIMD16<UInt8>]()
+
+    private func positionalRGB(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
+        let mixer = dither == .twoColor ? twoColor : nil
+        let tag: UInt32 = mixer == nil ? 0 : 1 << 24
+        let light = luma
+        let slotBits = 19
+        if keys.isEmpty {
+            keys = Array(repeating: .max, count: 1 << slotBits)
+            mixes = Array(repeating: .zero, count: keys.count)
         }
         var result = [UInt8](repeating: 0, count: rgba.count / 4)
         for pixel in result.indices {
             let i = pixel * 4
-            let key = Self.key(rgba, i)
-            let rank = Self.bayerRank(pixel, width: width) / 4
-            let base = lookup[key]
-            if Self.key(rgb, Int(base) * 3) != key {
-                result[pixel] = table[key * 16 + rank]
-                continue
-            }
             let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
-            let slot = Int(base) * 512 + (r & 7) * 64 + (g & 7) * 8 + (b & 7)
-            if fineMixes[slot].split == .max {
-                fineMixes[slot] = fineMix(base, r, g, b)
+            let key = UInt32(r << 16 | g << 8 | b) | tag
+            let slot = Int((key &* 0x9E3779B1) >> (32 - slotBits))
+            if keys[slot] != key {
+                keys[slot] = key
+                if let mixer {
+                    mixes[slot] = mixer.mix(r, g, b)
+                } else {
+                    var mix = knollMix(r, g, b)
+                    // Stable luma ordering keeps dot positions consistent across frames.
+                    for j in 1..<16 {
+                        let value = mix[j]
+                        var k = j
+                        while k > 0 && light[Int(mix[k-1])] > light[Int(value)] {
+                            mix[k] = mix[k-1]
+                            k -= 1
+                        }
+                        mix[k] = value
+                    }
+                    mixes[slot] = mix
+                }
             }
-            let mix = fineMixes[slot]
-            result[pixel] = rank < mix.split ? mix.low : mix.high
+            result[pixel] = mixes[slot][Self.bayerRank(pixel, width: width) / 4]
         }
         return result
     }
@@ -432,15 +422,16 @@ final class IndexedPalette {
     }
 
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
+        let dither = dither.effective(grayscale: isGrayscale)
         if !isGrayscale {
-            if dither == .ordered { return orderedRGB(rgba, width: width) }
-            // Allocate once per palette. Mutating a lazy array per cell can copy the table.
-            if competitorRanges.isEmpty { competitorRanges = Array(repeating: nil, count: lookup.count) }
+            if dither == .twoColor { return positionalRGB(rgba, width: width, dither: dither) }
+            if lookup.isEmpty { prepareRGBLookup() }
+            if dither == .knoll { return positionalRGB(rgba, width: width, dither: dither) }
         }
         if dither == .sierra || dither == .floydSteinberg {
             return diffusedIndices(rgba, width: width, dither: dither)
         }
-        let table = dither == .ordered ? ordered : lookup
+        let table = dither == .ordered ? orderedShades : lookup
         var result = [UInt8](repeating: 0, count: rgba.count/4)
         for pixel in result.indices {
             let i = pixel * 4
