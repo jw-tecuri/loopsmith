@@ -180,7 +180,9 @@ public actor AnimationExporter {
         var timestamp = 0
         let framesDone = settings.finishesInImageIO ? Self.finishingProgress : 1
         let order = settings.frameIndices
-        let progressSteps = Double(order.count + (png == nil ? 0 : 1)) // verify the PNG before reporting 100%
+        // ImageIO reserves its own finishing phase. The other writers reserve one
+        // step for finalization and publication so only a saved file reaches 100%.
+        let progressSteps = Double(order.count + (settings.finishesInImageIO ? 0 : 1))
         for (outputIndex, sourceIndex) in order.enumerated() {
             let frame = try await image(at: outputIndex, in: order)
             try Task.checkCancellation()
@@ -204,7 +206,9 @@ public actor AnimationExporter {
                 }
             }
             if webp != nil { timestamp += Int(delayTicks) }
-            await progress(paletteProgress + (framesDone - paletteProgress) * Double(outputIndex + 1) / progressSteps)
+            // Divide first so the last Automatic GIF frame reaches finishingProgress exactly.
+            let fraction = Double(outputIndex + 1) / progressSteps
+            await progress(paletteProgress + (framesDone - paletteProgress) * fraction)
         }
         batch.removeAll()
         try Task.checkCancellation()

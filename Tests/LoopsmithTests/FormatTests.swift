@@ -976,9 +976,32 @@ struct FormatTests {
         }
     }
 
-    private actor WebPProgress {
-        private(set) var value = 0.0
-        func record(_ progress: Double) { value = progress }
+    private actor ExportProgress {
+        private(set) var values = [Double]()
+        func record(_ progress: Double) { values.append(progress) }
+    }
+
+    @Test func progressCompletesOnceAfterTheFileIsPublished() async throws {
+        let helper = ExportTests(), folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let info = try await VideoInfo.load(helper.fixture(in: folder))
+        for (format, mode) in [(OutputFormat.gif, GIFColorMode.custom), (.gif, .automatic), (.apng, .custom), (.webp, .custom)] {
+            let url = folder.appendingPathComponent("\(mode.rawValue).\(format.fileExtension)")
+            let settings = ExportSettings(start: 0, end: 0.3, fps: 10, width: 40, height: 24, crop: Crop(),
+                                          format: format, colorMode: mode)
+            let progress = ExportProgress()
+            try await AnimationExporter().export(info: info, settings: settings, to: url) { value in
+                #expect(FileManager.default.fileExists(atPath: url.path) == (value == 1))
+                await progress.record(value)
+            }
+            let values = await progress.values
+            #expect(values.last == 1)
+            #expect(values.dropLast().allSatisfy { $0 < 1 })
+            #expect(values == values.sorted())
+            if settings.finishesInImageIO {
+                #expect(values.dropLast().last == AnimationExporter.finishingProgress)
+            }
+        }
     }
 
     @Test func webpByteLimitPreservesAnExistingDestination() async throws {
@@ -989,14 +1012,14 @@ struct FormatTests {
         let original = Data("existing export".utf8)
         try original.write(to: url)
         let settings = ExportSettings(start: 0, end: 1.9, fps: 10, width: 40, height: 24, crop: Crop(), format: .webp)
-        let progress = WebPProgress()
+        let progress = ExportProgress()
         await #expect(throws: LoopsmithError.webpSizeLimit) {
             try await AnimationExporter(webpByteLimit: 1024).export(info: info, settings: settings, to: url) {
                 await progress.record($0)
             }
         }
-        let lastProgress = await progress.value
-        #expect(lastProgress > 0 && lastProgress < 1, "refuse while frames are still being added")
+        let updates = await progress.values
+        #expect(!updates.isEmpty && updates.count < settings.frameCount, "refuse while frames are still being added")
         #expect(try Data(contentsOf: url) == original)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == [info.url.lastPathComponent, url.lastPathComponent].sorted())
     }
