@@ -5,6 +5,22 @@ import CWebPTestSupport
 @testable import LoopsmithCore
 
 struct TimingTests {
+    @Test func editsMapOnlyTheirOwnPicturesInPresentationOrder() throws {
+        func range(_ start: Int64, _ length: Int64) -> CMTimeRange {
+            CMTimeRange(start: CMTime(value: start, timescale: 2), duration: CMTime(value: length, timescale: 2))
+        }
+        let media = [4, 0, 3, 1, 2, 1].map { CMTime(value: $0, timescale: 1) } + [.invalid]
+        let edits = [
+            CMTimeMapping(source: range(5, 3), target: range(2, 6)), // 2.5..<4 at half speed
+            CMTimeMapping(source: range(0, 4), target: range(10, 4)),
+            CMTimeMapping(source: range(0, 4), target: range(14, 2)), // repeat at double speed
+            CMTimeMapping(source: range(9, 1), target: range(16, 1)) // held last picture
+        ]
+        let times = try VideoInfo.presentationTimes(media: media, edits: edits)
+        #expect(times == [1, 2, 5, 6, 7, 7.5, 8])
+        #expect(try VideoInfo.presentationTimes(media: [], edits: edits).isEmpty)
+    }
+
     @Test func gifLoopDelayRoundsHalfTicksUp() {
         var settings = ExportSettings(start: 0, end: 0.1, fps: 10, width: 40, height: 24, crop: Crop())
         for delay in stride(from: 5, through: 59_995, by: 10) {

@@ -136,10 +136,15 @@ public struct VideoInfo: Sendable {
     }
     /// Upper bound in the sorted presentation timestamps. Times in one held picture share a bound.
     func presentationIndex(after seconds: Double) -> Int {
-        var low = 0, high = frameTimes.count
+        Self.upperBound(seconds, in: frameTimes)
+    }
+
+    /// First index strictly after the given time, or endIndex for the last picture.
+    private static func upperBound<Time: Comparable>(_ time: Time, in sorted: [Time]) -> Int {
+        var low = 0, high = sorted.count
         while low < high {
             let middle = (low + high) / 2
-            if frameTimes[middle] <= seconds { low = middle + 1 } else { high = middle }
+            if sorted[middle] <= time { low = middle + 1 } else { high = middle }
         }
         return low
     }
@@ -274,17 +279,29 @@ public struct VideoInfo: Sendable {
             }
             guard reader.status == .completed else { throw reader.error ?? LoopsmithError.undecodableVideo }
         }
-        media = media.filter(\.isNumeric).sorted()
-        var times: [Double] = []
-        for segment in segments where !segment.isEmpty {
+        return try presentationTimes(media: media, edits: segments.compactMap { $0.isEmpty ? nil : $0.timeMapping })
+    }
+
+    static func presentationTimes(media: [CMTime], edits: [CMTimeMapping]) throws -> [Double] {
+        let sorted = media.filter(\.isNumeric).sorted()
+        var times = Set<Double>()
+        for edit in edits {
             try Task.checkCancellation()
-            let source = segment.timeMapping.source, target = segment.timeMapping.target
+            let source = edit.source, target = edit.target
             let scale = source.duration.seconds > 0 ? target.duration.seconds / source.duration.seconds : 1
-            if media.contains(where: { $0 <= source.start }) { times.append(target.start.seconds) }
-            times += media.filter { $0 > source.start && $0 < source.end }
-                .map { target.start.seconds + ($0 - source.start).seconds * scale }
+            // Edits can repeat or reorder media. Locate each cut independently and
+            // include the picture already on screen there, even for a cut mid-frame.
+            let first = upperBound(source.start, in: sorted)
+            if first > 0 { times.insert(target.start.seconds) }
+            let end = source.end
+            for index in first..<sorted.count {
+                let time = sorted[index]
+                guard time < end else { break }
+                if index.isMultiple(of: 4096) { try Task.checkCancellation() }
+                times.insert(target.start.seconds + (time - source.start).seconds * scale)
+            }
         }
-        return Array(Set(times.filter(\.isFinite))).sorted()
+        return times.filter(\.isFinite).sorted()
     }
 }
 
