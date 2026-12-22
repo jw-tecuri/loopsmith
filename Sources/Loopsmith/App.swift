@@ -20,7 +20,22 @@ struct LoopsmithApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("About Loopsmith") {
                     AppDelegate.applyIdentity()
-                    NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: NSApp.applicationIconImage as Any])
+                    let style = NSMutableParagraphStyle()
+                    style.alignment = .center
+                    let credits = NSAttributedString(
+                        string: """
+                        Graphics Interchange Format
+                        © CompuServe Incorporated.
+                        GIF is a service mark of
+                        CompuServe Incorporated.
+                        """,
+                        attributes: [.paragraphStyle: style, .foregroundColor: NSColor.labelColor,
+                                     .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
+                    )
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationIcon: NSApp.applicationIconImage as Any,
+                        .credits: credits
+                    ])
                 }
             }
             CommandGroup(replacing: .newItem) {

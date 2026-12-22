@@ -26,6 +26,8 @@
 
 - Custom GIF and reduced-color APNG reserve one palette entry for transparency in multi-frame exports. For example, a 256-entry palette allows up to 255 visible colors. This applies to both optimized and fixed palettes. Single pictures keep the full palette.
 
+Graphics Interchange Format © CompuServe Incorporated. GIF is a service mark of CompuServe Incorporated. See [credits and third-party notices](../THIRD_PARTY_NOTICES.md#gif).
+
 ## Dithering
 
 - None, Ordered 1, Floyd–Steinberg and Sierra select the nearest opaque RGB color using all eight bits per channel. A five-bit lookup narrows the search to colors that can win within each cell. Ordered 1 uses the lookup within each mix. The diffusion modes use it after adding the accumulated error and rounding to eight bits.

@@ -1,7 +1,9 @@
 import Foundation
 
-// Two-color positional dithering adapted from Yliluoma's algorithm 1.
+// The two-color method and contrast penalty follow Joel Yliluoma's algorithm 1.
 // https://bisqwit.iki.fi/story/howto/dither/jy/
+// Loopsmith bounds the pair search per RGB cell and projects each target
+// onto candidate pairs in SIMD coordinates to select mix ratios.
 final class TwoColorMixer {
     // Squared Euclidean distance in these coordinates combines weighted RGB
     // error with luma error. This metric is only used for choosing a mix.

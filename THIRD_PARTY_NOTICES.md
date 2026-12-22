@@ -1,5 +1,13 @@
 # Credits and third-party notices
 
+## GIF
+
+Graphics Interchange Format © CompuServe Incorporated. GIF is a service mark of CompuServe Incorporated. See [the GIF89a specification, section 3](https://www.w3.org/Graphics/GIF/spec-gif89a.txt).
+
+## APNG
+
+Loopsmith uses the macOS system copy of [zlib](https://www.zlib.net/zlib_license.html) by Jean-loup Gailly and Mark Adler for frame compression and chunk checksums in [animated PNG](https://www.w3.org/TR/png-3/).
+
 ## WebP
 
 Loopsmith links [libwebp 1.6.0](https://chromium.googlesource.com/webm/libwebp/+/refs/tags/v1.6.0/) and libsharpyuv. The libraries in `Vendor/libwebp/lib` and headers in `Sources/CWebP/webp` retain the upstream [BSD license](Vendor/libwebp/COPYING), [patent grant](Vendor/libwebp/PATENTS) and [contributor list](Vendor/libwebp/AUTHORS). Copies ship in the app under `Contents/Resources/libwebp`.
@@ -8,10 +16,12 @@ Loopsmith adds a [size limit to the animation muxer](Vendor/libwebp/animation-ou
 
 ## Algorithms
 
-The Swift implementations in [Palette.swift](Sources/LoopsmithCore/Palette.swift) and [TwoColorMixer.swift](Sources/LoopsmithCore/TwoColorMixer.swift) draw on published descriptions of median cut, K-means, Bayer matrices and error diffusion by Floyd and Steinberg and by Sierra.
+The following references describe the algorithms used in [Palette.swift](Sources/LoopsmithCore/Palette.swift) and [TwoColorMixer.swift](Sources/LoopsmithCore/TwoColorMixer.swift).
 
+- Palette optimization starts with [Paul Heckbert’s median cut](https://publications.ri.cmu.edu/color-image-quantization-for-frame-buffer-display) and refines the colors with [Stuart Lloyd’s K-means iteration](https://doi.org/10.1109/TIT.1982.1056489).
+- Ordered dithering uses Bryce Bayer’s threshold matrices. Error diffusion uses the Floyd–Steinberg or three-row Sierra kernel. See [the matrices and diffusion weights in *Digital Halftoning*](https://github.com/cyotek/Dithering/blob/master/resources/DHALF.TXT).
 - Ordered 1 uses the feedback method described by [Thomas Knoll](https://patents.google.com/patent/US6606166B1/en).
-- Ordered 2 follows [Joel Yliluoma’s two-color positional dithering algorithm](https://bisqwit.iki.fi/story/howto/dither/jy/) with a search over candidate pairs and mix ratios.
+- Ordered 2 draws on [Joel Yliluoma’s algorithm 1](https://bisqwit.iki.fi/story/howto/dither/jy/) for two-color mixing and its penalty for high contrast between colors. Loopsmith narrows the candidate pairs for each RGB cell and uses vector projection to choose mix ratios.
 
 ## Artwork and media
 
