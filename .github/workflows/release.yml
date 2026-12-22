@@ -57,6 +57,7 @@ jobs:
         with:
           name: release
           path: |
+            dist/Loopsmith.dmg
             dist/Loopsmith.zip
             dist/release-notes.md
           if-no-files-found: error
@@ -87,5 +88,5 @@ jobs:
           if [[ "$actual" != "$GITHUB_SHA" ]]; then
             echo "::error::Tag $tag does not point to the verified build revision"; exit 1
           fi
-          gh release create "$tag" dist/Loopsmith.zip --verify-tag --target "$GITHUB_SHA" \
+          gh release create "$tag" dist/Loopsmith.dmg dist/Loopsmith.zip --verify-tag --target "$GITHUB_SHA" \
             --title "Loopsmith $VERSION" --notes-file dist/release-notes.md --generate-notes

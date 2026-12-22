@@ -2,6 +2,10 @@
 
 Run this before a release and after changes to timing, selection, crop, focus, or export. Record each run in the platform table, and add a [history entry](TEST_HISTORY.md) for anything new that was found.
 
+## Release downloads
+
+Check both SHA-256 checksums against the release notes. Mount the DMG and verify its Applications shortcut. Compare the app inside with the unzipped copy, verify both signatures and confirm the version and revision match the release tag. Launch a copy outside the disk image and eject the image.
+
 ## README screenshots
 
 Before committing a screenshot, use a standard color profile such as Display P3 and check for personal details in both the pixels and metadata. A macOS screenshot can embed a display serial number in its ICC profile. Check the embedded profile even if the image viewer reports Display P3.

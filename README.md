@@ -48,8 +48,8 @@ The [export guide](docs/EXPORT_SETTINGS.md) covers grayscale, palette optimizati
 
 ## Installation
 
-1. Download `Loopsmith.zip` from [the latest release](https://github.com/jw-tecuri/loopsmith/releases/latest). Compare `shasum -a 256 Loopsmith.zip` with the checksum in the release notes.
-2. Unzip it and move **Loopsmith.app** to **Applications**.
+1. Download `Loopsmith.dmg` or `Loopsmith.zip` from [the latest release](https://github.com/jw-tecuri/loopsmith/releases/latest). In the download folder, run `shasum -a 256 Loopsmith.dmg` (or use the ZIP filename) and compare the result with the matching checksum in the release notes.
+2. Open the DMG, drag **Loopsmith.app** to the **Applications** shortcut and eject the disk image. For the ZIP, unzip it and move the app to **Applications**.
 3. Open the app. Releases are ad-hoc signed and have no Apple notarization. If macOS blocks launch, review [Apple’s guidance](https://support.apple.com/en-us/102445). Only use **System Settings → Privacy & Security → Open Anyway** if you trust the download.
 
 Loopsmith reads local video formats supported by AVFoundation on your Mac. It requires no account, Homebrew installation or external video encoder.

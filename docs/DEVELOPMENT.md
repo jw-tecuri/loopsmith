@@ -15,7 +15,7 @@ Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check c
 
 ## Releases
 
-From **main**, choose **Actions → Release → Run workflow** and enter a three-part version such as `0.8.0`. The read-only macOS job tests and packages that revision. A separate Linux job with write access downloads the ZIP and notes, creates the tag and publishes the release. The build number is the commit count.
+From **main**, choose **Actions → Release → Run workflow** and enter a three-part version such as `0.8.0`. The read-only macOS job tests and packages that revision. A separate Linux job with write access downloads the DMG, ZIP and notes, creates the tag and publishes the release. The build number is the commit count.
 
 To verify packaging locally without publishing, run the following from the repository root.
 
@@ -26,8 +26,8 @@ RELEASE_EXPECTED_REVISION="$(git rev-parse HEAD)" bash scripts/package-release.s
 
 The app builder strips debug symbols from the bundled executable before signing so the linker’s debug map does not expose local build paths. The original SwiftPM executable remains available for debugging.
 
-The package script checks the signature and revision embedded in the app. It writes the ZIP and notes with a SHA-256 checksum under `dist/`. The checksum identifies that ZIP only. A separate build can have a different checksum.
+The package script checks the signature and revision embedded in the app. It packages the same app in a read-only DMG with an Applications shortcut and a ZIP. The release notes under `dist/` include a SHA-256 checksum for each file. A separate build can have a different checksum.
 
-The release workflow requires a clean build whose recorded revision matches the release target. After packaging it creates the remote version tag at that exact commit and refuses to publish if that tag already exists. Release repositories must protect `v*` tags from updates and deletions so the ZIP and GitHub source archives remain tied to the same revision. If publication fails after tag creation, check for existing drafts and published releases and verify the tag's commit. Finish a draft only after checking its tag, notes, and ZIP, or remove the abandoned draft. If neither a draft nor a published release exists, an authorized maintainer can remove only that failed run's tag and rerun the original workflow run from the same commit. Never move an existing release tag.
+The release workflow requires a clean build whose recorded revision matches the release target. After packaging it creates the remote version tag at that exact commit and refuses to publish if that tag already exists. Release repositories must protect `v*` tags from updates and deletions so both downloads and the GitHub source archives remain tied to the same revision. If publication fails after tag creation, check for existing drafts and published releases and verify the tag's commit. Finish a draft only after checking its tag, notes and both downloads, or remove the abandoned draft. If neither a draft nor a published release exists, an authorized maintainer can remove only that failed run's tag and rerun the original workflow run from the same commit. Never move an existing release tag.
 
 Local and release builds use ad-hoc signing. See [installation](../README.md#installation) for the macOS warning. Without a version override, local builds use the latest reachable release tag or the fallback in `scripts/build-app.sh`. Source archives report the revision as unavailable.
