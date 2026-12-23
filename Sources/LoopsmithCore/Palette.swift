@@ -5,13 +5,14 @@ public enum DitherMethod: String, CaseIterable, Sendable {
     case none = "None"
     case knoll = "Ordered 1"
     case twoColor = "Ordered 2"
+    case adaptive = "Ordered 3"
     case ordered = "Ordered"
     case floydSteinberg = "Floyd–Steinberg"
     case sierra = "Sierra"
 
     public func effective(grayscale: Bool) -> Self {
         switch self {
-        case .knoll, .twoColor: return grayscale ? .ordered : self
+        case .knoll, .twoColor, .adaptive: return grayscale ? .ordered : self
         case .ordered: return grayscale ? .ordered : .knoll
         default: return self
         }
@@ -25,6 +26,7 @@ public enum DitherMethod: String, CaseIterable, Sendable {
         switch self {
         case .knoll: return "Can mix several palette colors to smooth gradients. Usually exports faster than \(DitherMethod.twoColor.rawValue)."
         case .twoColor: return "Uses up to two palette colors per input color. Can reduce shimmer and file size but may cause banding."
+        case .adaptive: return "Adapts to palette spacing for fast exports and small files. Gradients may show bands."
         case .ordered: return "Ordered dithering reduces banding with a stable pattern."
         case .sierra: return "Sierra spreads color error over nearby pixels for smooth gradients. The grain can shift between frames."
         case .floydSteinberg: return "Floyd–Steinberg spreads color error to adjacent pixels for fine-grained shading. The grain can shift between frames."
@@ -245,7 +247,7 @@ final class IndexedPalette {
         self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
     }
 
-    // Two-color uses a different metric and never needs this lookup.
+    // Ordered 2 and 3 use different metrics and never need this lookup.
     private func prepareRGBLookup() {
         var table = [UInt8](repeating: 0, count: 32768)
         let opaque = stride(from: firstOpaqueIndex * 3, to: rgb.count, by: 3)
@@ -364,6 +366,7 @@ final class IndexedPalette {
         return mix
     }
 
+    private lazy var adaptive = AdaptiveBayer(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
     private lazy var twoColor = TwoColorMixer(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
     private lazy var luma = stride(from: 0, to: rgb.count, by: 3).map {
         paletteLuma(Int(rgb[$0]), Int(rgb[$0+1]), Int(rgb[$0+2]))
@@ -424,6 +427,7 @@ final class IndexedPalette {
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
         let dither = dither.effective(grayscale: isGrayscale)
         if !isGrayscale {
+            if dither == .adaptive { return adaptive.indices(rgba, width: width) }
             if dither == .twoColor { return positionalRGB(rgba, width: width, dither: dither) }
             if lookup.isEmpty { prepareRGBLookup() }
             if dither == .knoll { return positionalRGB(rgba, width: width, dither: dither) }

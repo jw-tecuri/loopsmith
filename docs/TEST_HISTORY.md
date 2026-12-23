@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Ordered 3 — 2026-12-23
+
+Compared the Adaptive Bayer implementation with its prototype on five synthetic clips (dark gradient, color gradient, chart, moving fractal and localized motion). Each clip contained 24 frames at 320 × 180 and 12 fps. Optimized custom GIF and reduced-color APNG exports at 16, 32, 64, 128 and 256 palette slots matched all 50 prototype files byte for byte. Decoded frames also matched. A separate local comparison against exhaustive palette search matched all 100,000 seeded random inputs across the same palette sizes.
+
+In three timed runs per setting, the prototype averaged 239 ms per GIF and 279 ms per APNG, compared with 276 and 325 ms for Ordered 1 and 317 and 358 ms for Ordered 2. These are means of per-clip, per-size median times. Ordered 1 had the lowest RGB error after averaging complete 8×8 tiles. Ordered 2 had the lowest error in frame-to-frame luma changes. These synthetic clips do not predict every video's trade-off between speed, banding and shimmer.
+
 ## WebP format selection — 2026-12-22
 
 In 0.8.0, selecting WebP could abort the app before export. The crash reports showed that measuring the native slider knob inside a SwiftUI layout pass triggered another layout update. The editor now defers the measurement until the slider appears and reuses the result for Quality and Effort.

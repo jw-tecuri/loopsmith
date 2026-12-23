@@ -286,7 +286,7 @@ struct FormatTests {
         return IndexedPalette(rgb: rgb, reservingTransparency: true)
     }
 
-    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    @Test(arguments: [DitherMethod.knoll, .twoColor, .adaptive])
     func orderedRGBDistinguishesColorsSharingOneCell(method: DitherMethod) {
         let palette = paletteWithSharedCell()
         let cases: [(UInt8, Int)] = [(96, 0), (99, 32), (102, 64)]
@@ -352,7 +352,7 @@ struct FormatTests {
         }
     }
 
-    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    @Test(arguments: [DitherMethod.knoll, .twoColor, .adaptive])
     func orderedDitherPatternIsCanvasAlignedForAnyWidth(method: DitherMethod) {
         let palette = IndexedPalette(rgb: [0,0,0,255,255,255])
         func dithered(width: Int) -> [UInt8] {
@@ -368,13 +368,13 @@ struct FormatTests {
 
     @Test func rgbDefaultsToKnollAndGrayscaleKeepsOrderedShades() {
         #expect(ExportSettings.defaultDither == .knoll)
-        #expect(DitherMethod.choices(grayscale: false) == [.none, .knoll, .twoColor, .floydSteinberg, .sierra])
+        #expect(DitherMethod.choices(grayscale: false) == [.none, .knoll, .twoColor, .adaptive, .floydSteinberg, .sierra])
         #expect(DitherMethod.choices(grayscale: true) == [.none, .ordered, .floydSteinberg, .sierra])
         #expect(DitherMethod.ordered.effective(grayscale: false) == .knoll)
         let palette = IndexedPalette.grayscale(colors: 16, reservingTransparency: true)
         let ramp = (0...255).flatMap { (i: Int) -> [UInt8] in [UInt8(i), UInt8(i), UInt8(i), 255] }
         let expected = palette.indices(ramp, width: 16, dither: .ordered)
-        for method in [DitherMethod.knoll, .twoColor] {
+        for method in [DitherMethod.knoll, .twoColor, .adaptive] {
             #expect(method.effective(grayscale: true) == .ordered)
             #expect(palette.indices(ramp, width: 16, dither: method) == expected)
         }
@@ -391,7 +391,7 @@ struct FormatTests {
         #expect(knoll.filter { $0 == 255 }.count == 12)
         let smooth = palette.indices(input, width: 8, dither: .twoColor)
         #expect(smooth.allSatisfy { $0 == 254 })
-        for method in [DitherMethod.knoll, .twoColor] {
+        for method in [DitherMethod.knoll, .twoColor, .adaptive] {
             let halfway = palette.indices(tile(99), width: 8, dither: method)
             #expect(halfway.filter { $0 == 255 }.count == 32)
             #expect(halfway.filter { $0 == 254 }.count == 32)
@@ -399,13 +399,37 @@ struct FormatTests {
         #expect(palette.indices(input, width: 8, dither: .knoll) == knoll)
     }
 
-    @Test(arguments: [DitherMethod.knoll, .twoColor])
+    @Test(arguments: [DitherMethod.knoll, .twoColor, .adaptive])
     func orderedCacheCollisionsPreserveOpaqueColors(method: DitherMethod) {
-        // RGB 0x000000 and 0x0590f5 collide in the 19-bit mix cache.
+        // RGB 0x000000 and 0x0590f5 collide in the 19-bit RGB cache.
         // Zero is a valid opaque index in a still image.
         let palette = IndexedPalette(rgb: [0, 0, 0, 5, 144, 245])
         let pixels: [UInt8] = [0, 0, 0, 255, 5, 144, 245, 255, 0, 0, 0, 255]
         #expect(palette.indices(pixels, width: 3, dither: method) == [0, 1, 0])
+    }
+
+    @Test func adaptiveCacheDistinguishesCollidingColorsAndRanks() {
+        // Black at rank 5 and 0x027bc2 at rank 13 collide in the 20-bit cache.
+        let palette = IndexedPalette(rgb: [0, 0, 0, 2, 123, 194])
+        let pixels: [UInt8] = [0, 0, 0, 255, 2, 123, 194, 255]
+        for _ in 0..<2 {
+            #expect(palette.indices(pixels, width: 2, dither: .adaptive) == [0, 1])
+        }
+    }
+
+    @Test func adaptivePatternScalesWithLocalSpacingAndSkipsTransparency() {
+        let palette = IndexedPalette(rgb: [32,32,32, 64,64,64, 160,160,160, 224,224,224],
+                                     reservingTransparency: true)
+        func tile(_ shade: UInt8) -> [UInt8] {
+            let rgba = Array(repeating: [shade, shade, shade, UInt8(255)], count: 16).flatMap { $0 }
+            return palette.indices(rgba, width: 4, dither: .adaptive)
+        }
+        // One quarter of the way to the next color in two differently spaced pairs.
+        let pattern: [UInt8] = [1,1,1,1, 1,2,1,2, 1,1,1,1, 1,2,1,2]
+        #expect(tile(40) == pattern)
+        #expect(tile(176) == pattern.map { $0 + 2 })
+        #expect(tile(0) == Array(repeating: 1, count: 16))
+        #expect(tile(40) == pattern)
     }
 
     @Test func twoColorMatchesExhaustivePairAndRatioSearch() {

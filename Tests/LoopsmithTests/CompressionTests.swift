@@ -24,16 +24,17 @@ struct CompressionTests {
         }
     }
 
-    @MainActor @Test func ditherSelectionMatchesExportAcrossGrayscaleChanges() {
+    @MainActor @Test(arguments: [DitherMethod.twoColor, .adaptive])
+    func ditherSelectionMatchesExportAcrossGrayscaleChanges(method: DitherMethod) {
         let model = Editor()
         #expect(model.dither == .knoll)
         model.colors = 128
-        model.dither = .twoColor
+        model.dither = method
         model.grayscale = true
         #expect(model.dither == .ordered && model.settings.effectiveDither == .ordered)
         model.dither = .ordered
         model.grayscale = false
-        #expect(model.dither == .twoColor && model.settings.effectiveDither == .twoColor)
+        #expect(model.dither == method && model.settings.effectiveDither == method)
         model.grayscale = true
         model.dither = .sierra
         model.grayscale = false
