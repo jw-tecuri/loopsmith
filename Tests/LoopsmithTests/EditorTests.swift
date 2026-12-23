@@ -737,13 +737,17 @@ import LoopsmithCore
     @MainActor private struct PlaybackFrames {
         var outputs: [AVPlayerItem: AVPlayerItemVideoOutput] = [:]
 
-        mutating func next(in player: AVQueuePlayer) -> Double? {
+        mutating func attach(to player: AVQueuePlayer) {
             let items = Set(player.items())
             outputs = outputs.filter { items.contains($0.key) }
             for item in items where outputs[item] == nil {
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
                 item.add(output); outputs[item] = output
             }
+        }
+
+        mutating func next(in player: AVQueuePlayer) -> Double? {
+            attach(to: player)
             guard let item = player.currentItem, let output = outputs[item] else { return nil }
             let now = output.itemTime(forHostTime: CACurrentMediaTime())
             var display = CMTime.invalid
@@ -904,17 +908,24 @@ import LoopsmithCore
                     && (0.55..<0.9).contains(editor.player.currentTime().seconds)
             }
         }
+        // Observe the seek itself. Attaching after the player has paused can
+        // miss the only buffer delivered for the requested picture.
+        var frames = PlaybackFrames()
+        frames.attach(to: editor.player)
         try await show(editor, direction < 0 ? editor.start : 0.8)
         let item = try #require(editor.player.currentItem)
         let lostFrame = OSAllocatedUnfairLock(initialState: false)
         let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
             if !ready { lostFrame.withLock { $0 = true } }
         }
-        var frames = PlaybackFrames()
+        let info = try #require(editor.info)
         func waitForPicture(_ seconds: Double) async throws {
-            try await eventually("decoded picture at \(seconds) s") {
+            var lastDisplayTime: Double?
+            try await eventually("decoded picture at \(seconds) s, last display time \(String(describing: lastDisplayTime))") {
                 guard showing(editor, seconds), let time = frames.next(in: editor.player) else { return false }
-                return abs(time - seconds) < VideoInfo.roundingSlack
+                lastDisplayTime = time
+                // The first buffer may carry a time inside the frame interval.
+                return info.frameIndex(at: time) == info.frameIndex(at: seconds)
             }
         }
         try await waitForPicture(direction < 0 ? 0.5 : 0.8)

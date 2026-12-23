@@ -2,6 +2,10 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Marker stepping after looping — 2026-12-23
+
+[The first Ordered 3 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51297057460) timed out waiting for the decoded picture at 0.5 s before the backward step. The log did not distinguish a missing buffer from a display timestamp inside the frame. The test now attaches the video output before seeking and checks the decoded picture against the 10 fps fixture’s frame interval. It still checks the exact player seek position, layer readiness and item identity. Timeouts include the last observed display time.
+
 ## Ordered 3 — 2026-12-23
 
 Compared the Adaptive Bayer implementation with its prototype on five synthetic clips (dark gradient, color gradient, chart, moving fractal and localized motion). Each clip contained 24 frames at 320 × 180 and 12 fps. Optimized custom GIF and reduced-color APNG exports at 16, 32, 64, 128 and 256 palette slots matched all 50 prototype files byte for byte. Decoded frames also matched. A separate local comparison against exhaustive palette search matched all 100,000 seeded random inputs across the same palette sizes.
