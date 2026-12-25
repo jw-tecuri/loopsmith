@@ -40,7 +40,7 @@ These are actual Loopsmith exports of the same three-second animation at 224 × 
 |:---:|:---:|:---:|
 | [![Sunset in GIF](docs/examples/sunset.gif)](docs/examples/sunset.gif) | [![Sunset in WebP](docs/examples/sunset.webp)](docs/examples/sunset.webp) | [![Sunset in APNG](docs/examples/sunset.png)](docs/examples/sunset.png) |
 | 242 KiB | 64 KiB | 819 KiB |
-| Optimized palette, Ordered 1 | Lossy, quality 80 | Full color, lossless |
+| Optimized palette (legacy Ordered 1) | Lossy, quality 80 | Full color, lossless |
 
 Start with **WebP** for a small file, **GIF** where the destination requires it, or **APNG** to keep sharp text and exact rendered colors. The sizes above depend on this scene. Try a smaller output width or a larger frame step before sacrificing color detail.
 

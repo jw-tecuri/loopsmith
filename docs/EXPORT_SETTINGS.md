@@ -10,7 +10,7 @@
 | WebP | Short video clips where file size matters | Start at quality 80 and compare the exported preview |
 | APNG | Sharp text, line art and exact rendered colors | Leave Reduce colors off for lossless output |
 
-- A hollow star (☆) marks the default in the Colors or Shades, Dithering, Compression and Method dropdowns. The checkmark shows the current selection.
+- A hollow star (☆) marks the default in the Colors or Shades, Compression and Method dropdowns. The checkmark shows the current selection.
 
 ## Grayscale
 
@@ -18,11 +18,11 @@
 
 ## GIF and shared palettes
 
-- GIF has an **Automatic** checkbox: enable it for the original macOS ImageIO encoder with automatic palette/dithering choices; leave it off for explicit Loopsmith controls. Automatic hides the color-count, optimization, and dither controls; their stored values do not affect that export. Custom GIF defaults to an optimized palette of up to 256 colors. Custom GIF and reduced-color APNG default to **Ordered 1** for RGB and **Ordered** for grayscale below 256 shades. Palette sizes range from 16 to 256 in powers of two, with a maximum of 128 for indexed grayscale APNG.
+- GIF has an **Automatic** checkbox: enable it for the original macOS ImageIO encoder with automatic palette/dithering choices; leave it off for explicit Loopsmith controls. Automatic hides the color-count, optimization, and dither controls; their stored values do not affect that export. Custom GIF defaults to an optimized palette of up to 256 colors. Custom GIF and reduced-color APNG default to **Bayer 2** for RGB and grayscale below 256 shades. Palette sizes range from 16 to 256 in powers of two, with a maximum of 128 for indexed grayscale APNG.
 
 - **Optimize palette** in custom GIF and reduced-color APNG samples up to 60 evenly spaced frames, each cropped and scaled to at most 160 pixels on its longest side. For RGB, a histogram groups colors using five bits per channel and retains the original RGB sums and pixel counts. If all occupied bins fit, each contributes its average color. Otherwise, weighted median cut builds an initial palette. Up to five K-means iterations refine it using the same histogram, stopping when no bin changes clusters. All frames share the resulting palette. Disabling RGB optimization uses a fixed RGB palette.
 
-- Grayscale optimization counts all 256 gray values in the samples. It keeps black and white and chooses the intermediate shades that minimize expected squared error when dithering between neighbors. Each gray value starts with a count of one to give unsampled tones some weight. All frames share the same shades, regardless of dithering method. For custom GIF at 256 shades, Loopsmith hides **Optimize palette** and **Dithering**, skips palette sampling and maps each pixel to the nearest available shade. Animated exports reserve one palette entry for transparency, so gray 127 maps to 128. Single frames retain all 256 shades. Choosing fewer shades restores both settings.
+- Grayscale optimization counts all 256 gray values in the samples. It keeps black and white and scores intermediate shades by the expected squared error of mixing neighboring shades in proportion to the input tone. This guides palette selection independently of the slider. Each gray value starts with a count of one to give unsampled tones some weight. All frames share the same shades. For custom GIF at 256 shades, Loopsmith hides **Optimize palette** and **Dithering**, skips palette sampling and maps each pixel to the nearest available shade. Animated exports reserve one palette entry for transparency, so gray 127 maps to 128. Single frames retain all 256 shades. Choosing fewer shades restores both settings.
 
 - Custom GIF and reduced-color APNG reserve one palette entry for transparency in multi-frame exports. For example, a 256-entry palette allows up to 255 visible colors. This applies to both optimized and fixed palettes. Single pictures keep the full palette.
 
@@ -30,12 +30,9 @@ Graphics Interchange Format © CompuServe Incorporated. GIF is a service mark of
 
 ## Dithering
 
-- None, Ordered 1, Floyd–Steinberg and Sierra select the nearest opaque RGB color using all eight bits per channel. A five-bit lookup narrows the search to colors that can win within each cell. Ordered 1 uses the lookup within each mix. The diffusion modes use it after adding the accumulated error and rounding to eight bits.
-- **Ordered 1** (Knoll) and **Ordered 2** (Two-color) use all eight bits of each RGB channel to choose a 16-sample mix for a fixed Bayer pattern. [Knoll](https://patents.google.com/patent/US6606166B1/en) feeds the error from each sample into the next within that mix. **Two-color** limits the mix for each input color to two palette entries and penalizes high contrast, following [Yliluoma’s first algorithm](https://bisqwit.iki.fi/story/howto/dither/jy/). It can reduce shimmering and file size on detailed clips at the cost of longer exports and more visible bands on gradients. The full output palette remains available.
-- Ordered 1 and Ordered 2 cache up to 524,288 exact mixes (10 MiB of keys and samples). Two-color also caches up to 8 MiB of candidate pairs. Eviction only affects speed.
-- **Ordered 3** (Adaptive Bayer) uses a centered 4×4 pattern. It adjusts the strength according to the gap between the nearest palette color and its closest distinct neighbor. It can reduce export time and file size, especially with larger palettes, but may show more banding than Ordered 1. It caches the nearest color by RGB and the final color by RGB and pattern position (7.5 MiB of keys and indices).
-- Below 256 shades, switching to grayscale maps all three ordered methods to Ordered. Switching back restores the RGB selection if you leave dithering unchanged. Grayscale **Ordered** uses all 64 thresholds of the canvas-aligned Bayer pattern to interpolate between neighboring shades.
-- Sierra uses the standard three-row error-diffusion kernel. Floyd–Steinberg uses its four-neighbor kernel. Both diffuse RGB error with alternating scan directions, reset error per frame, and use three rows of working memory. Their grain can change between video frames.
+- The slider runs from **Off** through **Bayer 5, 4, 3, 2, 1, 0**. Moving right increases strength. **Bayer 2** is the default at every adjustable palette size. Hover over the slider to see the current setting. Custom GIF and reduced-color APNG share the setting across RGB and grayscale. Switching to a mode that hides the slider preserves the selected strength.
+- Try a stronger pattern to break up bands in gradients. Move left if you see too much texture or stray dots in flat areas. **Off** selects the nearest opaque palette entry without adjusting the pixel.
+- An 8×8 Bayer pattern stays fixed to the output canvas across frames. From weakest to strongest, the offsets range from −1…0, −2…1, −4…3, −8…7, −16…15 and −32…31. Loopsmith adds the same offset to each RGB channel or to the gray value, clamps to 0–255 and selects the nearest opaque palette entry. Even an exact palette match can shift. A five-bit RGB lookup narrows the search while the final comparison uses all eight bits per channel.
 
 ## WebP
 

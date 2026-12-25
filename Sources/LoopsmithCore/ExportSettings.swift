@@ -49,7 +49,7 @@ public struct ExportSettings: Sendable {
     public static let defaultFormat: OutputFormat = .gif
     public static let defaultColors: Int = 256
     public static let defaultLoopType: LoopType = .normal
-    public static let defaultDither: DitherMethod = .knoll
+    public static let defaultDither: DitherMethod = .bayer2
     public static let defaultAPNGShades = 128
     // Full grayscale APNG already preserves all 256 levels without a palette.
     private static let apngShadeChoices = [16, 32, 64, 128]
@@ -114,7 +114,7 @@ public struct ExportSettings: Sendable {
         canAdjustPalette && (grayscale ? optimizeGrayscalePalette : optimizePalette)
     }
     public var dither: DitherMethod
-    public var effectiveDither: DitherMethod { canAdjustPalette ? dither.effective(grayscale: grayscale) : .none }
+    public var effectiveDither: DitherMethod { canAdjustPalette ? dither : .none }
     public var webpLossless: Bool
     public var webpQuality: Double
     public var reduceAPNGColors: Bool

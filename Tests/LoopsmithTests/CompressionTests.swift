@@ -24,24 +24,15 @@ struct CompressionTests {
         }
     }
 
-    @MainActor @Test(arguments: [DitherMethod.twoColor, .adaptive])
-    func ditherSelectionMatchesExportAcrossGrayscaleChanges(method: DitherMethod) {
+    @MainActor @Test func defaultDitherIsBayer2AtEveryPaletteSize() {
         let model = Editor()
-        #expect(model.dither == .knoll)
-        model.colors = 128
-        model.dither = method
-        model.grayscale = true
-        #expect(model.dither == .ordered && model.settings.effectiveDither == .ordered)
-        model.dither = .ordered
-        model.grayscale = false
-        #expect(model.dither == method && model.settings.effectiveDither == method)
-        model.grayscale = true
-        model.dither = .sierra
-        model.grayscale = false
-        #expect(model.settings.effectiveDither == .sierra)
+        for count in ExportSettings.colorChoices {
+            model.colors = count
+            #expect(model.settings.effectiveDither == .bayer2)
+        }
     }
 
-    @MainActor @Test(arguments: DitherMethod.choices(grayscale: false))
+    @MainActor @Test(arguments: DitherMethod.allCases)
     func grayscalePaletteSizesAndDitheringFollowTheFormat(method: DitherMethod) {
         let model = Editor()
         model.dither = method
@@ -49,7 +40,6 @@ struct CompressionTests {
         #expect(model.settings.colors == 256 && !model.settings.canAdjustPalette)
         #expect(model.settings.effectiveDither == .none)
         model.reduceAPNGColors = true
-        let expected = method.effective(grayscale: true)
         for format in [OutputFormat.gif, .apng] {
             model.format = format
             if format == .apng {
@@ -59,7 +49,7 @@ struct CompressionTests {
             for count in model.settings.paletteChoices where count < 256 {
                 if format == .apng { model.apngShades = count } else { model.colors = count }
                 #expect(model.settings.colors == count && model.settings.canAdjustPalette)
-                #expect(model.settings.effectiveDither == expected)
+                #expect(model.settings.effectiveDither == method)
             }
         }
         model.grayscale = false

@@ -31,7 +31,7 @@ func pngChunks(_ data: Data) throws -> [PNGChunk] {
 }
 
 struct IndexedAPNGTests {
-    @Test(arguments: DitherMethod.choices(grayscale: false), [16,256])
+    @Test(arguments: DitherMethod.allCases, [16,256])
     func indexedAPNGHasOnePaletteAndCorrectDecodedFrames(dither: DitherMethod, colors: Int) async throws {
         let helper = ExportTests(), folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

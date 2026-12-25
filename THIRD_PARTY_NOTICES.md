@@ -16,13 +16,10 @@ Loopsmith adds a [size limit to the animation muxer](Vendor/libwebp/animation-ou
 
 ## Algorithms
 
-The following references describe the algorithms used in [Palette.swift](Sources/LoopsmithCore/Palette.swift), [TwoColorMixer.swift](Sources/LoopsmithCore/TwoColorMixer.swift) and [AdaptiveBayer.swift](Sources/LoopsmithCore/AdaptiveBayer.swift).
+The following references describe the algorithms used in [Palette.swift](Sources/LoopsmithCore/Palette.swift).
 
 - Palette optimization starts with [Paul Heckbert’s median cut](https://publications.ri.cmu.edu/color-image-quantization-for-frame-buffer-display) and refines the colors with [Stuart Lloyd’s K-means iteration](https://doi.org/10.1109/TIT.1982.1056489).
-- Ordered dithering uses Bryce Bayer’s threshold matrices. Error diffusion uses the Floyd–Steinberg or three-row Sierra kernel. See [the matrices and diffusion weights in *Digital Halftoning*](https://github.com/cyotek/Dithering/blob/master/resources/DHALF.TXT).
-- Ordered 1 uses the feedback method described by [Thomas Knoll](https://patents.google.com/patent/US6606166B1/en).
-- Ordered 2 draws on [Joel Yliluoma’s algorithm 1](https://bisqwit.iki.fi/story/howto/dither/jy/) for two-color mixing and its penalty for high contrast between colors. Loopsmith narrows the candidate pairs for each RGB cell and uses vector projection to choose mix ratios.
-- Ordered 3 uses a centered 4×4 Bayer pattern inspired by GIF Brewery’s ordered dithering. Loopsmith scales the offsets by local palette spacing and uses a redmean-weighted RGB distance.
+- Ordered dithering uses Bryce Bayer’s 8×8 threshold matrix (see [*Digital Halftoning*](https://github.com/cyotek/Dithering/blob/master/resources/DHALF.TXT)). The native Swift implementation follows the scale convention of [FFmpeg’s paletteuse filter](https://ffmpeg.org/ffmpeg-filters.html#paletteuse).
 
 ## Artwork and media
 

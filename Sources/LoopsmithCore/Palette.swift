@@ -1,47 +1,17 @@
 import Foundation
 import CoreGraphics
 
-public enum DitherMethod: String, CaseIterable, Sendable {
-    case none = "None"
-    case knoll = "Ordered 1"
-    case twoColor = "Ordered 2"
-    case adaptive = "Ordered 3"
-    case ordered = "Ordered"
-    case floydSteinberg = "Floyd–Steinberg"
-    case sierra = "Sierra"
+/// Raw values follow the strength slider from Off to Strong.
+public enum DitherMethod: Int, CaseIterable, Sendable {
+    case none, bayer5, bayer4, bayer3, bayer2, bayer1, bayer0
 
-    public func effective(grayscale: Bool) -> Self {
-        switch self {
-        case .knoll, .twoColor, .adaptive: return grayscale ? .ordered : self
-        case .ordered: return grayscale ? .ordered : .knoll
-        default: return self
-        }
-    }
-
-    public static func choices(grayscale: Bool) -> [Self] {
-        allCases.filter { $0.effective(grayscale: grayscale) == $0 }
-    }
-
-    public var explanation: String {
-        switch self {
-        case .knoll: return "Can mix several palette colors to smooth gradients. Usually exports faster than \(DitherMethod.twoColor.rawValue)."
-        case .twoColor: return "Uses up to two palette colors per input color. Can reduce shimmer and file size but may cause banding."
-        case .adaptive: return "Adapts to palette spacing for fast exports and small files. Gradients may show bands."
-        case .ordered: return "Ordered dithering reduces banding with a stable pattern."
-        case .sierra: return "Sierra spreads color error over nearby pixels for smooth gradients. The grain can shift between frames."
-        case .floydSteinberg: return "Floyd–Steinberg spreads color error to adjacent pixels for fine-grained shading. The grain can shift between frames."
-        case .none: return "No dithering keeps edges clean but may show banding."
-        }
+    public var bayerScale: Int? {
+        self == .none ? nil : Self.bayer0.rawValue - rawValue
     }
 }
 
-func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
+private func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
     (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
-}
-
-// Encoded RGB luma for ordered dithering. Grayscale conversion uses linear sRGB.
-func paletteLuma(_ r: Int, _ g: Int, _ b: Int) -> Int {
-    299 * r + 587 * g + 114 * b
 }
 
 /// A bounded 5-bit RGB histogram sampled across the selected clip.
@@ -162,8 +132,9 @@ struct GrayscaleHistogram {
         }
     }
 
-    /// Choose increasing shades including black and white. For a tone x dithered
-    /// between a and b, the expected squared error is (x - a) * (b - x).
+    /// Choose increasing shades including black and white. Score a tone x by the
+    /// expected squared error of an unbiased mix of a and b. This palette
+    /// objective is independent of the Bayer strength used for rendering.
     func shades(count: Int) -> [Int] {
         // Extending the upper endpoint by one adds (x - a) per sample in the interval.
         var cost = [[Int]](repeating: [Int](repeating: 0, count: 256), count: 256)
@@ -206,7 +177,7 @@ final class IndexedPalette {
     private let isGrayscale: Bool
     private let firstOpaqueIndex: Int
 
-    // Use all eight bits for gray. The RGB lookup would collapse them to 32 shades.
+    // A direct lookup covers all 256 gray values without an RGB search.
     private init(grayLevels: Int, reserve: Bool) {
         firstOpaqueIndex = reserve ? 1 : 0
         isGrayscale = true
@@ -247,7 +218,6 @@ final class IndexedPalette {
         self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
     }
 
-    // Ordered 2 and 3 use different metrics and never need this lookup.
     private func prepareRGBLookup() {
         var table = [UInt8](repeating: 0, count: 32768)
         let opaque = stride(from: firstOpaqueIndex * 3, to: rgb.count, by: 3)
@@ -328,158 +298,38 @@ final class IndexedPalette {
         return IndexedPalette(rgb: rgb, reservingTransparency: reservingTransparency)
     }
 
-    private lazy var orderedShades = grayMixes()
-
-    // Compare the fractional position between actual rounded shades to each
-    // Bayer threshold. Exact palette values always stay solid.
-    private func grayMixes() -> [UInt8] {
-        var table = [UInt8](repeating: 0, count: 256 * 64)
-        var low = firstOpaqueIndex
-        for value in 0...255 {
-            while Int(rgb[3 * (low + 1)]) < value { low += 1 }
-            let a = Int(rgb[3 * low]), b = Int(rgb[3 * (low + 1)])
-            for rank in 0..<64 {
-                let higher = (value - a) * 128 > (2 * rank + 1) * (b - a)
-                table[value * 64 + rank] = UInt8(higher ? low + 1 : low)
-            }
+    // Each scale halves the offset range, from −32…31 down to −1…0.
+    private static let bayerOffsets: [[Int]?] = {
+        let ranks = [
+             0, 48, 12, 60,  3, 51, 15, 63,
+            32, 16, 44, 28, 35, 19, 47, 31,
+             8, 56,  4, 52, 11, 59,  7, 55,
+            40, 24, 36, 20, 43, 27, 39, 23,
+             2, 50, 14, 62,  1, 49, 13, 61,
+            34, 18, 46, 30, 33, 17, 45, 29,
+            10, 58,  6, 54,  9, 57,  5, 53,
+            42, 26, 38, 22, 41, 25, 37, 21
+        ]
+        return DitherMethod.allCases.map { method in
+            guard let scale = method.bayerScale else { return nil }
+            return ranks.map { ($0 >> scale) - (32 >> scale) }
         }
-        return table
-    }
+    }()
 
-    // Knoll pattern dithering with unit feedback. Error stays within one
-    // mix. When the residual returns to zero the remaining sequence repeats.
-    private func knollMix(_ r: Int, _ g: Int, _ b: Int) -> SIMD16<UInt8> {
-        var er = 0, eg = 0, eb = 0
-        var mix = SIMD16<UInt8>()
-        for j in 0..<16 {
-            let color = nearestRGB(min(255, max(0, r+er)), min(255, max(0, g+eg)), min(255, max(0, b+eb)))
-            mix[j] = color
-            let i = Int(color) * 3
-            er += r - Int(rgb[i])
-            eg += g - Int(rgb[i+1])
-            eb += b - Int(rgb[i+2])
-            if er == 0 && eg == 0 && eb == 0 {
-                for k in (j+1)..<16 { mix[k] = mix[k-j-1] }
-                break
-            }
-        }
-        return mix
-    }
-
-    private lazy var adaptive = AdaptiveBayer(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
-    private lazy var twoColor = TwoColorMixer(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
-    private lazy var luma = stride(from: 0, to: rgb.count, by: 3).map {
-        paletteLuma(Int(rgb[$0]), Int(rgb[$0+1]), Int(rgb[$0+2]))
-    }
-
-    // One slot per hash, with full RGB and method checked on every hit.
-    // Collisions cost a recomputation, never a change in the output.
-    private var keys = [UInt32]()
-    private var mixes = [SIMD16<UInt8>]()
-
-    private func positionalRGB(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        let mixer = dither == .twoColor ? twoColor : nil
-        let tag: UInt32 = mixer == nil ? 0 : 1 << 24
-        let light = luma
-        let slotBits = 19
-        if keys.isEmpty {
-            keys = Array(repeating: .max, count: 1 << slotBits)
-            mixes = Array(repeating: .zero, count: keys.count)
-        }
+    func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
+        if lookup.isEmpty { prepareRGBLookup() }
+        let offsets = Self.bayerOffsets[dither.rawValue]
         var result = [UInt8](repeating: 0, count: rgba.count / 4)
         for pixel in result.indices {
             let i = pixel * 4
-            let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
-            let key = UInt32(r << 16 | g << 8 | b) | tag
-            let slot = Int((key &* 0x9E3779B1) >> (32 - slotBits))
-            if keys[slot] != key {
-                keys[slot] = key
-                if let mixer {
-                    mixes[slot] = mixer.mix(r, g, b)
-                } else {
-                    var mix = knollMix(r, g, b)
-                    // Stable luma ordering keeps dot positions consistent across frames.
-                    for j in 1..<16 {
-                        let value = mix[j]
-                        var k = j
-                        while k > 0 && light[Int(mix[k-1])] > light[Int(value)] {
-                            mix[k] = mix[k-1]
-                            k -= 1
-                        }
-                        mix[k] = value
-                    }
-                    mixes[slot] = mix
-                }
-            }
-            result[pixel] = mixes[slot][Self.bayerRank(pixel, width: width) / 4]
-        }
-        return result
-    }
-
-    private static let bayer: [Int] = [
-        0,48,12,60,3,51,15,63,32,16,44,28,35,19,47,31,8,56,4,52,11,59,7,55,40,24,36,20,43,27,39,23,
-        2,50,14,62,1,49,13,61,34,18,46,30,33,17,45,29,10,58,6,54,9,57,5,53,42,26,38,22,41,25,37,21
-    ]
-    private static func bayerRank(_ pixel: Int, width: Int) -> Int {
-        bayer[((pixel / width) & 7) * 8 + ((pixel % width) & 7)]
-    }
-
-    func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        let dither = dither.effective(grayscale: isGrayscale)
-        if !isGrayscale {
-            if dither == .adaptive { return adaptive.indices(rgba, width: width) }
-            if dither == .twoColor { return positionalRGB(rgba, width: width, dither: dither) }
-            if lookup.isEmpty { prepareRGBLookup() }
-            if dither == .knoll { return positionalRGB(rgba, width: width, dither: dither) }
-        }
-        if dither == .sierra || dither == .floydSteinberg {
-            return diffusedIndices(rgba, width: width, dither: dither)
-        }
-        let table = dither == .ordered ? orderedShades : lookup
-        var result = [UInt8](repeating: 0, count: rgba.count/4)
-        for pixel in result.indices {
-            let i = pixel * 4
-            if !isGrayscale {
-                result[pixel] = nearestRGB(Int(rgba[i]), Int(rgba[i+1]), Int(rgba[i+2]))
-            } else if dither == .ordered {
-                let rank = Self.bayerRank(pixel, width: width)
-                result[pixel] = table[Int(rgba[i]) * 64 + rank]
+            let offset = offsets?[((pixel / width) & 7) * 8 + ((pixel % width) & 7)] ?? 0
+            let r = min(255, max(0, Int(rgba[i]) + offset))
+            if isGrayscale {
+                result[pixel] = lookup[r]
             } else {
-                result[pixel] = table[Int(rgba[i])]
-            }
-        }
-        return result
-    }
-
-    private func diffusedIndices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        // Standard three-row Sierra (weights / 32) and Floyd–Steinberg (/ 16).
-        // Alternate scan direction each row; reset error for every frame so that
-        // identical frames (including palindrome returns) map identically.
-        let kernel: [(x: Int, y: Int, weight: Float)] = dither == .sierra
-            ? [(1,0,5), (2,0,3), (-2,1,2), (-1,1,4), (0,1,5), (1,1,4), (2,1,2), (-1,2,2), (0,2,3), (1,2,2)]
-            : [(1,0,7), (-1,1,3), (0,1,5), (1,1,1)]
-        let divisor: Float = dither == .sierra ? 32 : 16
-        let height = rgba.count / 4 / width
-        var errors = [SIMD3<Float>](repeating: .zero, count: width * 3)
-        var result = [UInt8](repeating: 0, count: width * height)
-        for y in 0..<height {
-            let direction = y.isMultiple(of: 2) ? 1 : -1
-            for column in 0..<width {
-                let x = direction == 1 ? column : width - 1 - column
-                let pixel = y * width + x, slot = (y % 3) * width + x
-                let input = SIMD3(Float(rgba[pixel*4]), Float(rgba[pixel*4+1]), Float(rgba[pixel*4+2])) + errors[slot]
-                errors[slot] = .zero
-                let corrected = SIMD3(max(0,min(255,input.x)), max(0,min(255,input.y)), max(0,min(255,input.z)))
-                let r = Int(corrected.x.rounded())
-                let index = isGrayscale ? lookup[r] : nearestRGB(r, Int(corrected.y.rounded()), Int(corrected.z.rounded()))
-                result[pixel] = index
-                let offset = Int(index) * 3
-                let error = corrected - SIMD3(Float(rgb[offset]), Float(rgb[offset+1]), Float(rgb[offset+2]))
-                for neighbor in kernel {
-                    let nx = x + neighbor.x * direction, ny = y + neighbor.y
-                    guard nx >= 0, nx < width, ny < height else { continue }
-                    errors[(ny % 3) * width + nx] += error * (neighbor.weight / divisor)
-                }
+                let g = min(255, max(0, Int(rgba[i+1]) + offset))
+                let b = min(255, max(0, Int(rgba[i+2]) + offset))
+                result[pixel] = nearestRGB(r, g, b)
             }
         }
         return result

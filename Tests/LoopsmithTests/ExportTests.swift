@@ -260,7 +260,7 @@ struct ExportTests {
         #expect(throws: LoopsmithError.self) { try reversed.validate(duration: 2) }
     }
 
-    @Test(arguments: [DitherMethod.knoll, .twoColor, .adaptive, .sierra, .floydSteinberg])
+    @Test(arguments: DitherMethod.allCases)
     func testPalindromeExportReversesFramesWithoutRepeatedEndpoints(dither: DitherMethod) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Native Bayer strength slider — 2026-12-26
+
+Compared Off and all six Bayer scales with the native benchmark prototype using a dark gradient, a color gradient, a chart, a moving fractal, localized motion and a comic scene. The comic contributed 48 frames and the others 24 each at 320 × 180 and 12 fps. With optimized RGB palettes of 16, 32, 64, 128 and 256 entries, all 420 decoded GIF and indexed APNG exports matched the prototype pixel for pixel.
+
+The benchmark width is divisible by eight, so it cannot detect a pattern that drifts horizontally between rows. A separate regression test constructs the expected Bayer ranks recursively and checks every pixel of 16 rows at widths 1, 2, 3, 8, 13 and 16 in RGB and grayscale.
+
 ## Marker stepping after looping — 2026-12-23
 
 [The first Ordered 3 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51297057460) timed out waiting for the decoded picture at 0.5 s before the backward step. The log did not distinguish a missing buffer from a display timestamp inside the frame. The test now attaches the video output before seeking and checks the decoded picture against the 10 fps fixture’s frame interval. It still checks the exact player seek position, layer readiness and item identity. Timeouts include the last observed display time.

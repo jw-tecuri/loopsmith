@@ -5,6 +5,10 @@ import WebKit
 import UniformTypeIdentifiers
 import LoopsmithCore
 
+private extension DitherMethod {
+    var label: String { bayerScale.map { "Bayer \($0)" } ?? "Off" }
+}
+
 struct ContentView: View {
     @ObservedObject var model: Editor
     private var webpThumbInset = State<CGFloat?>(initialValue: nil)
@@ -482,17 +486,35 @@ struct ContentView: View {
                 note(model.optimizePalette ? "Chooses colors from the selected time range and cropped area. One palette keeps colors consistent across frames." : "Uses a fixed RGB palette, independent of the video content.")
             }
             if settings.canAdjustPalette {
-                let gray = model.grayscale
-                Picker("Dithering", selection: $model.dither) {
-                    ForEach(DitherMethod.choices(grayscale: gray), id: \.self) {
-                        pickerOption($0, defaultValue: ExportSettings.defaultDither.effective(grayscale: gray), title: $0.rawValue)
-                    }
-                }
-                .buttonHelp("Choose how to approximate colors that are missing from the palette.")
-                note(model.dither.explanation)
+                ditheringSlider
             }
         }
     }
+
+    private var ditheringSlider: some View {
+        let strength = Binding<Double>(
+            get: { Double(model.dither.rawValue) },
+            set: { if let method = DitherMethod(rawValue: Int($0.rounded())) { model.dither = method } }
+        )
+        let value = model.dither.label
+        return HStack(alignment: .top) {
+            Text("Dithering").padding(.top, 2)
+            VStack(spacing: 0) {
+                Slider(value: strength, in: 0...Double(DitherMethod.bayer0.rawValue), step: 1)
+                    .accessibilityLabel("Dithering")
+                    .accessibilityValue(value)
+                    .controlHelp("\(value). Move right for stronger dithering to reduce banding. The default is \(ExportSettings.defaultDither.label).")
+                HStack {
+                    Text("Off")
+                    Spacer()
+                    Text("Strong")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
     static func frameTimingReadout(delay: Double, locale: Locale = .autoupdatingCurrent) -> String {
         let number = FloatingPointFormatStyle<Double>.number.locale(locale)
         let rate = 1 / delay
