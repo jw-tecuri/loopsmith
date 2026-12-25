@@ -248,7 +248,12 @@ import LoopsmithCore
         editor.togglePlayback()
         #expect(editor.currentFrame == editor.frameNumber(at: target))
         #expect(editor.playing && player.rate == 0) // The seek completion starts playback.
-        try await eventually("the clock when playback started") { first.withLock { $0 != nil } }
+        func playbackState() -> String {
+            "playback at \(target) s, clock \(player.currentTime().seconds), rate \(player.rate), "
+                + "status \(player.timeControlStatus.rawValue), waiting \(player.reasonForWaitingToPlay?.rawValue ?? "no"), "
+                + "seeking \(editor.seekID != nil), playing \(editor.playing), error \(editor.error ?? "none")"
+        }
+        try await eventually(playbackState()) { first.withLock { $0 != nil } }
         let clock = try #require(first.withLock { $0 })
         #expect(((target - VideoInfo.roundingSlack)..<(target + 0.1)).contains(clock))
     }
@@ -963,10 +968,17 @@ import LoopsmithCore
             let initial = try #require(editor.player.currentItem)
             try await show(editor, 3.5)
             editor.togglePlayback()
-            try await eventually("the first loop replica") {
+            // The queue can switch items before the new clock is running.
+            // Start the jump sequence from a displayed, settled replica.
+            try await eventually("playback on the first loop replica") {
                 editor.player.currentItem != nil && editor.player.currentItem !== initial
+                    && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
+                    && (1.05..<4).contains(editor.player.currentTime().seconds)
             }
             editor.pause()
+            try await eventually("the pause on the replica to finish") {
+                editor.seekID == nil && showing(editor, editor.playhead)
+            }
         }
         let original = try #require(editor.player.currentItem)
         try await eventually("the first picture") { layer.isReadyForDisplay }

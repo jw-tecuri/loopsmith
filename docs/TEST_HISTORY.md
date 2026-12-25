@@ -2,6 +2,10 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Immediate playback after a wrap — 2026-12-26
+
+[The first Bayer CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51863815052) timed out waiting for the first playing clock after a jump in the post-wrap case. The log did not identify the target or player state, so the cause is unconfirmed. The test now waits for the replica to display and advance and for the setup pause to finish. Each of the seven jumps still presses Play immediately after seeking and checks the first playing clock against the requested frame. A timeout now reports the target, actual clock, rate, waiting reason, seek state and any editor error.
+
 ## Native Bayer strength slider — 2026-12-26
 
 Compared Off and all six Bayer scales with the native benchmark prototype using a dark gradient, a color gradient, a chart, a moving fractal, localized motion and a comic scene. The comic contributed 48 frames and the others 24 each at 320 × 180 and 12 fps. With optimized RGB palettes of 16, 32, 64, 128 and 256 entries, all 420 decoded GIF and indexed APNG exports matched the prototype pixel for pixel.
