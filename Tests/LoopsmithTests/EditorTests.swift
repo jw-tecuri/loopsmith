@@ -742,7 +742,7 @@ import LoopsmithCore
     @MainActor private struct PlaybackFrames {
         var outputs: [AVPlayerItem: AVPlayerItemVideoOutput] = [:]
 
-        mutating func attach(to player: AVQueuePlayer) {
+        private mutating func attach(to player: AVQueuePlayer) {
             let items = Set(player.items())
             outputs = outputs.filter { items.contains($0.key) }
             for item in items where outputs[item] == nil {
@@ -913,12 +913,11 @@ import LoopsmithCore
                     && (0.55..<0.9).contains(editor.player.currentTime().seconds)
             }
         }
-        // Observe the seek itself. Attaching after the player has paused can
-        // miss the only buffer delivered for the requested picture.
-        var frames = PlaybackFrames()
-        frames.attach(to: editor.player)
-        try await show(editor, direction < 0 ? editor.start : 0.8)
         let item = try #require(editor.player.currentItem)
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        item.add(output)
+        defer { item.remove(output) }
+        try await show(editor, direction < 0 ? editor.start : 0.8)
         let lostFrame = OSAllocatedUnfairLock(initialState: false)
         let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
             if !ready { lostFrame.withLock { $0 = true } }
@@ -927,7 +926,13 @@ import LoopsmithCore
         func waitForPicture(_ seconds: Double) async throws {
             var lastDisplayTime: Double?
             try await eventually("decoded picture at \(seconds) s, last display time \(String(describing: lastDisplayTime))") {
-                guard showing(editor, seconds), let time = frames.next(in: editor.player) else { return false }
+                // Paused seeks need the picture at the settled item time, even
+                // when the output has already delivered that frame.
+                guard editor.seekID == nil, showing(editor, seconds) else { return false }
+                var display = CMTime.invalid
+                guard output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: &display) != nil,
+                      display.isNumeric else { return false }
+                let time = display.seconds
                 lastDisplayTime = time
                 // The first buffer may carry a time inside the frame interval.
                 return info.frameIndex(at: time) == info.frameIndex(at: seconds)

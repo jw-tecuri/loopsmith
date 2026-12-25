@@ -6,6 +6,8 @@ These notes describe earlier builds. Run numbers refer to the original developme
 
 [The first Bayer CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51863815052) timed out waiting for the first playing clock after a jump in the post-wrap case. The log did not identify the target or player state, so the cause is unconfirmed. The test now waits for the replica to display and advance and for the setup pause to finish. Each of the seven jumps still presses Play immediately after seeking and checks the first playing clock against the requested frame. A timeout now reports the target, actual clock, rate, waiting reason, seek state and any editor error.
 
+[The next run](https://github.com/jw-tecuri/loopsmith/actions/runs/51864332425) passed the jump test. The separate marker test timed out before the forward step with no decoded timestamp at 0.8 s. The test now attaches one output to the visible item before seeking. After each seek finishes, it copies the picture for the paused item time directly. A paused frame can already have been delivered, so requiring a new buffer at the host clock is inappropriate. The test still checks frame identity, the seek clock, layer readiness and item continuity.
+
 ## Native Bayer strength slider — 2026-12-26
 
 Compared Off and all six Bayer scales with the native benchmark prototype using a dark gradient, a color gradient, a chart, a moving fractal, localized motion and a comic scene. The comic contributed 48 frames and the others 24 each at 320 × 180 and 12 fps. With optimized RGB palettes of 16, 32, 64, 128 and 256 entries, all 420 decoded GIF and indexed APNG exports matched the prototype pixel for pixel.
