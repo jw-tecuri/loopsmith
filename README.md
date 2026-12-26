@@ -28,9 +28,20 @@ Loopsmith runs locally. Your video stays on your Mac. Preview and exports are si
 - **Crop while watching.** Drag the handles, lock an aspect ratio or type exact pixel dimensions.
 - **Make the turn seamless.** Palindrome plays forward and back without repeating the endpoints. You can also reverse playback, adjust speed or add a pause between plays.
 
-| Crop to a square | Zoom into a half-second selection |
-|:---:|:---:|
-| [![Square crop with a rule-of-thirds grid](docs/images/crop.png)](docs/images/crop.png) | [![Zoomed timeline with the playhead at frame 31](docs/images/zoom.png)](docs/images/zoom.png) |
+<table>
+  <thead>
+    <tr>
+      <th width="50%">Crop to a square</th>
+      <th width="50%">Zoom into a half-second selection</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><a href="docs/images/crop.png"><img src="docs/images/crop.png" width="1000" alt="Square crop with a rule-of-thirds grid"></a></td>
+      <td><a href="docs/images/zoom.png"><img src="docs/images/zoom.png" width="1000" alt="Zoomed timeline with the playhead at frame 31"></a></td>
+    </tr>
+  </tbody>
+</table>
 
 ## One clip, three formats
 
