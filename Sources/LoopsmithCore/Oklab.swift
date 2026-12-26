@@ -120,17 +120,27 @@ final class OklabMatcher {
         if gap * gap <= best { visit(q, left ? mid + 1 : lo, left ? hi : mid, &best, &idx) }
     }
 
-    func nearest(_ r: Int, _ g: Int, _ b: Int) -> UInt8 {
-        let key = (r << 16) | (g << 8) | b
-        // Take the high 18 bits of a 32-bit multiplicative hash.
-        let slot = ((key &* 2_654_435_761) >> 14) & (memo.count - 1)
-        let cached = memo[slot]
-        if cached >> 8 == key { return UInt8(truncatingIfNeeded: cached) }
+    func indices(_ rgba: [UInt8], width: Int, offsets: [Int]?) -> [UInt8] {
+        // Borrow the cache once per frame instead of opening mutable access on every miss.
+        memo.withUnsafeMutableBufferPointer { table in
+            mapPalettePixels(rgba, width: width, offsets: offsets) { r, g, b in
+                let key = (r << 16) | (g << 8) | b
+                // Take the high 18 bits of a 32-bit multiplicative hash.
+                let slot = ((key &* 2_654_435_761) >> 14) & (table.count - 1)
+                let cached = table[slot]
+                if cached >> 8 == key { return UInt8(truncatingIfNeeded: cached) }
+                let index = nearest(r, g, b)
+                table[slot] = (key << 8) | Int(index)
+                return index
+            }
+        }
+    }
+
+    private func nearest(_ r: Int, _ g: Int, _ b: Int) -> UInt8 {
         let q = fixedOklab(r, g, b)
         var best = Int64.max
         var idx = 0
         visit(q, 0, nodes.count, &best, &idx)
-        memo[slot] = (key << 8) | idx
         return UInt8(idx)
     }
 }

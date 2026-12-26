@@ -204,6 +204,7 @@ struct FormatTests {
     @Test func bayerOffsetsMatchTheRecursiveMatrixForRGBAndGray() {
         let gray = IndexedPalette.grayscale(colors: 256, reservingTransparency: false)
         let rgb = IndexedPalette(rgb: gray.rgb)
+        let optimized = IndexedPalette(optimizedRGB: gray.rgb)
         for width in [1, 2, 3, 8, 13, 16] {
             let pixels = Array(repeating: UInt8(128), count: width * 16 * 4)
             for method in DitherMethod.allCases {
@@ -219,6 +220,7 @@ struct FormatTests {
                 }
                 #expect(gray.indices(pixels, width: width, dither: method) == expected)
                 #expect(rgb.indices(pixels, width: width, dither: method) == expected)
+                #expect(optimized.indices(pixels, width: width, dither: method) == expected)
             }
         }
     }
@@ -321,6 +323,37 @@ struct FormatTests {
         }
     }
 
+    @Test func centerSearchMatchesFullScanFromAnyAssignment() {
+        let centers = (0..<31).map { oklab(($0 * 0x9e3779) & 0xffffff) }
+        let dense = CenterSearch(centers, distinctColorCount: 4096)
+        let sparse = CenterSearch(centers, distinctColorCount: 32)
+        for i in 0..<128 {
+            let point = oklab((i * 0x76a351) & 0xffffff)
+            let distances = centers.map { center in
+                let delta = center - point
+                return (delta * delta).sum()
+            }
+            let expected = distances.indices.min { distances[$0] < distances[$1] }!
+            for previous in centers.indices {
+                #expect(dense.nearest(to: point, startingAt: previous) == expected)
+                #expect(sparse.nearest(to: point, startingAt: previous) == expected)
+            }
+        }
+        // The lower index must win even at the exact pruning boundary or with duplicate centers.
+        let white = SIMD3<Double>(1, 0, 0)
+        let ties = CenterSearch([.zero, white, white], distinctColorCount: 256)
+        #expect(ties.nearest(to: white / 2, startingAt: 2) == 0)
+        #expect(ties.nearest(to: white, startingAt: 2) == 1)
+    }
+
+    @Test func optimizedCacheChecksTheFullColorAcrossFrames() {
+        // These distinct RGB keys collide in the 18-bit lookup cache.
+        let palette = IndexedPalette(optimizedRGB: [0, 0, 1, 0, 197, 118], reservingTransparency: true)
+        let a: [UInt8] = [0, 0, 1, 255], b: [UInt8] = [0, 197, 118, 255]
+        #expect(palette.indices(a + a + b, width: 3, dither: .none) == [1, 1, 2])
+        #expect(palette.indices(b + a + b, width: 1, dither: .none) == [2, 1, 2])
+    }
+
     @Test func optimizedPaletteWeightsOklabSamplesAndStopsAtFiveIterations() throws {
         // The seeds round to 91 and 182. A sixth step would give 35 and 156.
         let reds: [UInt8] = [25, 29, 49, 67, 112, 114, 120, 122, 127, 132, 150, 158, 164, 165, 166, 176, 212, 250]
@@ -348,16 +381,19 @@ struct FormatTests {
 
     @Test func optimizedLookupMatchesExhaustiveOklabSearch() {
         let rgb = IndexedPalette.fixed(colors: 256, reservingTransparency: true).rgb
-        let matcher = OklabMatcher(rgb: rgb, firstOpaqueIndex: 1)
+        let palette = IndexedPalette(optimizedRGB: Array(rgb.dropFirst(3)), reservingTransparency: true)
         let points = stride(from: 0, to: rgb.count, by: 3).map {
             fixedOklab(Int(rgb[$0]), Int(rgb[$0+1]), Int(rgb[$0+2]))
         }
+        var pixels = [UInt8](), expected = [UInt8]()
         for i in 0..<512 {
             let r = i % 256, g = (i * 53) % 256, b = i / 2
+            pixels += [UInt8(r), UInt8(g), UInt8(b), 255]
             let query = fixedOklab(r, g, b)
-            let expected = (1..<points.count).min { query.squaredDistance(points[$0]) < query.squaredDistance(points[$1]) }
-            #expect(Int(matcher.nearest(r, g, b)) == expected)
+            let nearest = (1..<points.count).min { query.squaredDistance(points[$0]) < query.squaredDistance(points[$1]) }!
+            expected.append(UInt8(nearest))
         }
+        #expect(palette.indices(pixels, width: 32, dither: .none) == expected)
     }
 
     @Test func optimizedPaletteReducesErrorAndOrderedDitherChangesMapping() throws {

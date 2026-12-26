@@ -79,26 +79,26 @@ struct PaletteHistogram {
             boxes.append(box(Array(sorted[..<split])))
             boxes.append(box(Array(sorted[split...])))
         }
-        // Keep Oklab centroids unrounded until conversion.
-        var centers = boxes.map { box in
-            let sum = box.keys.reduce(SIMD3<Double>.zero) { $0 + labs[$1] * Double(weights[$1]) }
+        // Seed both the centers and the first search from the median-cut boxes.
+        var assignments = [Int](repeating: 0, count: labs.count)
+        var centers = boxes.enumerated().map { index, box in
+            var sum = SIMD3<Double>.zero
+            for key in box.keys {
+                assignments[key] = index
+                sum += labs[key] * Double(weights[key])
+            }
             return sum / Double(box.population)
         }
-        // Up to five weighted K-means steps on the same samples.
-        var assignments = [Int](repeating: -1, count: labs.count)
-        for _ in 0..<5 {
+        for step in 0..<5 {
+            try Task.checkCancellation()
+            let search = CenterSearch(centers, distinctColorCount: labs.count)
             var sums = [SIMD3<Double>](repeating: .zero, count: centers.count)
             var clusterWeights = [Int](repeating: 0, count: centers.count)
             var changed = false
             for i in labs.indices {
                 if i % 4096 == 0 { try Task.checkCancellation() }
                 let point = labs[i]
-                var nearest = 0, best = Double.infinity
-                for j in centers.indices {
-                    let delta = centers[j] - point
-                    let distance = (delta * delta).sum()
-                    if distance < best { best = distance; nearest = j }
-                }
+                let nearest = search.nearest(to: point, startingAt: assignments[i])
                 if assignments[i] != nearest {
                     assignments[i] = nearest
                     changed = true
@@ -106,13 +106,66 @@ struct PaletteHistogram {
                 sums[nearest] += point * Double(weights[i])
                 clusterWeights[nearest] += weights[i]
             }
-            guard changed else { break }
+            // The first pass recomputes means in stable sample order, even if
+            // the assignments already match the median-cut boxes.
+            guard step == 0 || changed else { break }
             // Leave empty clusters at their previous colors.
             for j in centers.indices where clusterWeights[j] > 0 {
                 centers[j] = sums[j] / Double(clusterWeights[j])
             }
         }
         return centers.flatMap(oklabToSRGB)
+    }
+}
+
+/// K-means centers move after every step, so each step builds its own search.
+struct CenterSearch {
+    private let centers: [SIMD3<Double>]
+    private let neighbors: [[(index: Int, squaredDistance: Double)]]
+
+    init(_ centers: [SIMD3<Double>], distinctColorCount: Int) {
+        self.centers = centers
+        // Sorting a list per center costs more than a full scan for sparse samples.
+        guard distinctColorCount > centers.count * 8 else {
+            neighbors = []
+            return
+        }
+        neighbors = centers.indices.map { i in
+            var row = [(index: Int, squaredDistance: Double)]()
+            row.reserveCapacity(centers.count - 1)
+            for j in centers.indices where i != j {
+                let delta = centers[i] - centers[j]
+                row.append((j, (delta * delta).sum()))
+            }
+            row.sort { $0.squaredDistance < $1.squaredDistance }
+            return row
+        }
+    }
+
+    func nearest(to point: SIMD3<Double>, startingAt previous: Int) -> Int {
+        var nearest = previous
+        let delta = centers[previous] - point
+        var best = (delta * delta).sum()
+        func consider(_ j: Int) {
+            let difference = centers[j] - point
+            let distance = (difference * difference).sum()
+            if distance < best || (distance == best && j < nearest) {
+                best = distance
+                nearest = j
+            }
+        }
+        if neighbors.isEmpty {
+            for j in centers.indices where j != previous { consider(j) }
+        } else {
+            // A center more than twice the initial distance from the previous
+            // center cannot win. Keep ties and allow for rounding in the squared bound.
+            let bound = 4 * best * (1 + 1e-12)
+            for candidate in neighbors[previous] {
+                if candidate.squaredDistance > bound { break }
+                consider(candidate.index)
+            }
+        }
+        return nearest
     }
 }
 
@@ -318,23 +371,32 @@ final class IndexedPalette {
     }()
 
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        if matcher == nil && lookup.isEmpty { prepareRGBLookup() }
         let offsets = Self.bayerOffsets[dither.rawValue]
-        var result = [UInt8](repeating: 0, count: rgba.count / 4)
-        for pixel in result.indices {
-            let i = pixel * 4
-            let offset = offsets?[((pixel / width) & 7) * 8 + ((pixel % width) & 7)] ?? 0
-            let r = min(255, max(0, Int(rgba[i]) + offset))
-            if isGrayscale {
-                result[pixel] = lookup[r]
-            } else {
-                let g = min(255, max(0, Int(rgba[i+1]) + offset))
-                let b = min(255, max(0, Int(rgba[i+2]) + offset))
-                result[pixel] = matcher?.nearest(r, g, b) ?? nearestRGB(r, g, b)
-            }
+        if let matcher { return matcher.indices(rgba, width: width, offsets: offsets) }
+        if lookup.isEmpty { prepareRGBLookup() }
+        if isGrayscale {
+            return mapPalettePixels(rgba, width: width, offsets: offsets) { r, _, _ in lookup[r] }
         }
-        return result
+        return mapPalettePixels(rgba, width: width, offsets: offsets, index: nearestRGB)
     }
+}
+
+/// Keep the Bayer pattern anchored to the canvas, including on odd-width rows.
+func mapPalettePixels(_ rgba: [UInt8], width: Int, offsets: [Int]?,
+                      index: (Int, Int, Int) -> UInt8) -> [UInt8] {
+    var result = [UInt8](repeating: 0, count: rgba.count / 4)
+    for row in stride(from: 0, to: result.count, by: width) {
+        let base = ((row / width) & 7) * 8
+        for x in 0..<min(width, result.count - row) {
+            let offset = offsets?[base + (x & 7)] ?? 0
+            let i = (row + x) * 4
+            let r = min(255, max(0, Int(rgba[i]) + offset))
+            let g = min(255, max(0, Int(rgba[i+1]) + offset))
+            let b = min(255, max(0, Int(rgba[i+2]) + offset))
+            result[row + x] = index(r, g, b)
+        }
+    }
+    return result
 }
 
 func rgbaBytes(_ image: CGImage) throws -> [UInt8] {

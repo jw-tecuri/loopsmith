@@ -2,6 +2,22 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## K-means pruning and row-by-row palette mapping
+
+Compared release-mode exports against `1f0d7da` on an Apple M2 with macOS 27.3.1. All 60 files in the Oklab comparison below matched byte for byte. The mapper kept its 2 MiB cache.
+
+A separate release-mode comparison with `1f0d7da` checked 2,100 synthetic frame mappings. It covered all five palette sizes, both transparency settings, five histogram sizes including the pruning threshold and one color above it, six widths (1, 3, 7, 8, 13 and 257) and all seven dithering settings. Palette bytes and mapped indices matched throughout.
+
+The initial optimization benchmark ran each version three times per format with optimized colors and Bayer 2, before the final cleanup of the initialization and sparse search loops. Values below are medians in milliseconds, including palette sampling and file writing. The 960 × 540 test pattern uses the first two seconds of `landscape.mp4` at 15 fps. The other clips use the settings below. These synthetic clips illustrate how the gains vary with the number of distinct colors.
+
+| Clip | Colors | GIF before | GIF after | APNG before | APNG after |
+|---|---:|---:|---:|---:|---:|
+| Test pattern | 256 | 975 | 842 | 1,073 | 931 |
+| Test pattern | 16 | 816 | 711 | 936 | 837 |
+| Orbit | 256 | 1,235 | 1,041 | 1,307 | 1,082 |
+| Moving fractal | 256 | 562 | 444 | 616 | 511 |
+| Dark gradient | 256 | 226 | 215 | 259 | 245 |
+
 ## Optimized color palettes in Oklab
 
 Compared the native implementation with the D8 prototype using the dark gradient, color gradient, chart, moving fractal, localized motion and Orbit clips. The release-mode check used 320 × 180 at 12 fps, 24 frames per clip (48 for Orbit), Bayer 2, all five palette sizes and both custom GIF and reduced-color APNG. All 60 exports matched the prototype’s decoded RGB pixels and file sizes. The decoded frames were fully opaque, including after applying delta frames.
