@@ -287,7 +287,10 @@ public actor AnimationExporter {
             data[index..<(index + 4)].reduce(0) { ($0 << 8) | Int($1) }
         }
         var offset = 8
-        let animated = settings.frameCount > 1
+        let order = settings.frameIndices
+        let animated = order.count > 1
+        let colorType: UInt8 = settings.usesPalette ? 3 : settings.grayscale ? 0 : 2
+        var sawPalette = false
         var sawAnimationHeader = false
         var controls = 0, images = 0, sequence = 0
         while data.count - offset >= 12 {
@@ -298,7 +301,10 @@ public actor AnimationExporter {
             let payload = offset + 8
             if offset == 8 {
                 guard type == "IHDR", length == 13, word(at: payload) == settings.width,
-                      word(at: payload + 4) == settings.height else { throw error }
+                      word(at: payload + 4) == settings.height, data[payload + 8] == 8,
+                      data[payload + 9] == colorType else { throw error }
+            } else if type == "IHDR" {
+                throw error
             }
             offset += 12 + length // Length, type, data, and CRC.
             // The direct writer emits one data chunk per frame, with the first
@@ -308,13 +314,22 @@ public actor AnimationExporter {
                 sequence += 1
             }
             switch type {
+            case "PLTE":
+                guard settings.usesPalette, !sawPalette, images == 0, length > 0,
+                      length.isMultiple(of: 3), length / 3 <= settings.colors else { throw error }
+                sawPalette = true
             case "acTL":
                 guard animated, !sawAnimationHeader, length == 8,
                       word(at: payload) == settings.frameCount,
                       word(at: payload + 4) == settings.loopCount else { throw error }
                 sawAnimationHeader = true
             case "fcTL":
-                guard sawAnimationHeader, length == 26, controls == images else { throw error }
+                guard sawAnimationHeader, length == 26, controls == images, controls < order.count else { throw error }
+                // The direct writer stores each delay as a 16-bit count of milliseconds over 1000.
+                let delay = word(at: payload + 20)
+                let expected = settings.outputDelayTicks(outputIndex: controls, sourceIndex: order[controls])
+                guard Double(delay >> 16) == expected, delay & 0xffff == 1000,
+                      data[payload + 24] == 0, data[payload + 25] <= 1 else { throw error }
                 let width = word(at: payload + 4), height = word(at: payload + 8)
                 guard width > 0, height > 0,
                       width + word(at: payload + 12) <= settings.width,
@@ -322,7 +337,8 @@ public actor AnimationExporter {
                       images > 0 || (width == settings.width && height == settings.height) else { throw error }
                 controls += 1
             case "IDAT":
-                guard images == 0, length > 0, controls == (animated ? 1 : 0) else { throw error }
+                guard images == 0, length > 0, sawPalette == settings.usesPalette,
+                      controls == (animated ? 1 : 0) else { throw error }
                 images += 1
             case "fdAT":
                 guard images > 0, controls == images + 1, length > 4 else { throw error }

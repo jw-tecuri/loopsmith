@@ -526,10 +526,18 @@ struct FormatTests {
         let chunks = try pngChunks(png)
         let control = try #require(chunks.first { $0.type == "fcTL" }).payloadOffset
         let image = try #require(chunks.first { $0.type == "fdAT" }).payloadOffset
-        // Break the sequence, shrink the default image, or move it beyond the canvas.
-        for index in [control + 3, image + 3, control + 7, control + 15] {
+        settings.loopDelayMS = 1
+        #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        settings.loopDelayMS = 0
+        settings.reduceAPNGColors = true
+        #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
+        settings.reduceAPNGColors = false
+
+        // Damage sequence numbers, geometry, delay numerator/denominator, disposal or blend.
+        for index in [control + 3, image + 3, control + 7, control + 15,
+                      control + 21, control + 23, control + 24, control + 25] {
             var broken = png
-            broken[index] ^= index == control + 7 ? 8 : 1
+            broken[index] ^= index == control + 7 || index == control + 25 ? 8 : 1
             try broken.write(to: url)
             #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         }
@@ -537,6 +545,14 @@ struct FormatTests {
             try prefix.write(to: url)
             #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
         }
+
+        settings.reduceAPNGColors = true
+        try await AnimationExporter().export(info: info, settings: settings, to: url) { _ in }
+        var indexed = try Data(contentsOf: url)
+        let palette = try #require(try pngChunks(indexed).first { $0.type == "PLTE" })
+        indexed.removeSubrange((palette.payloadOffset - 8)..<(palette.payloadOffset + palette.payload.count + 4))
+        try indexed.write(to: url)
+        #expect(throws: LoopsmithError.self) { try AnimationExporter.verifyPNG(at: url, settings: settings) }
     }
 
     @Test func slowTimeLapsePreservesTimingInEachEncoder() async throws {
