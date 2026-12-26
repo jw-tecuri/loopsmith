@@ -14,6 +14,7 @@ Before committing a screenshot, use a standard color profile such as Display P3 
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-26 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Import, PNG verification and build recovery](TEST_HISTORY.md#import-png-verification-and-build-recovery). All 148 tests passed twice. No manual GUI pass. |
 | 2026-12-26 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Editor layout and floating preview](TEST_HISTORY.md#editor-layout-and-floating-preview). All 142 tests passed. Checked both window sizes and preview behavior with a sample GIF. |
 | 2026-12-26 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Bayer slider](TEST_HISTORY.md#native-bayer-strength-slider--2026-12-26). All 141 tests passed. Compared 420 decoded exports with the benchmark prototype. |
 | 2026-12-22 | Apple Silicon | 27.3 (26C62) | Command Line Tools, Swift 6.4.4 | 0.8.0 release candidate. All 149 tests passed locally and in GitHub Actions. Verified the downloaded ZIP checksum, app signature, build revision and bundled notices. Launched the app and confirmed the editor window opened. No full manual GUI pass. |

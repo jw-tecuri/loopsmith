@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Import, PNG verification and build recovery
+
+- Tested extreme seeks and duplicate timestamps with an unknown frame rate. The import probe now uses the same nanosecond bounds as export without deriving the frame cadence twice.
+- Tested PNG verification with incorrect frame delays, invalid disposal and blend values, a mismatched color mode and a missing palette. Compared 60 release-mode exports with `970302d`. GIF and indexed APNG files matched byte for byte across six clips at 320 × 180, 12 fps and all five palette sizes.
+- Exercised the build script’s installation and cleanup steps with temporary bundles. Fresh installation and replacement succeeded. A failed move and a termination signal restored the previous app. A conflicting directory left the previous app in staging with a recovery message. A regular file and a dangling symlink at the destination were both left untouched.
+
 ## K-means pruning and row-by-row palette mapping
 
 Compared release-mode exports against `1f0d7da` on an Apple M2 with macOS 27.3.1. All 60 files in the Oklab comparison below matched byte for byte. The mapper kept its 2 MiB cache.
