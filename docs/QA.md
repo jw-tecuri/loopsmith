@@ -64,9 +64,26 @@ Use release builds on the same Mac and OS, with other builds stopped. For export
 
 For playback, loop 0.5–2.5 seconds of the same clip. After a one-second warmup, sample process CPU over two four-second intervals. Check that the timeline and position advance together while export settings remain idle. Keep window size and visibility consistent between runs. The offscreen benchmark below used a 1120 × 790 editor and measured process CPU time divided by elapsed time.
 
+## Palette benchmark inputs
+
+Use these six synthetic clips in `test-media/` for palette comparisons. The playback clip generator only recreates the three clips listed under [Manual checks](#manual-checks).
+
+| Benchmark ID | Source | Content | Source size | Source fps |
+| --- | --- | --- | --- | ---: |
+| shadow | [shadow.mp4](../test-media/shadow.mp4) | Dark gradient | 640 × 360 | 24 |
+| color | [color.mp4](../test-media/color.mp4) | Color gradient | 640 × 360 | 24 |
+| chart | [landscape.mp4](../test-media/landscape.mp4) | Test pattern with counter | 960 × 540 | 30 |
+| detail | [detail.mp4](../test-media/detail.mp4) | Moving fractal | 640 × 360 | 24 |
+| localized | [localized.mp4](../test-media/localized.mp4) | Localized motion over a gradient | 320 × 180 | 12 |
+| comic | [comic.mp4](../test-media/comic.mp4) | Orbit comic, H.264 | 960 × 540 | 24 |
+
+The original Ordered 3 and Bayer studies used a ProRes 4444 version of Orbit. The smaller MP4 has the same dimensions, frame rate and duration, but compression changes pixel values. Rerun both methods on the MP4 when comparing Orbit results.
+
+Export from the start without cropping at 320 × 180 and 12 fps. Use four seconds for Orbit (48 frames) and two seconds for each other clip (24 frames). The original `chart.mp4` is byte-identical to the tracked `landscape.mp4`. For custom GIF and reduced-color APNG (compression level 6), use optimized color palettes with 16, 32, 64, 128 and 256 slots, including the reserved transparent entry.
+
 ## Manual checks
 
-Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate them on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.
+Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate the three playback clips below on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.
 
 - `landscape.mp4`: 960 × 540, 30 fps, 6 s, with source time and a zero-based frame number in the upper-left corner. Add one to compare it with the absolute frame number in the timeline tooltip.
 - `portrait.mp4`: the same stream, tagged with a 90° rotation.
