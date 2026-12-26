@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Editor layout and floating preview
+
+On 2026-12-26, rendered the editor offscreen at 970 × 480 and 1120 × 790 with a 7680 × 4320 source size, the 41:59 crop preset and four-digit output dimensions. The two crop action buttons now stay square at both widths. The zoom button and output controls share the original 12-point trailing margin.
+
+A temporary test build opened the sample sunset GIF. The preview stayed above the active editor, disappeared when Finder became active and returned with its frame unchanged. Closing it with ⌘W kept it closed across another app switch. After reopening it, Return invoked Done and closed it.
+
 ## Immediate playback after a wrap — 2026-12-26
 
 [The first Bayer CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/51863815052) timed out waiting for the first playing clock after a jump in the post-wrap case. The log did not identify the target or player state, so the cause is unconfirmed. The test now waits for the replica to display and advance and for the setup pause to finish. Each of the seven jumps still presses Play immediately after seeking and checks the first playing clock against the requested frame. A timeout now reports the target, actual clock, rate, waiting reason, seek state and any editor error.

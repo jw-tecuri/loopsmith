@@ -24,6 +24,13 @@ struct CompressionTests {
         }
     }
 
+    @Test func ditheringLabelsFollowSliderStrength() {
+        let labels = DitherMethod.allCases.map(\.strengthLabel)
+        #expect(labels == ["Disabled", "Almost imperceptible", "Very subtle", "Subtle",
+                           "Moderate", "Strong", "Very strong"])
+        #expect(ExportSettings.defaultDither.strengthLabel == "Moderate")
+    }
+
     @MainActor @Test func defaultDitherIsBayer2AtEveryPaletteSize() {
         let model = Editor()
         for count in ExportSettings.colorChoices {

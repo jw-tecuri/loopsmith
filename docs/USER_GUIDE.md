@@ -31,7 +31,7 @@ Exports use the picture shown at each sample time, based on the source frame tim
 
 ## Export and preview
 
-5. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview** (reopen it with **Preview**), with a **Show in Finder** button in the main window. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.
+5. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview**, which floats above the editor while you work. Switching to another app temporarily hides the preview. It reappears when you return to Loopsmith. Close it with **Done** or press ⌘W while the preview is active. The main window lets you reopen it with **Preview** or reveal the file with **Show in Finder**. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.
 
 ## Playback and navigation
 

@@ -195,7 +195,7 @@ struct FormatTests {
         }
     }
 
-    @Test func bayerStrengthIncreasesFromOffToScaleZero() {
+    @Test func bayerStrengthIncreasesFromDisabledToScaleZero() {
         #expect(DitherMethod.allCases == [.none, .bayer5, .bayer4, .bayer3, .bayer2, .bayer1, .bayer0])
         let scales: [Int?] = [nil, 5, 4, 3, 2, 1, 0]
         #expect(DitherMethod.allCases.map(\.bayerScale) == scales)

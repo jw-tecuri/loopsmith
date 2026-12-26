@@ -5,8 +5,18 @@ import WebKit
 import UniformTypeIdentifiers
 import LoopsmithCore
 
-private extension DitherMethod {
-    var label: String { bayerScale.map { "Bayer \($0)" } ?? "Off" }
+extension DitherMethod {
+    var strengthLabel: String {
+        switch self {
+        case .none: "Disabled"
+        case .bayer5: "Almost imperceptible"
+        case .bayer4: "Very subtle"
+        case .bayer3: "Subtle"
+        case .bayer2: "Moderate"
+        case .bayer1: "Strong"
+        case .bayer0: "Very strong"
+        }
+    }
 }
 
 struct ContentView: View {
@@ -27,15 +37,14 @@ struct ContentView: View {
                         Timeline(model: model).id(model.clipID).frame(maxWidth: .infinity).frame(height: 36)
                             .zIndex(1) // Keep the marker readout above the video surface.
                     }
-                    HStack(spacing: 6) {
-                        playbackControls.frame(maxWidth: .infinity)
+                    HStack(spacing: 5) {
+                        playbackControls.controlSize(.small).frame(maxWidth: .infinity)
                         Divider()
                         cropControls
                         Divider()
                         sizeControls
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .controlSize(.small)
                     .padding(.top, 4)
                     .disabled(model.info == nil)
                 }.padding(12)
@@ -206,15 +215,25 @@ struct ContentView: View {
                 .opacity(enabled ? 1 : 0.4)
         }
     }
-    var cropControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Toggle(isOn: $model.cropping) { Text("Crop").frame(width: 60) }.toggleStyle(.button)
+
+    // Both two-row groups fit inside the height of the playback controls.
+    private static let controlRowHeight: CGFloat = 26
+    private static let buttonLabelHeight: CGFloat = 18
+
+    private var cropControls: some View {
+        let menuWidth: CGFloat = 84
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Toggle(isOn: $model.cropping) {
+                    Text("Crop").frame(maxWidth: .infinity, minHeight: Self.buttonLabelHeight)
+                }.toggleStyle(.button).frame(width: menuWidth)
                     .accessibilityLabel("Edit Crop")
                     .buttonHelp(model.cropping ? "Show the cropped preview" : "Edit the crop rectangle")
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
-                Button { model.confirmingCropReset = true } label: { Image(systemName: "arrow.counterclockwise") }
+                Button { model.confirmingCropReset = true } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(height: Self.buttonLabelHeight)
+                }.frame(width: Self.controlRowHeight)
                     .accessibilityLabel("Reset crop").buttonHelp("Reset crop")
                     .alert("Reset crop?", isPresented: $model.confirmingCropReset) {
                         Button("Cancel", role: .cancel) { }
@@ -222,8 +241,8 @@ struct ContentView: View {
                     } message: {
                         Text("Restore the crop to the full video frame?")
                     }
-            }.frame(height: 22)
-            HStack(spacing: 4) {
+            }.frame(height: Self.controlRowHeight)
+            HStack(spacing: 6) {
                 Menu {
                     ForEach(CropAspectPreset.standardPresets, id: \.self) { preset in
                         cropAspectItem(preset)
@@ -239,21 +258,23 @@ struct ContentView: View {
                             .font(.system(size: 9))
                         Text(model.cropAspectPreset.shortLabel).font(.system(size: 12))
                     }
-                }.frame(width: 72).accessibilityLabel("Crop aspect ratio")
+                }.frame(width: menuWidth).accessibilityLabel("Crop aspect ratio")
                     .buttonHelp("Choose crop proportions, lock the current proportions, or choose Free to resize freely")
                 cropField("W", field: .width)
                 cropField("H", field: .height)
-                Button { model.useCropSizeForOutput() } label: { Image(systemName: "arrow.right") }
+                Button { model.useCropSizeForOutput() } label: {
+                    Image(systemName: "arrow.right").frame(height: Self.buttonLabelHeight)
+                }.frame(width: Self.controlRowHeight)
                     .accessibilityLabel("Use crop size for output").buttonHelp("Set output dimensions to the crop’s pixel size (up to \(ExportSettings.maximumDimension) pixels per side)")
-            }.frame(height: 22)
+            }.frame(height: Self.controlRowHeight)
         }.textFieldStyle(.roundedBorder)
     }
-    func cropAspectItem(_ preset: CropAspectPreset) -> some View {
+    private func cropAspectItem(_ preset: CropAspectPreset) -> some View {
         Toggle(preset.menuLabel, isOn: Binding(
             get: { preset == model.cropAspectPreset },
             set: { selected in if selected { model.setCropAspect(preset) } }))
     }
-    func cropField(_ label: String, field: CropPixelField) -> some View {
+    private func cropField(_ label: String, field: CropPixelField) -> some View {
         let title = "Crop \(label) in source pixels"
         let help = "\(title). Editing this value turns on Crop."
         let value = Binding(get: { model.pixelCrop(field) }, set: {
@@ -262,7 +283,7 @@ struct ContentView: View {
         return HStack(spacing: 2) {
             Text(label).font(.system(size: 12)).frame(width: 11)
             TextField(title, value: value, format: .number.grouping(.never))
-                .frame(width: 46).accessibilityLabel(title).controlHelp(help)
+                .frame(width: 48).multilineTextAlignment(.trailing).accessibilityLabel(title).controlHelp(help)
             Stepper(title,
                     onIncrement: model.canStepCrop(field, by: 1) ? { value.wrappedValue += 1 } : nil,
                     onDecrement: model.canStepCrop(field, by: -1) ? { value.wrappedValue -= 1 } : nil)
@@ -271,29 +292,30 @@ struct ContentView: View {
     }
     // Numeric TextFields also call their setter with the unchanged (displayed) value when focus
     // moves; the crop and output setters ignore that so focusing never counts as an edit.
-    var sizeControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private var sizeControls: some View {
+        let labelWidth: CGFloat = 42
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: labelWidth, alignment: .trailing)
                 HStack(spacing: 6) {
                     TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: 57)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
                     TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: 57)
-                }.controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
-            }.frame(height: 22)
+                }.multilineTextAlignment(.trailing).controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
+            }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {
                 Toggle(isOn: $model.linked) {
-                    Image(systemName: model.linked ? "lock.fill" : "lock.open").frame(width: 30)
-                }.toggleStyle(.button).frame(width: 46, alignment: .trailing).accessibilityLabel("Keep output proportions")
+                    Image(systemName: model.linked ? "lock.fill" : "lock.open").frame(maxWidth: .infinity, minHeight: Self.buttonLabelHeight)
+                }.toggleStyle(.button).frame(width: labelWidth, alignment: .trailing).accessibilityLabel("Keep output proportions")
                     .buttonHelp(model.linked ? "Unlock output proportions" : "Keep output proportions")
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     ForEach([320, 480, 640], id: \.self) { width in
                         Button { model.width = width; model.updateWidth() } label: {
-                            Text("\(width)").frame(maxWidth: .infinity)
+                            Text("\(width)").frame(maxWidth: .infinity, minHeight: Self.buttonLabelHeight)
                         }.buttonHelp("Set output width to \(width) pixels")
                     }
                 }.frame(width: 136)
-            }.frame(height: 22)
+            }.frame(height: Self.controlRowHeight)
         }.textFieldStyle(.roundedBorder)
     }
     private func pickerOption<Value: Hashable>(_ value: Value, defaultValue: Value, title: String) -> some View {
@@ -496,23 +518,19 @@ struct ContentView: View {
             get: { Double(model.dither.rawValue) },
             set: { if let method = DitherMethod(rawValue: Int($0.rounded())) { model.dither = method } }
         )
-        let value = model.dither.label
-        return HStack(alignment: .top) {
-            Text("Dithering").padding(.top, 2)
-            VStack(spacing: 0) {
-                Slider(value: strength, in: 0...Double(DitherMethod.bayer0.rawValue), step: 1)
-                    .accessibilityLabel("Dithering")
-                    .accessibilityValue(value)
-                    .controlHelp("\(value). Move right for stronger dithering to reduce banding. The default is \(ExportSettings.defaultDither.label).")
-                HStack {
-                    Text("Off")
-                    Spacer()
-                    Text("Strong")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+        let setting = model.dither.bayerScale.map { "Bayer \($0)" } ?? model.dither.strengthLabel
+        return VStack(spacing: 4) {
+            HStack {
+                Text("Dithering").font(.system(size: 12))
+                Spacer(minLength: 4)
+                Text(model.dither.strengthLabel).lineLimit(1).minimumScaleFactor(0.9)
             }
+            .accessibilityHidden(true)
+            Slider(value: strength, in: 0...Double(DitherMethod.bayer0.rawValue), step: 1)
+                .accessibilityLabel("Dithering")
+                .accessibilityValue(model.dither.strengthLabel)
         }
+        .controlHelp("\(setting). Move right for stronger dithering to reduce banding. The default is \(ExportSettings.defaultDither.strengthLabel).")
     }
 
     static func frameTimingReadout(delay: Double, locale: Locale = .autoupdatingCurrent) -> String {
@@ -651,20 +669,23 @@ struct ExportPreviewWindow: View {
         // Never linger without an export: not restored at launch, and closed when a new video loads or
         // a new export starts (a failed or cancelled re-export leaves no preview).
         .buttonHelpOverlay()
-        .background(NonRestorableWindow())
+        .background(PreviewWindowConfiguration())
         .onAppear { if model.exported == nil { DispatchQueue.main.async { dismissWindow(id: Self.id) } } }
         .onChange(of: model.exported) { _, url in if url == nil { dismissWindow(id: Self.id) } }
     }
 }
 
-/// Excludes the hosting window from state restoration.
-struct NonRestorableWindow: NSViewRepresentable {
+/// Keep the preview above the editor only while Loopsmith is active.
+private struct PreviewWindowConfiguration: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { WindowHook() }
     func updateNSView(_ view: NSView, context: Context) {}
     final class WindowHook: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.isRestorable = false
+            guard let window else { return }
+            window.level = .floating
+            window.hidesOnDeactivate = true
+            window.isRestorable = false
         }
     }
 }

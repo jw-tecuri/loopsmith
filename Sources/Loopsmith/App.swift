@@ -13,7 +13,7 @@ struct LoopsmithApp: App {
     var body: some Scene {
         Window("Loopsmith", id: EditorWindow.id) {
             EditorWindow(model: model, appDelegate: appDelegate)
-                .frame(minWidth: 940, minHeight: 480)
+                .frame(minWidth: 970, minHeight: 480)
         }
         .defaultSize(width: 1120, height: 790)
         .commands {

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// Raw values follow the strength slider from Off to Strong.
+/// Raw values increase with dithering strength. Bayer scale zero is the strongest setting.
 public enum DitherMethod: Int, CaseIterable, Sendable {
     case none, bayer5, bayer4, bayer3, bayer2, bayer1, bayer0
 

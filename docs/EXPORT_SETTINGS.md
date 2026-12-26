@@ -30,8 +30,8 @@ Graphics Interchange Format © CompuServe Incorporated. GIF is a service mark of
 
 ## Dithering
 
-- The slider runs from **Off** through **Bayer 5, 4, 3, 2, 1, 0**. Moving right increases strength. **Bayer 2** is the default at every adjustable palette size. Hover over the slider to see the current setting. Custom GIF and reduced-color APNG share the setting across RGB and grayscale. Switching to a mode that hides the slider preserves the selected strength.
-- Try a stronger pattern to break up bands in gradients. Move left if you see too much texture or stray dots in flat areas. **Off** selects the nearest opaque palette entry without adjusting the pixel.
+- Moving right increases dithering strength. The current value appears above the slider. The seven stops are **Disabled**, **Almost imperceptible** (Bayer 5), **Very subtle** (4), **Subtle** (3), **Moderate** (2), **Strong** (1) and **Very strong** (0). Moderate is the default at every adjustable palette size. Custom GIF and reduced-color APNG share the setting across RGB and grayscale. Switching to a mode that hides the slider preserves the selected strength.
+- Try a stronger pattern to break up bands in gradients. Move left if you see too much texture or stray dots in flat areas. **Disabled** selects the nearest opaque palette entry without adjusting the pixel.
 - An 8×8 Bayer pattern stays fixed to the output canvas across frames. From weakest to strongest, the offsets range from −1…0, −2…1, −4…3, −8…7, −16…15 and −32…31. Loopsmith adds the same offset to each RGB channel or to the gray value, clamps to 0–255 and selects the nearest opaque palette entry. Even an exact palette match can shift. A five-bit RGB lookup narrows the search while the final comparison uses all eight bits per channel.
 
 ## WebP
