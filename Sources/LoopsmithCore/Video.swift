@@ -46,7 +46,7 @@ public struct VideoInfo: Sendable {
         self.url = url; self.duration = duration; self.width = width; self.height = height; self.fps = fps
         self.frameTimes = frameTimes; self.frameTimeRounding = frameTimeRounding
         let durations = zip(frameTimes.dropFirst(), frameTimes).map { $0 - $1 }
-        let nominal = fps > 0 ? 1 / fps : durations.min() ?? 1.0 / 30
+        let nominal = fps.isFinite && fps > 0 ? 1 / fps : durations.lazy.filter { $0 > 0 }.min() ?? 1.0 / 30
         // Constant rate, allowing for the clock's rounding of each frame time.
         let constant = durations.allSatisfy { abs($0 - nominal) <= frameTimeRounding + Self.roundingSlack }
         frameInterval = constant ? nominal : max(1.0 / 240, Self.commonInterval(durations, tolerance: max(frameTimeRounding, 1e-4)) ?? nominal)
@@ -121,7 +121,7 @@ public struct VideoInfo: Sendable {
     /// 0-based raster frame at `seconds`.
     public func frameIndex(at seconds: Double) -> Int {
         let index = ((seconds - firstFrameTime + Self.roundingSlack) / frameInterval).rounded(.down)
-        return index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0
+        return clampedIndex(index)
     }
     /// Time of an index on the raster. The index after its last frame gives the next tick.
     public func rasterTime(_ index: Int) -> Double { firstFrameTime + Double(index) * frameInterval }
@@ -132,7 +132,13 @@ public struct VideoInfo: Sendable {
     /// The raster frame start nearest to `seconds`, clamped to the first and last frames.
     public func nearestFrameStart(_ seconds: Double) -> Double {
         let index = ((seconds - firstFrameTime) / frameInterval).rounded()
-        return rasterTime(index.isFinite ? min(frameCount - 1, max(0, Int(index))) : 0)
+        return rasterTime(clampedIndex(index))
+    }
+
+    private func clampedIndex(_ index: Double) -> Int {
+        guard index > 0 else { return 0 }
+        let last = frameCount - 1
+        return index >= Double(last) ? last : Int(index)
     }
     /// Upper bound in the sorted presentation timestamps. Times in one held picture share a bound.
     func presentationIndex(after seconds: Double) -> Int {
@@ -194,7 +200,8 @@ public struct VideoInfo: Sendable {
     /// A time on `requestTimescale`, rounded to the nearest nanosecond (`CMTime(seconds:preferredTimescale:)`
     /// truncates instead).
     public func time(_ seconds: Double) -> CMTime {
-        CMTime(value: Int64((seconds * Double(Self.requestTimescale)).rounded()), timescale: Self.requestTimescale)
+        guard let ticks = Int64(exactly: (seconds * Double(Self.requestTimescale)).rounded()) else { return .invalid }
+        return CMTime(value: ticks, timescale: Self.requestTimescale)
     }
     /// The time to request (zero tolerance) for the frame whose presentation interval contains `seconds`:
     /// that time plus rounding slack (for times converted from nanosecond or floating-point values), kept
@@ -202,8 +209,7 @@ public struct VideoInfo: Sendable {
     /// reaches the frame there.
     /// `aim` requests that much later (`samplingAim`).
     public func frameTime(_ seconds: Double, before limit: Double? = nil, aim: Double = 0) -> CMTime {
-        clamped(Int64(((seconds + aim + Self.roundingSlack) * Double(Self.requestTimescale)).rounded(.down)),
-                before: min(duration, limit ?? duration))
+        Self.requestTime(seconds + aim, first: firstFrameTime, before: min(duration, limit ?? duration))
     }
     /// How much later export samples are requested, from where Start lies in its raster frame (`phase`,
     /// seconds after that frame's start). On a clock that rounds frame times
@@ -214,13 +220,14 @@ public struct VideoInfo: Sendable {
     public func samplingAim(phase: Double) -> Double {
         max(0, frameTimeRounding - 2 * Self.roundingSlack - max(0, phase))
     }
-    /// `tick` on `requestTimescale`, kept between the first frame and `limit` (less the rounding slack, so
-    /// a limit reported a nanosecond late still excludes the frame there). The bound applies after rounding.
-    private func clamped(_ tick: Int64, before limit: Double) -> CMTime {
-        let ticksPerSecond = Double(Self.requestTimescale)
-        let first = Int64((firstFrameTime * ticksPerSecond).rounded(.up))
-        let last = Int64(((limit - Self.roundingSlack) * ticksPerSecond).rounded(.down))
-        return CMTime(value: max(first, min(tick, last)), timescale: Self.requestTimescale)
+    /// Share the same nanosecond rounding and exclusive end for the import probe,
+    /// scrubbing and export. Clamp in floating point before converting to Int64.
+    private static func requestTime(_ seconds: Double, first: Double, before limit: Double) -> CMTime {
+        let scale = Double(requestTimescale)
+        let lower = (first * scale).rounded(.up)
+        let upper = ((limit - roundingSlack) * scale).rounded(.down)
+        let tick = ((seconds + roundingSlack) * scale).rounded(.down)
+        return CMTime(value: Int64(max(lower, min(tick, upper))), timescale: requestTimescale)
     }
 
     public static func load(_ url: URL) async throws -> VideoInfo {
@@ -229,9 +236,9 @@ public struct VideoInfo: Sendable {
         // Audio can outlast the video; frames only exist within the video track.
         let range = try await track.load(.timeRange)
         let duration = min(try await asset.load(.duration).seconds, range.end.seconds)
-        let size = try await track.load(.naturalSize)
-        let transform = try await track.load(.preferredTransform)
-        let rect = CGRect(origin: .zero, size: size).applying(transform)
+        guard duration > 0, duration * Double(requestTimescale) < Double(Int64.max) else {
+            throw LoopsmithError.invalidVideo
+        }
         // nominalFrameRate is a Float (23.976 fps reads as 23.976025). Use the exact frame duration only
         // when it matches to Float precision: alternating durations (23.976 fps on a 90 kHz clock) make the
         // shortest frame a little faster than the real rate.
@@ -242,17 +249,18 @@ public struct VideoInfo: Sendable {
         let ticks = Double(try await track.load(.naturalTimeScale))
         let ticksPerFrame = fps > 0 ? ticks / fps : 0
         let frameTimeRounding = ticks > 0 && abs(ticksPerFrame - ticksPerFrame.rounded()) > 1e-3 ? 1 / ticks : 0
-        guard duration.isFinite, duration > 0, rect.width > 0, rect.height > 0 else { throw LoopsmithError.invalidVideo }
         let frameTimes = try await Self.frameTimes(of: track, segments: track.load(.segments)).filter { $0 < duration - roundingSlack }
-        guard !frameTimes.isEmpty else { throw LoopsmithError.undecodableVideo }
-        let metadata = VideoInfo(url: url, duration: duration, width: Int(abs(rect.width).rounded()),
-                                 height: Int(abs(rect.height).rounded()), fps: fps, frameTimes: frameTimes)
+        guard let first = frameTimes.first, first >= 0 else { throw LoopsmithError.undecodableVideo }
+        try Task.checkCancellation()
         // naturalSize is scaled by the pixel aspect ratio and can differ by a pixel from the frames the
         // exporter actually decodes (anamorphic sources), so measure one decoded frame. Crop pixel fields and
         // "use crop size for output" then match the exported pixels exactly. A file whose metadata reads but
         // whose frames do not decode (an unsupported codec) is rejected here rather than at export.
         let generator = VideoInfo.frameGenerator(for: asset)
-        guard let frame = try? await generator.image(at: metadata.frameTime(metadata.firstFrameTime)).image else { throw LoopsmithError.undecodableVideo }
+        let probe = requestTime(first, first: first, before: duration)
+        let frame = try? await generator.image(at: probe).image
+        try Task.checkCancellation()
+        guard let frame else { throw LoopsmithError.undecodableVideo }
         return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
                          frameTimes: frameTimes, frameTimeRounding: frameTimeRounding)
     }

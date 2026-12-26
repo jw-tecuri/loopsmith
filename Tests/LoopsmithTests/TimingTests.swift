@@ -135,6 +135,25 @@ struct TimingTests {
         #expect(VideoInfo.commonInterval([0.032, 0.033, 0.034], tolerance: 0.001) == (0.032 + 0.033) / 2)
     }
 
+    @Test func extremeSeekRequestsClampBeforeIntegerConversion() {
+        let clip = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1, width: 40, height: 24,
+                             fps: 10, frameTimes: [0.2, 0.3])
+        let far = Double.greatestFiniteMagnitude
+        #expect(!clip.time(far).isValid)
+        #expect(clip.frameIndex(at: far) == clip.frameCount - 1)
+        #expect(clip.nearestFrameStart(-far) == clip.firstFrameTime)
+        #expect(clip.frameTime(-far) == clip.time(clip.firstFrameTime))
+        #expect(clip.frameTime(far, before: 0.5) == clip.frameTime(0.5, before: 0.5))
+        #expect(clip.frameTime(far, before: 0.5).seconds < 0.5)
+    }
+
+    @Test func unknownRateIgnoresDuplicateTimestamps() {
+        let clip = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1, width: 40, height: 24,
+                             fps: 0, frameTimes: [0, 0])
+        #expect(clip.frameRate == 30)
+        #expect(clip.frameCount == 30)
+    }
+
     @Test func playbackClockStaysInRangeAndRespectsHeldPictures() {
         let info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 0.3, width: 80, height: 48,
                              fps: 30, frameTimes: [0, 0.033, 0.067, 0.1, 0.167, 0.2, 0.233, 0.267], frameTimeRounding: 0.001)
