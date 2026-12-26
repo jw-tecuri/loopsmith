@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Optimized color palettes in Oklab
+
+Compared the native implementation with the D8 prototype using the dark gradient, color gradient, chart, moving fractal, localized motion and Orbit clips. The release-mode check used 320 × 180 at 12 fps, 24 frames per clip (48 for Orbit), Bayer 2, all five palette sizes and both custom GIF and reduced-color APNG. All 60 exports matched the prototype’s decoded RGB pixels and file sizes. The decoded frames were fully opaque, including after applying delta frames.
+
+A separate exhaustive check converted every 8-bit RGB triplet to floating-point Oklab and back without a byte change. All 16,777,216 triplets had distinct fixed-point Oklab coordinates. This checks exact matches. The nearest-color regression test separately compares the search tree with a full scan.
+
 ## Editor layout and floating preview
 
 On 2026-12-26, rendered the editor offscreen at 970 × 480 and 1120 × 790 with a 7680 × 4320 source size, the 41:59 crop preset and four-digit output dimensions. The two crop action buttons now stay square at both widths. The zoom button and output controls share the original 12-point trailing margin.

@@ -305,35 +305,58 @@ struct FormatTests {
         }
     }
 
-    @Test func optimizedPaletteWeightsBinsAndStopsAtFiveIterations() {
-        // The red centers start at 155 and 213. They still move after five
-        // iterations, so running until convergence would give 46 and 190.
-        let reds: [UInt8] = [40, 56, 144, 160, 168, 176, 184, 192, 200, 208, 216, 224]
-        let weights = [3, 2, 4, 7, 6, 7, 2, 8, 5, 6, 7, 8]
+    @Test func oklabConversionsPreserveSRGB() {
+        let red = oklab(0xff0000)
+        #expect(abs(red.x - 0.627955) < 0.000001)
+        #expect(abs(red.y - 0.224863) < 0.000001)
+        #expect(abs(red.z - 0.125846) < 0.000001)
+        for i in 0...255 {
+            let r = i, g = (i * 53) % 256, b = 255 - i
+            let point = oklab(r << 16 | g << 8 | b)
+            #expect(oklabToSRGB(point) == [UInt8(r), UInt8(g), UInt8(b)])
+            let fixed = fixedOklab(r, g, b)
+            for axis in 0..<3 {
+                #expect(abs(Double(fixed[axis]) / 65536 - point[axis]) < 0.001)
+            }
+        }
+    }
+
+    @Test func optimizedPaletteWeightsOklabSamplesAndStopsAtFiveIterations() throws {
+        // The seeds round to 91 and 182. A sixth step would give 35 and 156.
+        let reds: [UInt8] = [25, 29, 49, 67, 112, 114, 120, 122, 127, 132, 150, 158, 164, 165, 166, 176, 212, 250]
+        let weights = [10, 5, 6, 2, 8, 7, 6, 2, 6, 1, 10, 8, 3, 8, 9, 5, 8, 5]
         var histogram = PaletteHistogram()
         for (red, weight) in zip(reds, weights) {
             for _ in 0..<weight { histogram.add([red, 0, 0, 255]) }
         }
-        #expect(histogram.palette(colors: 2) == [90, 0, 0, 193, 0, 0])
+        #expect(try histogram.palette(colors: 2) == [54, 0, 0, 160, 0, 0])
     }
 
-    @Test func optimizedPaletteUsesActualBinMeansAndKeepsSparseColors() {
+    @Test func optimizedPalettePreservesEveryDistinctColorWhenTheyFit() throws {
         var histogram = PaletteHistogram()
         histogram.add([0, 1, 2, 255, 7, 2, 4, 255, 255, 255, 255, 255])
         for colors in ExportSettings.colorChoices {
-            #expect(histogram.palette(colors: colors) == [4, 2, 3, 255, 255, 255])
+            #expect(try histogram.palette(colors: colors) == [0, 1, 2, 7, 2, 4, 255, 255, 255])
         }
     }
 
-    @Test func adjacentBinsStayDistinctWhenBothFitInThePalette() {
-        var histogram = PaletteHistogram()
-        histogram.add([7, 0, 0, 255])
-        for _ in 0..<4 { histogram.add([7, 1, 1, 255]) }
-        histogram.add([8, 1, 1, 255])
-        // The first mean (7, 0.8, 0.8) is closer to the second bin's
-        // seed than its own truncated seed (7, 0, 0).
-        for colors in [2, 16] {
-            #expect(histogram.palette(colors: colors) == [7, 1, 1, 8, 1, 1])
+    @Test func optimizedMappingSkipsTransparencyAndBreaksTiesByIndex() {
+        let palette = IndexedPalette(optimizedRGB: [0, 0, 0, 255, 255, 255, 0, 0, 0], reservingTransparency: true)
+        let pixels: [UInt8] = [0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255]
+        #expect(palette.indices(pixels, width: 3, dither: .none) == [1, 2, 1])
+    }
+
+    @Test func optimizedLookupMatchesExhaustiveOklabSearch() {
+        let rgb = IndexedPalette.fixed(colors: 256, reservingTransparency: true).rgb
+        let matcher = OklabMatcher(rgb: rgb, firstOpaqueIndex: 1)
+        let points = stride(from: 0, to: rgb.count, by: 3).map {
+            fixedOklab(Int(rgb[$0]), Int(rgb[$0+1]), Int(rgb[$0+2]))
+        }
+        for i in 0..<512 {
+            let r = i % 256, g = (i * 53) % 256, b = i / 2
+            let query = fixedOklab(r, g, b)
+            let expected = (1..<points.count).min { query.squaredDistance(points[$0]) < query.squaredDistance(points[$1]) }
+            #expect(Int(matcher.nearest(r, g, b)) == expected)
         }
     }
 
@@ -343,7 +366,7 @@ struct FormatTests {
             rgba += [UInt8(40+x),UInt8(70+y*2),UInt8(100+x/2),255]
         } }
         var histogram = PaletteHistogram(); histogram.add(rgba)
-        let optimized = IndexedPalette(rgb: histogram.palette(colors: 64))
+        let optimized = try IndexedPalette(optimizedRGB: histogram.palette(colors: 64))
         let fixed = IndexedPalette.fixed(colors: 64)
         func error(_ palette: IndexedPalette) -> Int {
             let indices = palette.indices(rgba, width: 128, dither: .none)

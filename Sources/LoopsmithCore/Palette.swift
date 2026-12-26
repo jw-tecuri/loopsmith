@@ -14,93 +14,88 @@ private func rgbCell(_ r: Int, _ g: Int, _ b: Int) -> Int {
     (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
 }
 
-/// A bounded 5-bit RGB histogram sampled across the selected clip.
+/// Count exact sRGB colors in the bounded set of sampled pixels.
 struct PaletteHistogram {
-    private var count = [Int](repeating: 0, count: 32768)
-    private var red = [Int](repeating: 0, count: 32768)
-    private var green = [Int](repeating: 0, count: 32768)
-    private var blue = [Int](repeating: 0, count: 32768)
+    private var counts = [Int: Int]()
+
     mutating func add(_ rgba: [UInt8]) {
         for i in stride(from: 0, to: rgba.count, by: 4) {
-            let r = Int(rgba[i]), g = Int(rgba[i+1]), b = Int(rgba[i+2])
-            let key = rgbCell(r, g, b)
-            count[key] += 1; red[key] += r; green[key] += g; blue[key] += b
+            let key = Int(rgba[i]) << 16 | Int(rgba[i+1]) << 8 | Int(rgba[i+2])
+            counts[key, default: 0] += 1
         }
     }
-    func palette(colors: Int) -> [UInt8] {
+
+    func palette(colors: Int) throws -> [UInt8] {
+        try Task.checkCancellation()
+        // Stable key order resolves split ties and keeps floating-point sums reproducible.
+        let packed = counts.keys.sorted()
+        guard !packed.isEmpty else { return [0, 0, 0] }
+        if packed.count <= colors {
+            return packed.flatMap { [UInt8($0 >> 16), UInt8(($0 >> 8) & 255), UInt8($0 & 255)] }
+        }
+        let weights = packed.map { counts[$0]! }
+        let labs = packed.map(oklab)
+
         struct Box {
-            var keys: [Int]
-            var population: Int
-            var channel: Int
-            var range: Int
+            let keys: [Int]
+            let population: Int
+            let channel: Int
+            let priority: Double
         }
+
+        // Scan once per box without allocating a temporary array for each axis.
         func box(_ keys: [Int]) -> Box {
-            var ranges = [Int](repeating: 0, count: 3)
-            for c in 0..<3 {
-                let values = keys.map { ($0 >> ((2-c)*5)) & 31 }
-                ranges[c] = (values.max() ?? 0) - (values.min() ?? 0)
+            var low = labs[keys[0]], high = low
+            var population = 0
+            for key in keys {
+                let point = labs[key]
+                population += weights[key]
+                for axis in 0..<3 {
+                    low[axis] = min(low[axis], point[axis])
+                    high[axis] = max(high[axis], point[axis])
+                }
             }
-            let channel = (0..<3).max { ranges[$0] < ranges[$1] }!
-            return Box(keys: keys, population: keys.reduce(0) { $0 + count[$1] }, channel: channel, range: ranges[channel])
+            let spans = high - low
+            let channel = (0..<3).max { spans[$0] < spans[$1] }!
+            return Box(keys: keys, population: population, channel: channel,
+                       priority: spans[channel] * Double(population).squareRoot())
         }
-        let keys = count.indices.filter { count[$0] > 0 }
-        guard !keys.isEmpty else { return [0, 0, 0] }
-        // When each bin fits, its mean is already optimal. Reassigning bins
-        // to truncated seeds could merge neighbors and waste a palette entry.
-        if keys.count <= colors {
-            return keys.flatMap { bytes(channelSums($0) / Double(count[$0])) }
-        }
-        var boxes = [box(keys)]
+
+        var boxes = [box(Array(labs.indices))]
         while boxes.count < colors {
-            guard let index = boxes.indices.filter({ boxes[$0].keys.count > 1 }).max(by: {
-                Double(boxes[$0].range) * Double(boxes[$0].population).squareRoot() < Double(boxes[$1].range) * Double(boxes[$1].population).squareRoot()
-            }) else { break }
+            try Task.checkCancellation()
+            let candidates = boxes.indices.filter { boxes[$0].keys.count > 1 }
+            guard let index = candidates.max(by: { boxes[$0].priority < boxes[$1].priority }) else { break }
             let old = boxes.remove(at: index)
-            let shift = (2-old.channel)*5
             let sorted = old.keys.sorted { a, b in
-                let x = (a >> shift) & 31, y = (b >> shift) & 31
+                let x = labs[a][old.channel], y = labs[b][old.channel]
                 return x == y ? a < b : x < y
             }
             var sum = 0, split = 1
             for i in 0..<(sorted.count-1) {
-                sum += count[sorted[i]]; split = i+1
+                sum += weights[sorted[i]]; split = i+1
                 if sum >= old.population/2 { break }
             }
             boxes.append(box(Array(sorted[..<split])))
             boxes.append(box(Array(sorted[split...])))
         }
-        // Start from the same whole-byte colors as median cut.
-        let seeds = boxes.map { box in
-            let sum = box.keys.reduce(RGB.zero) { $0 + channelSums($1) }
-            return (sum / Double(box.population)).rounded(.down)
+        // Keep Oklab centroids unrounded until conversion.
+        var centers = boxes.map { box in
+            let sum = box.keys.reduce(SIMD3<Double>.zero) { $0 + labs[$1] * Double(weights[$1]) }
+            return sum / Double(box.population)
         }
-        return refinedPalette(seeds, keys: keys)
-    }
-
-    private typealias RGB = SIMD3<Double>
-
-    private func channelSums(_ key: Int) -> RGB {
-        RGB(Double(red[key]), Double(green[key]), Double(blue[key]))
-    }
-
-    private func bytes(_ color: RGB) -> [UInt8] {
-        [UInt8(color.x.rounded()), UInt8(color.y.rounded()), UInt8(color.z.rounded())]
-    }
-
-    /// Weighted K-means on occupied histogram bins, without decoding more frames.
-    private func refinedPalette(_ seeds: [RGB], keys: [Int]) -> [UInt8] {
-        var centers = seeds
-        var assignments = [Int](repeating: -1, count: keys.count)
+        // Up to five weighted K-means steps on the same samples.
+        var assignments = [Int](repeating: -1, count: labs.count)
         for _ in 0..<5 {
-            var sums = [RGB](repeating: .zero, count: centers.count)
-            var weights = [Int](repeating: 0, count: centers.count)
+            var sums = [SIMD3<Double>](repeating: .zero, count: centers.count)
+            var clusterWeights = [Int](repeating: 0, count: centers.count)
             var changed = false
-            for (i, key) in keys.enumerated() {
-                let total = channelSums(key)
-                let mean = total / Double(count[key])
+            for i in labs.indices {
+                if i % 4096 == 0 { try Task.checkCancellation() }
+                let point = labs[i]
                 var nearest = 0, best = Double.infinity
                 for j in centers.indices {
-                    let delta = centers[j] - mean
+                    let delta = centers[j] - point
                     let distance = (delta * delta).sum()
                     if distance < best { best = distance; nearest = j }
                 }
@@ -108,16 +103,16 @@ struct PaletteHistogram {
                     assignments[i] = nearest
                     changed = true
                 }
-                sums[nearest] += total
-                weights[nearest] += count[key]
+                sums[nearest] += point * Double(weights[i])
+                clusterWeights[nearest] += weights[i]
             }
             guard changed else { break }
             // Leave empty clusters at their previous colors.
-            for j in centers.indices where weights[j] > 0 {
-                centers[j] = sums[j] / Double(weights[j])
+            for j in centers.indices where clusterWeights[j] > 0 {
+                centers[j] = sums[j] / Double(clusterWeights[j])
             }
         }
-        return centers.flatMap(bytes)
+        return centers.flatMap(oklabToSRGB)
     }
 }
 
@@ -173,6 +168,7 @@ struct GrayscaleHistogram {
 /// Owned by one export, which maps its frames sequentially.
 final class IndexedPalette {
     let rgb: [UInt8]
+    private var matcher: OklabMatcher?
     private var lookup = [UInt8]()
     private let isGrayscale: Bool
     private let firstOpaqueIndex: Int
@@ -216,6 +212,11 @@ final class IndexedPalette {
         firstOpaqueIndex = reservingTransparency ? 1 : 0
         // Keep index zero out of the color search. A leading key also minimizes PNG tRNS.
         self.rgb = reservingTransparency ? [0, 0, 0] + rgb : rgb
+    }
+
+    convenience init(optimizedRGB: [UInt8], reservingTransparency: Bool = false) {
+        self.init(rgb: optimizedRGB, reservingTransparency: reservingTransparency)
+        matcher = OklabMatcher(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
     }
 
     private func prepareRGBLookup() {
@@ -317,7 +318,7 @@ final class IndexedPalette {
     }()
 
     func indices(_ rgba: [UInt8], width: Int, dither: DitherMethod) -> [UInt8] {
-        if lookup.isEmpty { prepareRGBLookup() }
+        if matcher == nil && lookup.isEmpty { prepareRGBLookup() }
         let offsets = Self.bayerOffsets[dither.rawValue]
         var result = [UInt8](repeating: 0, count: rgba.count / 4)
         for pixel in result.indices {
@@ -329,7 +330,7 @@ final class IndexedPalette {
             } else {
                 let g = min(255, max(0, Int(rgba[i+1]) + offset))
                 let b = min(255, max(0, Int(rgba[i+2]) + offset))
-                result[pixel] = nearestRGB(r, g, b)
+                result[pixel] = matcher?.nearest(r, g, b) ?? nearestRGB(r, g, b)
             }
         }
         return result

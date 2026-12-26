@@ -16,9 +16,10 @@ Loopsmith adds a [size limit to the animation muxer](Vendor/libwebp/animation-ou
 
 ## Algorithms
 
-The following references describe the algorithms used in [Palette.swift](Sources/LoopsmithCore/Palette.swift).
+The following references describe the algorithms used in [Palette.swift](Sources/LoopsmithCore/Palette.swift) and [Oklab.swift](Sources/LoopsmithCore/Oklab.swift).
 
 - Palette optimization starts with [Paul Heckbert’s median cut](https://publications.ri.cmu.edu/color-image-quantization-for-frame-buffer-display) and refines the colors with [Stuart Lloyd’s K-means iteration](https://doi.org/10.1109/TIT.1982.1056489).
+- Color conversion uses [Björn Ottosson’s Oklab color space](https://bottosson.github.io/posts/oklab/) and its published sRGB matrices.
 - Ordered dithering uses Bryce Bayer’s 8×8 threshold matrix (see [*Digital Halftoning*](https://github.com/cyotek/Dithering/blob/master/resources/DHALF.TXT)). The native Swift implementation follows the scale convention of [FFmpeg’s paletteuse filter](https://ffmpeg.org/ffmpeg-filters.html#paletteuse).
 
 ## Artwork and media

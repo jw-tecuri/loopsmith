@@ -145,8 +145,8 @@ public actor AnimationExporter {
                 } else {
                     var histogram = PaletteHistogram()
                     try await samplePalette { histogram.add($0) }
-                    let rgb = histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
-                    palette = IndexedPalette(rgb: rgb, reservingTransparency: reserve)
+                    let rgb = try histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
+                    palette = IndexedPalette(optimizedRGB: rgb, reservingTransparency: reserve)
                 }
             } else if settings.grayscale {
                 palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
