@@ -17,10 +17,15 @@ APP="$STAGE/Loopsmith.app"
 SOURCE="$PWD/dist/.build-source"
 SCRATCH="$PWD/.build/app-release"
 SOURCE_PREPARED=0
+INSTALLED=0
 cleanup() {
-  # A failed or interrupted handoff puts the previous app back before the staging folder is removed.
-  if [[ ! -e "$FINAL" && -e "$STAGE/previous.app" ]]; then mv "$STAGE/previous.app" "$FINAL"; fi
-  rm -rf "$STAGE"
+  local previous="$STAGE/previous.app"
+  if (( ! INSTALLED )) && [[ -e "$previous" ]]; then
+    if [[ -e "$FINAL" || -L "$FINAL" ]] || ! mv "$previous" "$FINAL"; then
+      printf 'Could not restore the previous app. It is preserved at %s\n' "$previous" >&2
+    fi
+  fi
+  if (( INSTALLED )) || [[ ! -e "$previous" ]]; then rm -rf "$STAGE"; fi
   if (( SOURCE_PREPARED )); then rm -rf "$SOURCE"; fi
 }
 trap cleanup EXIT
@@ -118,8 +123,13 @@ PLIST
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 # Both moves are renames within dist. Keep the previous app in staging until the new one is in place.
+if [[ -L "$FINAL" || ( -e "$FINAL" && ! -f "$FINAL/Contents/Info.plist" ) ]]; then
+  printf 'Refusing to replace an unexpected destination at %s\n' "$FINAL" >&2
+  exit 1
+fi
 if [[ -e "$FINAL" ]]; then mv "$FINAL" "$STAGE/previous.app"; fi
 # mv would move the app into an existing directory instead of replacing it.
-if [[ -e "$FINAL" ]]; then printf '%s reappeared during the handoff.\n' "$FINAL" >&2; exit 1; fi
+if [[ -e "$FINAL" || -L "$FINAL" ]]; then printf '%s reappeared during the handoff.\n' "$FINAL" >&2; exit 1; fi
 mv "$APP" "$FINAL"
+INSTALLED=1
 printf 'Built %s %s (build %s)\n' "$FINAL" "$VERSION" "$BUILD"

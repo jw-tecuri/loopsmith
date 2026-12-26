@@ -11,7 +11,11 @@ bash scripts/test.sh
 
 The build script emits a standalone ARM64 app in `dist`. Pass `--clean` to clear the app’s SwiftPM build cache before compiling. The cache is also cleared whenever the contents of the private build snapshot change. The app uses SwiftUI/AppKit, AVFoundation, Core Graphics, ImageIO, zlib, WebKit for local animation previews, and statically linked libwebp. There is no runtime Homebrew or FFmpeg dependency. See [Architecture](ARCHITECTURE.md) for the source layout.
 
-Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check crop geometry, and drive the editor model (imports, linked sizes, Set Start/End lookups) without a window; the test target imports the app target for that. The build script assembles and signs the bundle in a staging folder of its own and replaces `dist/Loopsmith.app` only after the new bundle verifies, putting the previous app back if the handoff fails or is interrupted; builds compile from a private snapshot of the build inputs, and a system-managed lock (`dist/.artifact.lock`) serializes cleaning, compiling, and packaging. `.github/workflows/test.yml` runs the tests and the build on `macos-latest`, recording the OS and toolchain versions (see [QA](QA.md) for results). The test script explicitly loads the bundled Swift Testing macro plug-in when present to accommodate Command Line Tools versions that omit automatic discovery.
+Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check crop geometry, and drive the editor model (imports, linked sizes, Set Start/End lookups) without a window; the test target imports the app target for that.
+
+The build script compiles a private snapshot of the inputs. A system-managed lock (`dist/.artifact.lock`) serializes cleaning, compiling and packaging. The script verifies the signed bundle before replacing `dist/Loopsmith.app`. If installation fails or is interrupted, the script restores the previous app. If another process occupies the destination or restoration fails, the script prints the location of the saved `previous.app`. Inspect the destination before moving the saved bundle back.
+
+`.github/workflows/test.yml` runs the tests and the build on `macos-latest`, recording the OS and toolchain versions (see [QA](QA.md) for results). The test script explicitly loads the bundled Swift Testing macro plug-in when present to accommodate Command Line Tools versions that omit automatic discovery.
 
 ## Releases
 
