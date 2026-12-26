@@ -30,9 +30,15 @@ Compared the native implementation with the D8 prototype using the dark gradient
 
 A separate exhaustive check converted every 8-bit RGB triplet to floating-point Oklab and back without a byte change. All 16,777,216 triplets had distinct fixed-point Oklab coordinates. This checks exact matches. The nearest-color regression test separately compares the search tree with a full scan.
 
+## Crop action spacing
+
+The earlier offscreen layout check used a different SDK version from the app build. Native button widths changed with the SDK, so the fixed 26-point column looked correct in that check even though the buttons extended past its edges in the app.
+
+Repeated the offscreen check using the packaged app’s SDK and deployment target. At 970 × 480 and 1120 × 790, with both Free and 41:59 crops, the visible gaps on either side of Reset Crop and Use Crop Size for Output matched the gap from the divider to Crop. Each measured 10 pixels at 2× scale (5 points).
+
 ## Editor layout and floating preview
 
-On 2026-12-26, rendered the editor offscreen at 970 × 480 and 1120 × 790 with a 7680 × 4320 source size, the 41:59 crop preset and four-digit output dimensions. The two crop action buttons now stay square at both widths. The zoom button and output controls share the original 12-point trailing margin.
+On 2026-12-26, rendered the editor offscreen at 970 × 480 and 1120 × 790 with a 7680 × 4320 source size, the 41:59 crop preset and four-digit output dimensions. The zoom button and output controls share the original 12-point trailing margin.
 
 A temporary test build opened the sample sunset GIF. The preview stayed above the active editor, disappeared when Finder became active and returned with its frame unchanged. Closing it with ⌘W kept it closed across another app switch. After reopening it, Return invoked Done and closed it.
 

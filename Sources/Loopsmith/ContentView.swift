@@ -41,6 +41,7 @@ struct ContentView: View {
                         playbackControls.controlSize(.small).frame(maxWidth: .infinity)
                         Divider()
                         cropControls
+                        cropActions
                         Divider()
                         sizeControls
                     }
@@ -216,13 +217,14 @@ struct ContentView: View {
         }
     }
 
-    // Both two-row groups fit inside the height of the playback controls.
+    // Keep the crop fields, actions and output controls aligned across both rows.
     private static let controlRowHeight: CGFloat = 26
+    private static let controlRowSpacing: CGFloat = 6
     private static let buttonLabelHeight: CGFloat = 18
 
     private var cropControls: some View {
         let menuWidth: CGFloat = 84
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Self.controlRowSpacing) {
             HStack(spacing: 6) {
                 Toggle(isOn: $model.cropping) {
                     Text("Crop").frame(maxWidth: .infinity, minHeight: Self.buttonLabelHeight)
@@ -231,16 +233,6 @@ struct ContentView: View {
                     .buttonHelp(model.cropping ? "Show the cropped preview" : "Edit the crop rectangle")
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
-                Button { model.confirmingCropReset = true } label: {
-                    Image(systemName: "arrow.counterclockwise").frame(height: Self.buttonLabelHeight)
-                }.frame(width: Self.controlRowHeight)
-                    .accessibilityLabel("Reset crop").buttonHelp("Reset crop")
-                    .alert("Reset crop?", isPresented: $model.confirmingCropReset) {
-                        Button("Cancel", role: .cancel) { }
-                        Button("Reset Crop", role: .destructive) { model.resetCrop() }
-                    } message: {
-                        Text("Restore the crop to the full video frame?")
-                    }
             }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {
                 Menu {
@@ -262,13 +254,31 @@ struct ContentView: View {
                     .buttonHelp("Choose crop proportions, lock the current proportions, or choose Free to resize freely")
                 cropField("W", field: .width)
                 cropField("H", field: .height)
-                Button { model.useCropSizeForOutput() } label: {
-                    Image(systemName: "arrow.right").frame(height: Self.buttonLabelHeight)
-                }.frame(width: Self.controlRowHeight)
-                    .accessibilityLabel("Use crop size for output").buttonHelp("Set output dimensions to the crop’s pixel size (up to \(ExportSettings.maximumDimension) pixels per side)")
             }.frame(height: Self.controlRowHeight)
         }.textFieldStyle(.roundedBorder)
     }
+
+    private var cropActions: some View {
+        // Match icon widths and let the native button padding determine the column width.
+        let iconWidth: CGFloat = 15
+        return VStack(spacing: Self.controlRowSpacing) {
+            Button { model.confirmingCropReset = true } label: {
+                Image(systemName: "arrow.counterclockwise").frame(width: iconWidth, height: Self.buttonLabelHeight)
+            }.frame(height: Self.controlRowHeight)
+                .accessibilityLabel("Reset crop").buttonHelp("Reset crop")
+                .alert("Reset crop?", isPresented: $model.confirmingCropReset) {
+                    Button("Cancel", role: .cancel) { }
+                    Button("Reset Crop", role: .destructive) { model.resetCrop() }
+                } message: {
+                    Text("Restore the crop to the full video frame?")
+                }
+            Button { model.useCropSizeForOutput() } label: {
+                Image(systemName: "arrow.right").frame(width: iconWidth, height: Self.buttonLabelHeight)
+            }.frame(height: Self.controlRowHeight)
+                .accessibilityLabel("Use crop size for output").buttonHelp("Set output dimensions to the crop’s pixel size (up to \(ExportSettings.maximumDimension) pixels per side)")
+        }
+    }
+
     private func cropAspectItem(_ preset: CropAspectPreset) -> some View {
         Toggle(preset.menuLabel, isOn: Binding(
             get: { preset == model.cropAspectPreset },
@@ -294,7 +304,7 @@ struct ContentView: View {
     // moves; the crop and output setters ignore that so focusing never counts as an edit.
     private var sizeControls: some View {
         let labelWidth: CGFloat = 42
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Self.controlRowSpacing) {
             HStack(spacing: 6) {
                 Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: labelWidth, alignment: .trailing)
                 HStack(spacing: 6) {
