@@ -1,8 +1,28 @@
 # Export image scaling
 
-**Decision on 2026-12-22 — keep Core Graphics for now.** The checks found no crop or export correctness defect. The strongest reason to revisit scaling is residual striping when reducing 1080p to 720p. Start there with moving fine detail before considering a replacement.
+## Current export path
 
-Baseline `47d635c`, Apple Silicon, macOS 27.3 (26C62). [FrameProcessor.render](../Sources/LoopsmithCore/Video.swift) crops to rounded source-pixel edges, draws into an opaque 8-bit sRGB bitmap using Core Graphics `.high` interpolation, then optionally converts to grayscale. [AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) uses this path for GIF, APNG, WebP and the smaller samples used to build optimized palettes. Live playback uses [AVPlayerLayer](../Sources/Loopsmith/PlayerSurface.swift). Judge exported pixels from decoded files to avoid display scaling.
+[FrameRenderer](../Sources/LoopsmithCore/FrameRenderer.swift) uses standard vImage resampling on opaque resized frames. It converts the source crop to encoded sRGB with `vImageBuffer_InitWithCGImage` and `kvImageNoAllocate`, then scales all four channels with `vImageScale_ARGB8888`. The output is opaque RGBA. Grayscale uses linear-light luminance after scaling. Each export reuses one conversion buffer up to 64 MiB while decoding can proceed in parallel. Core Graphics handles 1:1, alpha, larger crops and conversion or scaling failures.
+
+[AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) samples optimized palettes from the rendered output when it can keep every source frame (2–60 frames, at most 64 MiB of rendered RGBA). Smaller samples use Core Graphics high-quality interpolation. Outside these limits the exporter takes small samples directly from the source crop, avoiding a second full render. These limits are independent of the decoder’s batch budget.
+
+## Comparison with 0.9.1
+
+On an Apple M2 with macOS 27.3.1 and Swift 6.4.4, three export paths were compared in the same optimized build. The baseline was Core Graphics at revision `6d863a1`. Both prototypes combined standard vImage scaling with output-based palette sampling. One drew a full source bitmap using Core Graphics first. The other converted directly with vImage. The two prototypes produced byte-identical files across 532 settings on eight repository clips and six [scaling patterns](QA.md#scaling-clips), and the direct path reduced median peak process memory by 36.8% relative to the intermediate bitmap approach.
+
+The table shows paired median changes from the baseline for the eight repository MP4s, using the first eight samples at 12 fps and the median of three export times per setting. Peak RSS is the high-water mark over those three runs. GIF and indexed APNG used optimized palettes of 16, 32, 64, 128 and 256 slots, Bayer 3 and a 320-pixel long edge. APNG used compression level 6. Full-color reductions use the smaller targets among 320, 480, 640, 960, 1280, 1440 and 1920 pixels on the long edge at 16:9 or its portrait equivalent.
+
+| Output | Cases | Export time | Peak RSS | File size |
+| --- | ---: | ---: | ---: | ---: |
+| Custom GIF | 40 | −26.1% | −1.0% | +2.1% |
+| Indexed APNG | 40 | −22.1% | −1.2% | +2.9% |
+| Full-color APNG reductions | 18 | −7.3% | −25.2% | +7.8% |
+
+These short-loop results vary by clip, scale and machine. A 1920 × 1080 moving stripe test reduced to 1280 × 720 showed a reduction in first-frame residual contrast from about 13 to 1.5 levels. Sharper edges can also increase halos and file size. Check the portrait clip at 64 colors for a case where palette changes reduced structural similarity. For longer selections, exercise both cache limits and the separate sampling pass.
+
+## Original Core Graphics investigation, 2026-12-22
+
+The original measurements used `47d635c` on Apple Silicon with macOS 27.3 (26C62). The original `FrameProcessor.render` cropped to rounded source-pixel edges, drew into an opaque 8-bit sRGB bitmap using Core Graphics `.high` interpolation, then optionally converted to grayscale. [AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) used this path for GIF, APNG, WebP and the smaller samples used to build optimized palettes. Live playback uses [AVPlayerLayer](../Sources/Loopsmith/PlayerSurface.swift). Judge exported pixels from decoded files to avoid display scaling.
 
 Apple describes [interpolation quality](https://developer.apple.com/documentation/coregraphics/cgcontext/interpolationquality) as a hint. The following measurements characterize this Mac and OS. The exact filter and its behavior on other systems remain unknown.
 
@@ -33,12 +53,3 @@ For source width W, output width w and zero-based output column i, compare the [
 During reduction, the observed phase of paired sine and cosine waves with a 32-pixel period tracked endpoint alignment to within 0.1 source pixels. At 640 × 360, aligning endpoints reduced the Lanczos2 difference from Core Graphics on a mixed-frequency row from 8.97 to 0.46 RMS levels. This suggests Lanczos2-like behavior for substantial reductions. Enlargement behaved differently.
 
 To repeat the reference calculations, widen each kernel by `max(1, W / w)`, normalize the weights over available source pixels and round each output to an integer. The CSV period columns give RMS contrast relative to a sinusoid of amplitude 100 centered on 127.5. Interpret contrast relative to the output resolution because frequencies above its Nyquist limit can alias. The final column measures similarity to Core Graphics on the deterministic row `40 + ((7307x + 31x² + floor(x / 3)) mod 176)`. It does not measure image quality.
-
-## Next experiment
-
-1. Compare three independent prototypes against the current renderer. Use pixel-center Lanczos2, pixel-center Lanczos3, then the same Lanczos3 in linear light with sRGB decoding before filtering and encoding afterward. Hold edge handling and alignment constant across prototypes.
-2. Repeat the crop, stripe and step checks above. Add moving fractals, scrolling small text, gradients and fine bright lines on dark backgrounds. Include 720p, 540p and 360p reductions from 1080p, a 1:1 control and a separate enlargement case.
-3. Inspect full-color APNG first to isolate scaling. Then measure custom GIF, reduced-color APNG and WebP with identical settings per variant. For optimized palettes, separate changes in palette sampling from changes in final rendering. Check grayscale as well.
-4. Compare edge detail, halos, brightness, frame-to-frame flicker and loop seams alongside output bytes and median end-to-end release export time over at least three runs. With linear light, measure stripe variation around its own mean and report brightness separately. A balanced black/white average in linear light encodes near 188 in sRGB, so the 127.5 reference above would penalize the intended brightness change.
-
-Keep the current path unless a representative animation comparison shows a visible improvement worth the export cost and added maintenance.

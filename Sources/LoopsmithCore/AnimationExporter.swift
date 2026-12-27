@@ -186,10 +186,8 @@ public actor AnimationExporter {
                 try await consume(index, frame)
             }
         }
-        func render(_ frame: CGImage) throws -> CGImage {
-            try FrameProcessor.render(frame, crop: settings.crop, width: settings.width,
-                                      height: settings.height, grayscale: settings.grayscale)
-        }
+        let renderer = try FrameRenderer(crop: settings.crop, width: settings.width, height: settings.height,
+                                         grayscale: settings.grayscale)
         var renderedFrames = [[UInt8]]()
         var palette: IndexedPalette?
         var paletteProgress = 0.0
@@ -199,19 +197,18 @@ public actor AnimationExporter {
                 paletteProgress = 0.2
                 let samples = min(Self.paletteSampleLimit, settings.sourceFrameCount)
                 let reuseFrames = Self.canReusePaletteFrames(settings)
-                let scale = min(1, 160.0 / Double(max(settings.width, settings.height)))
-                let width = max(1, Int(Double(settings.width) * scale))
-                let height = max(1, Int(Double(settings.height) * scale))
+                // Cached clips will encode from the stored bytes. The other path has no source buffer yet.
+                defer { renderer.releaseSource() }
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
                 try await processFrames(indices) { sample, frame in
                     try autoreleasepool {
-                        let small = try FrameProcessor.render(frame, crop: settings.crop, width: width,
-                                                              height: height, grayscale: settings.grayscale)
-                        let pixels = try rgbaBytes(small)
-                        add(pixels)
                         if reuseFrames {
-                            let fullSize = width == settings.width && height == settings.height
-                            renderedFrames.append(fullSize ? pixels : try rgbaBytes(render(frame)))
+                            let pixels = try renderer.pixels(frame)
+                            renderedFrames.append(pixels)
+                            add(try renderer.paletteSample(pixels))
+                        } else {
+                            // Avoid a full output render during the separate sampling pass.
+                            add(try renderer.paletteSample(frame))
                         }
                     }
                     await progress(paletteProgress * Double(sample + 1) / Double(samples))
@@ -272,14 +269,13 @@ public actor AnimationExporter {
             try autoreleasepool {
                 let bytes: [UInt8]
                 if let frame {
-                    let rendered = try render(frame)
+                    bytes = try renderer.pixels(frame)
                     if let automaticGIF {
-                        CGImageDestinationAddImage(automaticGIF, rendered, [kCGImagePropertyGIFDictionary: [
+                        CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [
                             kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
                         ]] as CFDictionary)
                         return
                     }
-                    bytes = try rgbaBytes(rendered)
                 } else {
                     bytes = renderedFrames[sourceIndex]
                 }

@@ -9,7 +9,7 @@ bash scripts/build-app.sh
 bash scripts/test.sh
 ```
 
-The build script emits a standalone ARM64 app in `dist`. Pass `--clean` to clear the app’s SwiftPM build cache before compiling. The cache is also cleared whenever the contents of the private build snapshot change. The app uses SwiftUI/AppKit, AVFoundation, Core Graphics, ImageIO, zlib, WebKit for local animation previews, and statically linked libwebp. There is no runtime Homebrew or FFmpeg dependency. See [Architecture](ARCHITECTURE.md) for the source layout.
+The build script emits a standalone ARM64 app in `dist`. Pass `--clean` to clear the app’s SwiftPM build cache before compiling. The cache is also cleared whenever the contents of the private build snapshot change. The app uses SwiftUI/AppKit, AVFoundation, Accelerate (vImage), Core Graphics, ImageIO, zlib, WebKit for local animation previews, and statically linked libwebp. There is no runtime Homebrew or FFmpeg dependency. See [Architecture](ARCHITECTURE.md) for the source layout.
 
 Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check crop geometry, and drive the editor model (imports, linked sizes, Set Start/End lookups) without a window; the test target imports the app target for that.
 

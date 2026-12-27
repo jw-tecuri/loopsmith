@@ -312,28 +312,3 @@ public struct VideoInfo: Sendable {
         return times.filter(\.isFinite).sorted()
     }
 }
-
-public enum FrameProcessor {
-    public static func render(_ image: CGImage, crop: Crop, width: Int, height: Int, grayscale: Bool = false) throws -> CGImage {
-        guard crop.isValid, width > 0, height > 0 else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
-        let rect = crop.pixelRect(width: image.width, height: image.height)
-        guard !rect.isEmpty, let cropped = image.cropping(to: rect),
-              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { throw LoopsmithError.imageProcessing }
-        ctx.interpolationQuality = .high
-        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
-        if grayscale {
-            guard let data = ctx.data else { throw LoopsmithError.imageProcessing }
-            for y in 0..<height {
-                let row = data.advanced(by: y * ctx.bytesPerRow).assumingMemoryBound(to: UInt8.self)
-                for i in stride(from: 0, to: width * 4, by: 4) {
-                    let gray = SRGB.gray(row[i], row[i+1], row[i+2])
-                    row[i] = gray; row[i+1] = gray; row[i+2] = gray
-                }
-            }
-        }
-        guard let result = ctx.makeImage() else { throw LoopsmithError.imageProcessing }
-        return result
-    }
-}

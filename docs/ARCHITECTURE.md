@@ -11,9 +11,9 @@ Loopsmith is a Swift Package with a macOS application target, a media library an
 
 ## From a selection to a file
 
-[AnimationExporter.swift](../Sources/LoopsmithCore/AnimationExporter.swift) requests decoded pictures in bounded batches. It crops and scales each output frame, then converts it to grayscale if requested.
+[AnimationExporter.swift](../Sources/LoopsmithCore/AnimationExporter.swift) requests decoded pictures in bounded batches. Its serial consumer uses one [FrameRenderer](../Sources/LoopsmithCore/FrameRenderer.swift) per export. For opaque resized frames, vImage converts the rounded source crop to 8-bit sRGB in a reusable buffer, then scales directly into the encoder’s RGBA array. Grayscale conversion follows scaling. Core Graphics handles native-size crops, input with alpha, failed vImage conversions and source crops over the separate 64 MiB conversion limit. See [scaling measurements](IMAGE_SCALING.md).
 
-For optimized palettes, the exporter samples up to 60 source frames before encoding. If the selection has 2–60 source frames and their rendered RGBA buffers fit within 64 MiB, the encoder reuses them by source index, including on reverse and palindrome passes.
+For optimized palettes, the exporter samples up to 60 source frames before encoding. If the selection has 2–60 source frames and their rendered RGBA buffers fit within 64 MiB, the exporter builds the palette from those rendered pixels and reuses them by source index, including on reverse and palindrome passes. It releases the conversion buffer after that pass. Otherwise it samples the source crop directly. Both paths use Core Graphics for any remaining reduction to a 160-pixel maximum side.
 
 During palette sampling and output encoding, a child task can decode one batch ahead. The first picture and both batches share a 96 MiB source pixel target. If two batches cannot fit, decoding runs serially. The first picture and one more are always allowed, even if they exceed the target. If a batch is incomplete, the exporter retries from its first sample with individual requests. Cancellation or an encoding error stops the child before cleanup.
 

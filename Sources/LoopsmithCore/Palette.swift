@@ -1,5 +1,4 @@
 import Foundation
-import CoreGraphics
 
 /// Raw values increase with dithering strength. Bayer scale zero is the strongest setting.
 public enum DitherMethod: Int, CaseIterable, Sendable {
@@ -408,15 +407,4 @@ func mapPaletteRows(_ rgba: [UInt8], width: Int, offsets: [Int]?, rows: Range<In
             output[row + x] = index(r, g, b)
         }
     }
-}
-
-func rgbaBytes(_ image: CGImage) throws -> [UInt8] {
-    var bytes = [UInt8](repeating: 0, count: image.width*image.height*4)
-    try bytes.withUnsafeMutableBytes { buffer in
-        guard let ctx = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
-                                  bytesPerRow: image.width*4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { throw LoopsmithError.imageProcessing }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    }
-    return bytes
 }
