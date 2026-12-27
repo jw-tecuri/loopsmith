@@ -85,6 +85,21 @@ The original Ordered 3 and Bayer studies used a ProRes 4444 version of Orbit. Th
 
 Export from the start without cropping at 320 × 180 and 12 fps. Use four seconds for Orbit (48 frames) and two seconds for each other clip (24 frames). The original `chart.mp4` is byte-identical to the tracked `landscape.mp4`. For custom GIF and reduced-color APNG (compression level 6), use optimized color palettes with 16, 32, 64, 128 and 256 slots, including the reserved transparent entry.
 
+## Scaling clips
+
+These silent H.264 inputs are 1920 × 1080 at 12 fps, with eight frames each. Export the entire clip at 12 fps to full-color APNG first. Compare 1280 × 720, 960 × 540 and 640 × 360 at native pixel size. Check both motion and paused frames. See [export scaling](IMAGE_SCALING.md) for the renderer and benchmark settings.
+
+| Input | What to inspect |
+| --- | --- |
+| [stripes.mp4](../test-media/stripes.mp4) | Horizontal and vertical variation at periods of 2, 3, 4, 5, 6 and 8 source pixels. Look for residual stripes in the leftmost band at 720p. |
+| [sweep.mp4](../test-media/sweep.mp4) | Frequency sweep, zone plate and checkerboard. Watch for moving moiré patterns. |
+| [text.mp4](../test-media/text.mp4) | Scrolling type on light and dark backgrounds. Check readability, halos and shimmer. |
+| [lines.mp4](../test-media/lines.mp4) | Thin bright lines and rings. Check brightness, broken strokes and flicker. |
+| [shapes.mp4](../test-media/shapes.mp4) | Rotating polygons. Check diagonal edges and fine outlines. |
+| [gradient.mp4](../test-media/gradient.mp4) | Moving gray and black-to-white steps plus a ramp. Check edge overshoot and banding. |
+
+The original scaling benchmark used ProRes 4444. These compact MP4s were encoded from the same generated frames. Compression and 4:2:0 chroma sampling change some pixel values, especially on thin colored edges. Use the same input files on both sides of any comparison.
+
 ## Manual checks
 
 Use the release app (`bash scripts/build-app.sh`, then `dist/Loopsmith.app`) and the clips in `test-media/`. To regenerate the three playback clips below on macOS, run `bash scripts/generate-test-clips.sh` with the Swift toolchain and a current FFmpeg with libx264. The script overlays its own counters; no FFmpeg `drawtext` support is needed.
