@@ -55,10 +55,12 @@ struct FrameRendererTests {
         let gray = try FrameRenderer(crop: Crop(), width: 256, height: 16, grayscale: true)
         let color = try rgb.pixels(source)
         let pixels = try gray.pixels(source)
-        let expected = stride(from: 0, to: color.count, by: 4).map { SRGB.gray(color[$0], color[$0+1], color[$0+2]) }
-        #expect(stride(from: 0, to: pixels.count, by: 4).allSatisfy {
-            pixels[$0] == expected[$0/4] && pixels[$0+1] == pixels[$0] && pixels[$0+2] == pixels[$0]
-        })
+        var expected = [UInt8]()
+        for i in stride(from: 0, to: color.count, by: 4) {
+            let shade = SRGB.gray(color[i], color[i+1], color[i+2])
+            expected.append(contentsOf: [shade, shade, shade, 255])
+        }
+        #expect(pixels == expected)
         let small = try gray.paletteSample(pixels)
         #expect(small.count == 160 * 10 * 4)
         let fromSource = try gray.paletteSample(source)
