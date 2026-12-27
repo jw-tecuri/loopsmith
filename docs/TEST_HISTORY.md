@@ -2,6 +2,14 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Bounded export concurrency and palette reuse
+
+Compared the optimized exporter at `caf0a1d` with `9e02507` on an Apple M2. All 349 output hashes matched. The first 308 cases used the first eight samples at 12 fps from all 14 repository MP4s, scaled to 320 and 640 pixels on the long edge. Each size covered RGB APNG and optimized GIF and indexed APNG at 16, 32, 64, 128 and 256 slots, with Bayer 3 and PNG compression level 6.
+
+The remaining 41 cases used the same frame rate. Landscape and Lead-in at 320 pixels and Portrait at 640 used 72 samples and all 11 settings. Fractal at 320 pixels and Comic at 640 used 24 and 48 samples respectively, with RGB APNG and both 256-slot formats. Two 72-sample Landscape GIFs at 640 pixels tested reverse and palindrome playback at 256 slots.
+
+Eleven additional Landscape comparisons matched byte for byte. They covered optimized and fixed grayscale palettes, direct grayscale APNG, single frames, a 72-frame 960-pixel GIF above the rendered cache budget, 2880-pixel GIF and indexed APNG above the mapping and compression budgets, and 1920-pixel RGB APNG above the compression budget.
+
 ## Direct scaling and output-based palette sampling
 
 Compared the optimized exporter at `994c603` against saved [direct vImage prototype](IMAGE_SCALING.md) files. All 532 short exports matched byte for byte. The input set comprised the eight MP4s from `6d863a1` and the six original ProRes scaling patterns. Each used eight samples at 12 fps. Full-color APNG, 256-color indexed APNG and 256-color custom GIF covered seven long-edge sizes (320, 480, 640, 960, 1280, 1440 and 1920) and an off-center crop scaled to 341 × 215. The 320-pixel tests also covered smaller palettes, fixed and optimized 64-shade grayscale, and lossy and lossless WebP.
