@@ -188,6 +188,25 @@ struct ExportTests {
         #expect(data.range(of: Data("ANIMEXTS1.0".utf8)) == nil)
     }
 
+    @Test func paletteFrameReuseRequiresCompleteSamplingWithinBudget() {
+        var settings = ExportSettings(start: 0, end: 2, fps: 30, width: 640, height: 360, crop: Crop())
+        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        settings.loopType = .palindrome
+        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        settings.end = 2.1
+        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+
+        // Sixteen 1024 × 1024 RGBA frames fill exactly 64 MiB.
+        settings = ExportSettings(start: 0, end: 1, fps: 16, width: 1024, height: 1024,
+                                  crop: Crop(), format: .apng, reduceAPNGColors: true)
+        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        settings.height += 1
+        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+        settings.height -= 1
+        settings.reduceAPNGColors = false
+        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+    }
+
     @Test func sourceBatchReservesTheFirstPictureAndAccountsForRowStride() {
         #expect(AnimationExporter.batchSize(bytesPerRow: 960 * 4, height: 540) == 12)
         #expect(AnimationExporter.batchSize(bytesPerRow: 1920 * 4, height: 1080) == 11)
@@ -196,7 +215,7 @@ struct ExportTests {
         #expect(AnimationExporter.batchSize(bytesPerRow: 7680 * 4, height: 4320) == 1)
     }
 
-    @Test(arguments: [(OutputFormat.gif, 0.05), (.gif, 0.5), (.apng, 0.90)])
+    @Test(arguments: [(OutputFormat.gif, 0.05), (.gif, 0.5), (.apng, 0.05), (.apng, 0.90)])
     func testCancellationPreservesExistingFile(format: OutputFormat, cancelAt: Double) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -205,7 +224,7 @@ struct ExportTests {
         let original = Data("keep me".utf8)
         try original.write(to: output)
         let task = Task {
-            try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 1, fps: 10,
+            try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 2, fps: 10,
                 width: 40, height: 24, crop: Crop(), format: format), to: output) { progress in
                     if progress >= cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
                 }

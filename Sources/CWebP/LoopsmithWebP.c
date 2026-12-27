@@ -27,6 +27,7 @@ LoopsmithWebP *LoopsmithWebPCreate(int width, int height, int loop_count, int lo
     if (!WebPAnimEncoderOptionsInit(&options) || !WebPConfigInit(&p->config)) { free(p); return NULL; }
     options.anim_params.loop_count = loop_count;
     p->config.lossless = lossless;
+    p->config.thread_level = !lossless;
     p->config.quality = quality;
     p->config.method = method;
     options.minimize_size = minimize_size;

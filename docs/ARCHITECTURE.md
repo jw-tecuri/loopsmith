@@ -11,12 +11,16 @@ Loopsmith is a Swift Package with a macOS application target, a media library an
 
 ## From a selection to a file
 
-[AnimationExporter.swift](../Sources/LoopsmithCore/AnimationExporter.swift) requests decoded pictures in bounded batches. It crops and scales each output frame, then converts it to grayscale if requested. An optional palette pass samples the selected clip first.
+[AnimationExporter.swift](../Sources/LoopsmithCore/AnimationExporter.swift) requests decoded pictures in bounded batches. It crops and scales each output frame, then converts it to grayscale if requested.
+
+For optimized palettes, the exporter samples up to 60 source frames before encoding. If the selection has 2–60 source frames and their rendered RGBA buffers fit within 64 MiB, the encoder reuses them by source index, including on reverse and palindrome passes.
+
+When encoding needs more decoded pictures, a child task can decode one batch ahead. The first picture and both batches share a 96 MiB source pixel budget. If a batch is incomplete, the exporter retries from its first sample with individual requests. Cancellation or an encoding error stops the child before cleanup.
 
 - **Custom GIF and indexed APNG** share [palette construction and dithering](../Sources/LoopsmithCore/Palette.swift). The Bayer slider controls the strength of a fixed 8×8 pattern applied before nearest-color lookup.
 - **GIF** uses [GIFWriter](../Sources/LoopsmithCore/GIFWriter.swift) for custom encoding. Automatic GIF uses ImageIO and [validates the resulting stream](../Sources/LoopsmithCore/GIFValidation.swift).
 - **APNG** uses [APNGWriter](../Sources/LoopsmithCore/APNGWriter.swift) and [PNGDelta](../Sources/LoopsmithCore/PNGDelta.swift) for row filtering, changed rectangles and transparent differences.
-- **WebP** uses the [C wrapper](../Sources/CWebP/LoopsmithWebP.c) and [vendored libraries](../Vendor/libwebp/README.md).
+- **WebP** uses the [C wrapper](../Sources/CWebP/LoopsmithWebP.c) and [vendored libraries](../Vendor/libwebp/README.md). Lossy exports enable libwebp’s internal threading.
 
 Optimized color palettes use [Oklab](../Sources/LoopsmithCore/Oklab.swift). K-means uses floating-point coordinates and starts each search at the sample’s previous center. When there are more than eight distinct samples per center, the triangle inequality lets the search skip distant centers. Smaller histograms use a full scan to avoid sorting neighbors.
 
