@@ -379,6 +379,33 @@ struct FormatTests {
         #expect(palette.indices(pixels, width: 3, dither: .none) == [1, 2, 1])
     }
 
+    @Test func optimizedMappingKeepsCanvasCoordinatesAcrossUnevenBands() {
+        // Each cell of the 8×8 tile selects a distinct, exact gray match.
+        let rgb = (0..<64).flatMap { Array(repeating: UInt8($0), count: 3) }
+        let matcher = OklabMatcher(rgb: rgb, firstOpaqueIndex: 0)
+        let offsets = Array(0..<64)
+        let width = 13
+        for height in [0, 1, 3, 19] {
+            let rgba = [UInt8](repeating: 0, count: width * height * 4)
+            let expected = (0..<height).flatMap { y in
+                (0..<width).map { x in UInt8((y % 8) * 8 + x % 8) }
+            }
+            #expect(matcher.indices(rgba, width: width, offsets: offsets) == expected)
+        }
+    }
+
+    @Test func optimizedMappingChecksFullKeysWhenReusingBandCaches() {
+        // Both RGB keys hash to slot zero of the 16-bit lookup table.
+        let black: [UInt8] = [0, 0, 0]
+        let blue: [UInt8] = [5, 144, 245]
+        let matcher = OklabMatcher(rgb: black + blue, firstOpaqueIndex: 0)
+        for (index, color) in [black, blue, black].enumerated() {
+            let rgba = Array(repeating: color + [255], count: 13).flatMap { $0 }
+            let expected = Array(repeating: UInt8(index % 2), count: 13)
+            #expect(matcher.indices(rgba, width: 1, offsets: nil) == expected)
+        }
+    }
+
     @Test func optimizedLookupMatchesExhaustiveOklabSearch() {
         let rgb = IndexedPalette.fixed(colors: 256, reservingTransparency: true).rgb
         let palette = IndexedPalette(optimizedRGB: Array(rgb.dropFirst(3)), reservingTransparency: true)

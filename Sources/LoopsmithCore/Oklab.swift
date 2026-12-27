@@ -71,12 +71,53 @@ func fixedOklab(_ r: Int, _ g: Int, _ b: Int) -> FixedOklab {
     return FixedOklab(l: dot(3, u, v, w), a: dot(4, u, v, w), b: dot(5, u, v, w))
 }
 
-// Balanced median tree. A split plane bounds the distance to the far branch.
 final class OklabMatcher {
+    private static let maxBands = 4
+    private static let slotsPerBand = Int(UInt16.max) + 1
+    private let tree: OklabTree
+    private var memo = [Int](repeating: -1, count: maxBands * slotsPerBand)
+
+    init(rgb: [UInt8], firstOpaqueIndex: Int) {
+        tree = OklabTree(rgb: rgb, firstOpaqueIndex: firstOpaqueIndex)
+    }
+
+    func indices(_ rgba: [UInt8], width: Int, offsets: [Int]?) -> [UInt8] {
+        let count = rgba.count / 4
+        guard count > 0 else { return [] }
+        let height = (count - 1) / width + 1
+        let bands = min(Self.maxBands, height)
+        var result = [UInt8](repeating: 0, count: count)
+        memo.withUnsafeMutableBufferPointer { table in
+            result.withUnsafeMutableBufferPointer { output in
+                // Each band owns disjoint rows and cache slots. concurrentPerform
+                // joins all workers before either borrowed buffer leaves scope.
+                nonisolated(unsafe) let slots = table
+                nonisolated(unsafe) let pixels = output
+                DispatchQueue.concurrentPerform(iterations: bands) { [tree] band in
+                    let start = band * Self.slotsPerBand
+                    let cache = UnsafeMutableBufferPointer(rebasing: slots[start..<(start + Self.slotsPerBand)])
+                    let rows = (band * height / bands)..<((band + 1) * height / bands)
+                    mapPaletteRows(rgba, width: width, offsets: offsets, rows: rows, output: pixels) { r, g, b in
+                        let key = (r << 16) | (g << 8) | b
+                        // High 16 bits of the multiplicative hash. Check the full key on hits.
+                        let slot = Int(UInt16(truncatingIfNeeded: (key &* 2_654_435_761) >> 16))
+                        let cached = cache[slot]
+                        if cached >> 8 == key { return UInt8(truncatingIfNeeded: cached) }
+                        let index = tree.nearest(r, g, b)
+                        cache[slot] = (key << 8) | Int(index)
+                        return index
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
+// Balanced median tree. A split plane bounds the distance to the far branch.
+private struct OklabTree: Sendable {
     private struct Node { let point: FixedOklab, index: Int, axis: Int }
     private let nodes: [Node]
-    // Cache the full RGB key with its index so collisions only cost a fresh search.
-    private var memo = [Int](repeating: -1, count: 1 << 18)
 
     init(rgb: [UInt8], firstOpaqueIndex: Int) {
         var list = (firstOpaqueIndex..<(rgb.count / 3)).map { i in
@@ -120,23 +161,7 @@ final class OklabMatcher {
         if gap * gap <= best { visit(q, left ? mid + 1 : lo, left ? hi : mid, &best, &idx) }
     }
 
-    func indices(_ rgba: [UInt8], width: Int, offsets: [Int]?) -> [UInt8] {
-        // Borrow the cache once per frame instead of opening mutable access on every miss.
-        memo.withUnsafeMutableBufferPointer { table in
-            mapPalettePixels(rgba, width: width, offsets: offsets) { r, g, b in
-                let key = (r << 16) | (g << 8) | b
-                // Take the high 18 bits of a 32-bit multiplicative hash.
-                let slot = ((key &* 2_654_435_761) >> 14) & (table.count - 1)
-                let cached = table[slot]
-                if cached >> 8 == key { return UInt8(truncatingIfNeeded: cached) }
-                let index = nearest(r, g, b)
-                table[slot] = (key << 8) | Int(index)
-                return index
-            }
-        }
-    }
-
-    private func nearest(_ r: Int, _ g: Int, _ b: Int) -> UInt8 {
+    func nearest(_ r: Int, _ g: Int, _ b: Int) -> UInt8 {
         let q = fixedOklab(r, g, b)
         var best = Int64.max
         var idx = 0

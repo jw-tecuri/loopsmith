@@ -24,7 +24,7 @@ When encoding needs more decoded pictures, a child task can decode one batch ahe
 
 Optimized color palettes use [Oklab](../Sources/LoopsmithCore/Oklab.swift). K-means uses floating-point coordinates and starts each search at the sample’s previous center. When there are more than eight distinct samples per center, the triangle inequality lets the search skip distant centers. Smaller histograms use a full scan to avoid sorting neighbors.
 
-For each output frame, the mapper borrows the export’s 2 MiB cache and processes pixels row by row. Cache hits require the full RGB key. On a miss, the mapper searches a fixed-point Oklab tree. Both searches resolve equal distances in favor of the lower palette index.
+For optimized color palettes, the mapper splits each frame into up to four horizontal bands. Workers share a read-only search tree and each writes its own output rows and 512 KiB slice of the export’s 2 MiB cache. Bayer offsets use absolute canvas coordinates. All workers finish before the encoder consumes the frame. Cache hits require the full RGB key. On a miss, the mapper searches a fixed-point Oklab tree. Both searches resolve equal distances in favor of the lower palette index.
 
 The exporter writes beside the destination in a temporary directory. It only reports completion after the finished file is in place. The preview reads the exported file locally.
 

@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Parallel palette mapping
+
+Compared release-mode exports with the serial mapper at `c7faf76`. All 62 files matched byte for byte. GIF and indexed APNG used optimized color palettes and Bayer 3. The six MP4 fixtures covered all five palette sizes at 320 × 180 and 12 fps, using the first two seconds of each clip and four seconds for `comic.mp4`. Two additional exports used the first two seconds of `landscape.mp4` at 960 × 540, 15 fps and 256 colors.
+
+A focused Thread Sanitizer run reported no races across 1,050 synthetic cases with repeated mappings. These covered all five palette sizes, both transparency settings, all seven dithering settings, random and duplicate colors, and frame heights of 1, 2, 3, 7 and 31 pixels.
+
 ## Export batching and frame reuse
 
 Compared release-mode exports against `7c62ab9` using the same explicit Bayer 3 setting. All 18 output files matched byte for byte. The check used `landscape.mp4` at 211 × 119 and 15 fps, with 24, 60 and 61 source frames. Each length covered grayscale reverse and RGB palindrome in custom GIF, indexed APNG and lossy WebP. The palette formats used 32 optimized entries. The 61-frame selection exceeds the palette sampling limit and exercises the second decoding pass.

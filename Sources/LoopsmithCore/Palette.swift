@@ -381,22 +381,33 @@ final class IndexedPalette {
     }
 }
 
-/// Keep the Bayer pattern anchored to the canvas, including on odd-width rows.
-func mapPalettePixels(_ rgba: [UInt8], width: Int, offsets: [Int]?,
-                      index: (Int, Int, Int) -> UInt8) -> [UInt8] {
+private func mapPalettePixels(_ rgba: [UInt8], width: Int, offsets: [Int]?,
+                              index: (Int, Int, Int) -> UInt8) -> [UInt8] {
     var result = [UInt8](repeating: 0, count: rgba.count / 4)
-    for row in stride(from: 0, to: result.count, by: width) {
-        let base = ((row / width) & 7) * 8
-        for x in 0..<min(width, result.count - row) {
+    guard !result.isEmpty else { return [] }
+    let height = (result.count - 1) / width + 1
+    result.withUnsafeMutableBufferPointer { output in
+        mapPaletteRows(rgba, width: width, offsets: offsets, rows: 0..<height,
+                       output: output, index: index)
+    }
+    return result
+}
+
+/// Absolute rows keep the Bayer pattern anchored across band boundaries.
+func mapPaletteRows(_ rgba: [UInt8], width: Int, offsets: [Int]?, rows: Range<Int>,
+                    output: UnsafeMutableBufferPointer<UInt8>, index: (Int, Int, Int) -> UInt8) {
+    for y in rows {
+        let row = y * width
+        let base = (y & 7) * 8
+        for x in 0..<min(width, output.count - row) {
             let offset = offsets?[base + (x & 7)] ?? 0
             let i = (row + x) * 4
             let r = min(255, max(0, Int(rgba[i]) + offset))
             let g = min(255, max(0, Int(rgba[i+1]) + offset))
             let b = min(255, max(0, Int(rgba[i+2]) + offset))
-            result[row + x] = index(r, g, b)
+            output[row + x] = index(r, g, b)
         }
     }
-    return result
 }
 
 func rgbaBytes(_ image: CGImage) throws -> [UInt8] {
