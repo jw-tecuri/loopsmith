@@ -159,11 +159,11 @@ public actor AnimationExporter {
         let startImage = try await decodeFrame(at: startTime)
         let firstPicture = info.presentationIndex(after: startTime.seconds)
         var useBatches = !info.frameTimes.isEmpty
-        func processFrames(_ order: [Int], prefetch: Bool,
+        func processFrames(_ order: [Int],
                            consume: (Int, CGImage) async throws -> Void) async throws {
             let single = Self.batchSize(bytesPerRow: startImage.bytesPerRow, height: startImage.height)
             let paired = Self.batchSize(bytesPerRow: startImage.bytesPerRow, height: startImage.height, overlapping: true)
-            let overlap = prefetch && paired > 1 && order.count > single
+            let overlap = paired > 1 && order.count > single
             var position = 0
             if useBatches && single > 1 {
                 position = try await Self.processBatches(count: order.count, size: overlap ? paired : single,
@@ -203,7 +203,7 @@ public actor AnimationExporter {
                 let width = max(1, Int(Double(settings.width) * scale))
                 let height = max(1, Int(Double(settings.height) * scale))
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
-                try await processFrames(indices, prefetch: false) { sample, frame in
+                try await processFrames(indices) { sample, frame in
                     try autoreleasepool {
                         let small = try FrameProcessor.render(frame, crop: settings.crop, width: width,
                                                               height: height, grayscale: settings.grayscale)
@@ -299,7 +299,7 @@ public actor AnimationExporter {
             await progress(paletteProgress + (framesDone - paletteProgress) * fraction)
         }
         if renderedFrames.isEmpty {
-            try await processFrames(order, prefetch: true, consume: encodeFrame)
+            try await processFrames(order, consume: encodeFrame)
         } else {
             for index in order.indices { try await encodeFrame(index, nil) }
         }

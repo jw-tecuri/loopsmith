@@ -17,7 +17,6 @@ final class APNGWriter {
     private var sequence: UInt32 = 0
     private var previous: [UInt8] = []
     private var pixels: [UInt8]
-    private var scratch: [UInt8]
     private var frame = 0
 
     init(url: URL, settings s: ExportSettings, palette: IndexedPalette?, allowKey: Bool) throws {
@@ -27,7 +26,6 @@ final class APNGWriter {
         let channels = palette == nil && !s.grayscale ? 3 : 1
         delta = PNGDelta(width: s.width, height: s.height, channels: channels)
         pixels = [UInt8](repeating: 0, count: (s.width * channels + 1) * s.height)
-        scratch = [UInt8](repeating: 0, count: Int(compressBound(UInt(pixels.count))))
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
             throw LoopsmithError.encoding("Cannot create APNG")
         }
@@ -82,23 +80,23 @@ final class APNGWriter {
         try file.seek(toOffset: end + gap)
     }
 
-    private func compress(_ rows: [UInt8], full: Bool = false) throws -> Data {
-        func encode(level: Int) throws -> Int {
+    private static func compress(_ rows: [UInt8], level: Int, tryFast: Bool) throws -> Data {
+        func encode(level: Int) throws -> Data {
             try Task.checkCancellation()
-            var size = UInt(scratch.count)
-            guard compress2(&scratch, &size, rows, UInt(rows.count), Int32(level)) == Z_OK else {
-                throw LoopsmithError.encoding("APNG compression failed")
+            var size = compressBound(UInt(rows.count))
+            var data = Data(count: Int(size))
+            let status = data.withUnsafeMutableBytes { buffer in
+                compress2(buffer.bindMemory(to: UInt8.self).baseAddress, &size, rows, UInt(rows.count), Int32(level))
             }
-            return Int(size)
+            guard status == Z_OK else { throw LoopsmithError.encoding("APNG compression failed") }
+            data.count = Int(size)
+            return data
         }
-        let level = settings.compression.pngLevel
-        let count = try encode(level: level)
-        let first = Data(scratch.prefix(count))
-        // Level 1 can beat higher levels on noisy RGB or grayscale frames. Limit the extra work
-        // to full images that compressed by less than half.
-        if full, palette == nil, level > 1, count > rows.count / 2 {
+        let first = try encode(level: level)
+        // Level 1 can beat higher levels on noisy RGB or grayscale frames.
+        if tryFast, level > 1, first.count > rows.count / 2 {
             let fast = try encode(level: 1)
-            if fast < count { return Data(scratch.prefix(fast)) }
+            if fast.count < first.count { return fast }
         }
         return first
     }
@@ -140,39 +138,40 @@ final class APNGWriter {
                 pixels.replaceSubrange(i..<(i+w), with: indices[(y*w)..<(y*w+w)])
             }
         } else { try fillDirect(rgba) }
-        var rect = PNGDelta.Region(x: 0, y: 0, width: w, height: h, changed: w*h)
-        var blend: UInt8 = 0
-        let full = palette == nil
-            ? delta.scanlines(rect, pixels: pixels, previous: previous, transparent: nil)
-            : pixels
-        var best = try compress(full, full: true)
-        if frame > 0 {
-            let region = delta.changes(pixels, from: previous)
-            let area = region.width * region.height
-            func consider(_ key: UInt8?) throws {
-                let data = try compress(delta.scanlines(region, pixels: pixels, previous: previous, transparent: key))
-                guard data.count < best.count else { return }
-                if let key, self.key == nil {
-                    // Indexed alpha, one 16-bit gray sample, or three 16-bit RGB samples.
-                    let payload: Data
-                    if palette != nil { payload = Data([0]) }
-                    else if settings.grayscale { payload = Data([0, key]) }
-                    else { payload = Data([0, 0, 0, 0, 0, key]) }
-                    let alpha = chunk("tRNS", payload)
-                    guard data.count + alpha.count < best.count else { return }
-                    try insertTransparency(alpha)
-                    self.key = key
-                }
-                best = data
-                rect = region
-                blend = key == nil ? 0 : 1
-            }
-            if area < w*h { try consider(nil) }
-            if allowKey, region.changed > 0, region.changed < area {
-                // Use an unused shade or blue value. Indexed animations reserve entry zero.
-                let candidate: UInt8? = palette == nil ? usedKeys.lastIndex(of: false).map { UInt8($0) } : 0
-                if let value = key ?? candidate { try consider(value) }
-            }
+        try Task.checkCancellation()
+        let canvas = PNGDelta.Region(x: 0, y: 0, width: w, height: h, changed: w*h)
+        let region = frame == 0 ? canvas : delta.changes(pixels, from: previous)
+        let area = region.width * region.height
+        let indexed = palette != nil
+        let candidate: UInt8?
+        if allowKey, region.changed > 0, region.changed < area {
+            // Indexed animations reserve zero. Direct images need an unused key.
+            candidate = key ?? (indexed ? 0 : usedKeys.lastIndex(of: false).map { UInt8($0) })
+        } else { candidate = nil }
+        var alpha = Data()
+        if let candidate, key == nil {
+            let payload: Data
+            if indexed { payload = Data([0]) }
+            else if settings.grayscale { payload = Data([0, candidate]) }
+            else { payload = Data([0, 0, 0, 0, 0, candidate]) }
+            alpha = chunk("tRNS", payload)
+        }
+        let level = settings.compression.pngLevel
+        let result = try FrameCandidate.best(
+            frameBytes: pixels.count, rectangle: area < w*h, transparent: candidate != nil,
+            transparencyCost: alpha.count, allowParallel: indexed
+        ) { [pixels, previous, delta] kind in
+            let full = kind == .full
+            let rows = full && indexed ? pixels : delta.scanlines(
+                full ? canvas : region, pixels: pixels, previous: previous,
+                transparent: kind == .transparent ? candidate : nil)
+            return try Self.compress(rows, level: level, tryFast: full && !indexed)
+        }
+        let rect = result.kind == .full ? canvas : region
+        let blend: UInt8 = result.kind == .transparent ? 1 : 0
+        if result.kind == .transparent, !alpha.isEmpty {
+            try insertTransparency(alpha)
+            key = candidate
         }
         if settings.frameCount > 1 {
             var control = Data()
@@ -181,7 +180,7 @@ final class APNGWriter {
             control.append(contentsOf: [0, blend])
             try file.write(contentsOf: chunk("fcTL", control))
         }
-        try file.write(contentsOf: chunk(frame == 0 ? "IDAT" : "fdAT", best))
+        try file.write(contentsOf: chunk(frame == 0 ? "IDAT" : "fdAT", result.bytes))
         frame += 1
         if frame < settings.frameCount {
             if previous.isEmpty { previous = [UInt8](repeating: 0, count: pixels.count) }

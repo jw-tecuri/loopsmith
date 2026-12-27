@@ -15,12 +15,14 @@ Loopsmith is a Swift Package with a macOS application target, a media library an
 
 For optimized palettes, the exporter samples up to 60 source frames before encoding. If the selection has 2–60 source frames and their rendered RGBA buffers fit within 64 MiB, the encoder reuses them by source index, including on reverse and palindrome passes.
 
-When encoding needs more decoded pictures, a child task can decode one batch ahead. The first picture and both batches share a 96 MiB source pixel budget. If a batch is incomplete, the exporter retries from its first sample with individual requests. Cancellation or an encoding error stops the child before cleanup.
+During palette sampling and output encoding, a child task can decode one batch ahead. The first picture and both batches share a 96 MiB source pixel target. If two batches cannot fit, decoding runs serially. The first picture and one more are always allowed, even if they exceed the target. If a batch is incomplete, the exporter retries from its first sample with individual requests. Cancellation or an encoding error stops the child before cleanup.
 
 - **Custom GIF and indexed APNG** share [palette construction and dithering](../Sources/LoopsmithCore/Palette.swift). The Bayer slider controls the strength of a fixed 8×8 pattern applied before nearest-color lookup.
 - **GIF** uses [GIFWriter](../Sources/LoopsmithCore/GIFWriter.swift) for custom encoding. Automatic GIF uses ImageIO and [validates the resulting stream](../Sources/LoopsmithCore/GIFValidation.swift).
 - **APNG** uses [APNGWriter](../Sources/LoopsmithCore/APNGWriter.swift) and [PNGDelta](../Sources/LoopsmithCore/PNGDelta.swift) for row filtering, changed rectangles and transparent differences.
 - **WebP** uses the [C wrapper](../Sources/CWebP/LoopsmithWebP.c) and [vendored libraries](../Vendor/libwebp/README.md). Lossy exports enable libwebp’s internal threading.
+
+[FrameCandidate](../Sources/LoopsmithCore/FrameCandidate.swift) compares the full frame, changed rectangle and transparent differences in that order. Custom GIF and indexed APNG can compress the eligible candidates concurrently. Each extra worker is charged five times the full indexed frame size plus 512 KiB for workspace against a shared 16 MiB estimate per export. Above that limit, and for direct RGB or grayscale APNG, candidates run serially. Workers finish before the writer checks cancellation and selects the smallest payload. Ties favor the earlier candidate. The first transparent APNG frame must also pay for the transparency chunk.
 
 Optimized color palettes use [Oklab](../Sources/LoopsmithCore/Oklab.swift). K-means uses floating-point coordinates and starts each search at the sample’s previous center. When there are more than eight distinct samples per center, the triangle inequality lets the search skip distant centers. Smaller histograms use a full scan to avoid sorting neighbors.
 

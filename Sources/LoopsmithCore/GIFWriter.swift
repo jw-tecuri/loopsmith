@@ -29,10 +29,13 @@ final class GIFWriter {
     }
 
     private func encode(_ indices: [UInt8], minimum: Int) throws -> Frame {
-        var best = Frame(x: 0, y: 0, width: width, height: height, transparent: nil,
-                         bytes: Self.lzw(indices, minimum: minimum))
-        guard let previous else { return best }
         try Task.checkCancellation()
+        let width = self.width, height = self.height
+        guard let previous else {
+            let bytes = Self.lzw(indices, minimum: minimum)
+            try Task.checkCancellation()
+            return Frame(x: 0, y: 0, width: width, height: height, transparent: nil, bytes: bytes)
+        }
         var left = width, top = height, right = 0, bottom = 0
         var changed = 0, usesZero = false
         for i in indices.indices where indices[i] != previous[i] {
@@ -44,34 +47,30 @@ final class GIFWriter {
         }
         // Keep the frame delay even for an identical picture.
         if left == width { left = 0; top = 0 }
-        let w = right - left + 1, h = bottom - top + 1
-        if changed == width * height { return best }
-        var pixels = [UInt8]()
-        pixels.reserveCapacity(w * h)
-        for y in top...bottom {
-            let start = y * width + left
-            pixels.append(contentsOf: indices[start..<(start + w)])
-        }
-        func consider(_ transparent: UInt8?) throws {
-            try Task.checkCancellation()
-            let bytes = Self.lzw(pixels, minimum: minimum)
-            if bytes.count < best.bytes.count {
-                best = Frame(x: left, y: top, width: w, height: h, transparent: transparent, bytes: bytes)
-            }
-        }
-        if w != width || h != height { try consider(nil) }
+        let x = left, y = top, w = right - left + 1, h = bottom - top + 1
         // Never hide a changed pixel if a caller supplies an unreserved palette.
-        if !usesZero && changed > 0 && changed < w * h {
-            let transparent: UInt8 = 0
-            for y in 0..<h {
-                let start = (top + y) * width + left
-                for x in 0..<w where indices[start + x] == previous[start + x] {
-                    pixels[y * w + x] = transparent
+        let result = try FrameCandidate.best(
+            frameBytes: indices.count, rectangle: w != width || h != height,
+            transparent: !usesZero && changed > 0 && changed < w * h
+        ) { kind in
+            if kind == .full { return Self.lzw(indices, minimum: minimum) }
+            var pixels = [UInt8]()
+            pixels.reserveCapacity(w * h)
+            for row in y..<(y + h) {
+                let start = row * width + x
+                if kind == .transparent {
+                    for i in start..<(start + w) {
+                        pixels.append(indices[i] == previous[i] ? 0 : indices[i])
+                    }
+                } else {
+                    pixels.append(contentsOf: indices[start..<(start + w)])
                 }
             }
-            try consider(transparent)
+            return Self.lzw(pixels, minimum: minimum)
         }
-        return best
+        let full = result.kind == .full
+        return Frame(x: full ? 0 : x, y: full ? 0 : y, width: full ? width : w, height: full ? height : h,
+                     transparent: result.kind == .transparent ? 0 : nil, bytes: result.bytes)
     }
 
     func add(_ indices: [UInt8], delay: Double) throws {
