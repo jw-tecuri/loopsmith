@@ -914,6 +914,14 @@ import LoopsmithCore
             }
         }
         let item = try #require(editor.player.currentItem)
+        // A newly attached output can miss the current picture if the first
+        // seek lands on the frame already being displayed. Settle on a distinct
+        // interior frame before attaching it and seeking to either marker.
+        editor.seek(0.6)
+        try await eventually("the loop replica to settle at 0.6 s") {
+            editor.seekID == nil && showing(editor, 0.6) && layer.isReadyForDisplay
+        }
+        try #require(editor.player.currentItem === item)
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
         defer { item.remove(output) }
