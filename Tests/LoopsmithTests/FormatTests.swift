@@ -387,8 +387,10 @@ struct FormatTests {
         let width = 13
         for height in [0, 1, 3, 19] {
             let rgba = [UInt8](repeating: 0, count: width * height * 4)
-            let expected = (0..<height).flatMap { y in
-                (0..<width).map { x in UInt8((y % 8) * 8 + x % 8) }
+            var expected = [UInt8]()
+            for y in 0..<height {
+                let base = (y % 8) * 8
+                for x in 0..<width { expected.append(UInt8(base + x % 8)) }
             }
             #expect(matcher.indices(rgba, width: width, offsets: offsets) == expected)
         }
