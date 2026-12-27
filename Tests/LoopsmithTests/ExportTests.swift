@@ -215,7 +215,7 @@ struct ExportTests {
         #expect(AnimationExporter.batchSize(bytesPerRow: 7680 * 4, height: 4320) == 1)
     }
 
-    // Cancel during palette sampling with a second batch in flight, or after encoding starts.
+    // The 20-frame selection allows prefetch during sampling. Cancel during sampling or encoding.
     @Test(arguments: [(OutputFormat.gif, false, 0.05), (.gif, false, 0.5),
                       (.apng, true, 0.05), (.apng, true, 0.5), (.apng, false, 0.05), (.apng, false, 0.90)])
     func testCancellationPreservesExistingFile(format: OutputFormat, indexedPNG: Bool, cancelAt: Double) async throws {

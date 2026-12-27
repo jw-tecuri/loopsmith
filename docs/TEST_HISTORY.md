@@ -4,7 +4,7 @@ These notes describe earlier builds. Run numbers refer to the original developme
 
 ## Palette sampling overlap and parallel compression
 
-Compared release exports with the reference files from `9550588` on an Apple M2. Each of the 84 cases ran three times. All 252 files matched byte for byte. The eight MP4 fixtures covered GIF and indexed APNG at 16, 32, 64, 128 and 256 colors with Bayer 3. The four additional cases used Landscape at 256 colors and 15 fps, with 30 frames at 960 × 540 and 90 frames at 320 × 180.
+Compared release exports with the reference files from `9550588` on an Apple M2. Each of the 84 cases ran three times. All 252 files matched byte for byte. The eight MP4 fixtures covered GIF and indexed APNG at 16, 32, 64, 128 and 256 colors with Bayer 3 and APNG level 6. The checks used 12 fps and 320 × 180 (180 × 320 for Portrait), starting at the first picture and covering two seconds per clip or four for Comic. The four additional cases used Landscape at 256 colors and 15 fps, with 30 frames at 960 × 540 and 90 frames at 320 × 180.
 
 Six further comparisons with `750d62e` covered direct RGB and grayscale APNG, indexed grayscale APNG, custom GIF and 2560 × 1440 GIF and indexed APNG above the parallel compression budget. All matched. A focused Thread Sanitizer run reported no races in 1,000 parallel candidate selections.
 
