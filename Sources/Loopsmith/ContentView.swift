@@ -220,6 +220,7 @@ struct ContentView: View {
     // Keep the crop fields, actions and output controls aligned across both rows.
     private static let controlRowHeight: CGFloat = 26
     private static let controlRowSpacing: CGFloat = 6
+    private static let pixelFieldWidth: CGFloat = 57
     private static let buttonLabelHeight: CGFloat = 18
 
     private var cropControls: some View {
@@ -293,7 +294,7 @@ struct ContentView: View {
         return HStack(spacing: 2) {
             Text(label).font(.system(size: 12)).frame(width: 11)
             TextField(title, value: value, format: .number.grouping(.never))
-                .frame(width: 48).multilineTextAlignment(.trailing).accessibilityLabel(title).controlHelp(help)
+                .frame(width: Self.pixelFieldWidth).multilineTextAlignment(.trailing).accessibilityLabel(title).controlHelp(help)
             Stepper(title,
                     onIncrement: model.canStepCrop(field, by: 1) ? { value.wrappedValue += 1 } : nil,
                     onDecrement: model.canStepCrop(field, by: -1) ? { value.wrappedValue -= 1 } : nil)
@@ -308,9 +309,9 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: labelWidth, alignment: .trailing)
                 HStack(spacing: 6) {
-                    TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: 57)
+                    TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: Self.pixelFieldWidth)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
-                    TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: 57)
+                    TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: Self.pixelFieldWidth)
                 }.multilineTextAlignment(.trailing).controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
             }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {

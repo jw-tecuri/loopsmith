@@ -2,6 +2,14 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Export batching and frame reuse
+
+Compared release-mode exports against `7c62ab9` using the same explicit Bayer 3 setting. All 18 output files matched byte for byte. The check used `landscape.mp4` at 211 × 119 and 15 fps, with 24, 60 and 61 source frames. Each length covered grayscale reverse and RGB palindrome in custom GIF, indexed APNG and lossy WebP. The palette formats used 32 optimized entries. The 61-frame selection exceeds the palette sampling limit and exercises the second decoding pass.
+
+A separate comparison isolated overlapping decoding on the six-second landscape clip at 640 × 360 and 15 fps. Median times over three trials fell from 1,816 to 1,486 ms for custom GIF, 1,957 to 1,620 ms for indexed APNG and 2,343 to 1,939 ms for lossy WebP. Both palette formats used 256 colors and Bayer 3. Short clips that reused all rendered frames saw little change from overlapping decoding.
+
+Offscreen checks at 990 × 480 and 1120 × 790 confirmed that the 57-point crop fields fit four-digit values including 1800 and 6888. The earlier 48-point height field was narrower than the 52.4 points needed for 1800.
+
 ## Import, PNG verification and build recovery
 
 - Tested extreme seeks and duplicate timestamps with an unknown frame rate. The import probe now uses the same nanosecond bounds as export without deriving the frame cadence twice.

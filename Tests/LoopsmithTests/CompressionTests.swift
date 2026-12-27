@@ -28,14 +28,22 @@ struct CompressionTests {
         let labels = DitherMethod.allCases.map(\.strengthLabel)
         #expect(labels == ["Disabled", "Almost imperceptible", "Very subtle", "Subtle",
                            "Moderate", "Strong", "Very strong"])
-        #expect(ExportSettings.defaultDither.strengthLabel == "Moderate")
+        #expect(ExportSettings.defaultDither.strengthLabel == "Subtle")
     }
 
-    @MainActor @Test func defaultDitherIsBayer2AtEveryPaletteSize() {
+    @MainActor @Test func defaultDitherIsBayer3AtEveryPaletteSize() {
         let model = Editor()
-        for count in ExportSettings.colorChoices {
-            model.colors = count
-            #expect(model.settings.effectiveDither == .bayer2)
+        model.reduceAPNGColors = true
+        for format in [OutputFormat.gif, .apng] {
+            model.format = format
+            for grayscale in [false, true] {
+                model.grayscale = grayscale
+                for count in model.settings.paletteChoices {
+                    if grayscale && format == .apng { model.apngShades = count } else { model.colors = count }
+                    let expected: DitherMethod = grayscale && count == 256 ? .none : .bayer3
+                    #expect(model.settings.effectiveDither == expected)
+                }
+            }
         }
     }
 
