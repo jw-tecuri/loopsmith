@@ -2,6 +2,14 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Direct scaling and output-based palette sampling
+
+Compared the optimized exporter at `994c603` against saved [direct vImage prototype](IMAGE_SCALING.md) files. All 532 short exports matched byte for byte. The input set comprised the eight MP4s from `6d863a1` and the six original ProRes scaling patterns. Each used eight samples at 12 fps. Full-color APNG, 256-color indexed APNG and 256-color custom GIF covered seven long-edge sizes (320, 480, 640, 960, 1280, 1440 and 1920) and an off-center crop scaled to 341 × 215. The 320-pixel tests also covered smaller palettes, fixed and optimized 64-shade grayscale, and lossy and lossless WebP.
+
+Five longer exports also matched. Landscape GIF at 320 pixels used 60 and 72 frames to cross the frame-count limit. Landscape GIF at 1280 pixels used 24 frames to exceed the rendered-frame memory limit. Orbit and Landscape indexed APNG exports used 48 frames at 640 and 720 pixels respectively, within the cache budget. All five used 256 colors, optimized palettes, Bayer 3 and 12 fps.
+
+Separately, all six [compact MP4s](QA.md#scaling-clips) decoded and exported eight full-color APNG frames at 1280 × 720. The two-pixel stripe band retained the same 1.5-level residual standard deviation as the ProRes version on the first frame in both directions. Use the same input encoding for both sides of any pixel comparison.
+
 ## Palette sampling overlap and parallel compression
 
 Compared release exports with the reference files from `9550588` on an Apple M2. Each of the 84 cases ran three times. All 252 files matched byte for byte. The eight MP4 fixtures covered GIF and indexed APNG at 16, 32, 64, 128 and 256 colors with Bayer 3 and APNG level 6. The checks used 12 fps and 320 × 180 (180 × 320 for Portrait), starting at the first picture and covering two seconds per clip or four for Comic. The four additional cases used Landscape at 256 colors and 15 fps, with 30 frames at 960 × 540 and 90 frames at 320 × 180.

@@ -14,6 +14,7 @@ Before committing a screenshot, use a standard color profile such as Display P3 
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-27 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Direct scaling](TEST_HISTORY.md#direct-scaling-and-output-based-palette-sampling) at `994c603`. All 168 tests passed locally. All 537 optimized export comparisons matched the prototype. Decoded and exported the six new scaling MP4s at 720p. No manual GUI pass. |
 | 2026-12-27 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | 0.9.1 release candidate. All 161 tests passed locally. Repeated both loop-replica jump cases three more times with a fixed starting frame. Checked the three README screenshots for metadata and equal WebKit column widths at 320, 600, 838 and 930 pixels in both loading orders. No full manual GUI pass. |
 | 2026-12-27 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Export batching and frame reuse](TEST_HISTORY.md#export-batching-and-frame-reuse). All 153 tests passed, plus 78 release-mode tests. Compared 18 files against the prior commit. Checked crop fields offscreen. |
 | 2026-12-26 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Crop action spacing](TEST_HISTORY.md#crop-action-spacing). All 148 tests passed. Measured both rows offscreen at both window sizes with Free and 41:59 crops. |
