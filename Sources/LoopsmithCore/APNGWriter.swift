@@ -13,15 +13,15 @@ final class APNGWriter {
     private let file: FileHandle
     private let settings: ExportSettings
     private let delta: PNGDelta
-    private let palette: IndexedPalette?
+    private let indexed: Bool
     private var sequence: UInt32 = 0
     private var previous: [UInt8] = []
     private var pixels: [UInt8]
     private var frame = 0
 
-    init(url: URL, settings s: ExportSettings, palette: IndexedPalette?, allowKey: Bool) throws {
+    init(url: URL, settings s: ExportSettings, palette: [UInt8]?, allowKey: Bool) throws {
         self.settings = s
-        self.palette = palette
+        indexed = palette != nil
         self.allowKey = allowKey && s.frameCount > 1
         let channels = palette == nil && !s.grayscale ? 3 : 1
         delta = PNGDelta(width: s.width, height: s.height, channels: channels)
@@ -37,7 +37,7 @@ final class APNGWriter {
         header.append(contentsOf: [8, colorType, 0, 0, 0])
         try file.write(contentsOf: chunk("IHDR", header))
         try file.write(contentsOf: chunk("sRGB", Data([0])))
-        if let palette { try file.write(contentsOf: chunk("PLTE", Data(palette.rgb))) }
+        if let palette { try file.write(contentsOf: chunk("PLTE", Data(palette))) }
         headerEnd = try file.offset()
         if s.frameCount > 1 {
             var animation = Data()
@@ -130,19 +130,27 @@ final class APNGWriter {
     }
 
     func add(_ rgba: [UInt8], milliseconds: Int) throws {
+        precondition(!indexed)
+        try fillDirect(rgba)
+        try writeFrame(milliseconds: milliseconds)
+    }
+
+    func addIndices(_ indices: [UInt8], milliseconds: Int) throws {
         let w = settings.width, h = settings.height
-        if let palette {
-            let indices = palette.indices(rgba, width: w, dither: settings.effectiveDither)
-            for y in 0..<h {
-                let i = y * (w+1) + 1
-                pixels.replaceSubrange(i..<(i+w), with: indices[(y*w)..<(y*w+w)])
-            }
-        } else { try fillDirect(rgba) }
+        precondition(indexed && indices.count == w * h)
+        for y in 0..<h {
+            let i = y * (w+1) + 1
+            pixels.replaceSubrange(i..<(i+w), with: indices[(y*w)..<(y*w+w)])
+        }
+        try writeFrame(milliseconds: milliseconds)
+    }
+
+    private func writeFrame(milliseconds: Int) throws {
+        let w = settings.width, h = settings.height
         try Task.checkCancellation()
         let canvas = PNGDelta.Region(x: 0, y: 0, width: w, height: h, changed: w*h)
         let region = frame == 0 ? canvas : delta.changes(pixels, from: previous)
         let area = region.width * region.height
-        let indexed = palette != nil
         let candidate: UInt8?
         if allowKey, region.changed > 0, region.changed < area {
             // Indexed animations reserve zero. Direct images need an unused key.
@@ -159,8 +167,8 @@ final class APNGWriter {
         let level = settings.compression.pngLevel
         let result = try FrameCandidate.best(
             frameBytes: pixels.count, rectangle: area < w*h, transparent: candidate != nil,
-            transparencyCost: alpha.count, allowParallel: indexed
-        ) { [pixels, previous, delta] kind in
+            transparencyCost: alpha.count
+        ) { [pixels, previous, delta, indexed] kind in
             let full = kind == .full
             let rows = full && indexed ? pixels : delta.scanlines(
                 full ? canvas : region, pixels: pixels, previous: previous,

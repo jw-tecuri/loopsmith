@@ -15,7 +15,7 @@ enum FrameCandidate: Sendable {
 
     static func best<Bytes: Collection & Sendable>(
         frameBytes: Int, rectangle: Bool, transparent: Bool, transparencyCost: Int = 0,
-        allowParallel: Bool = true, encode: @Sendable (Self) throws -> Bytes
+        encode: @Sendable (Self) throws -> Bytes
     ) throws -> (kind: Self, bytes: Bytes) {
         try Task.checkCancellation()
         var choices: [Self] = [.full]
@@ -25,7 +25,7 @@ enum FrameCandidate: Sendable {
         // Lock only to publish each result. Dispatch workers don't inherit the
         // caller's cancellation state, so check it again after they join.
         let results: [Self: Result<Bytes, Error>]
-        if allowParallel && canParallelize(frameBytes: frameBytes, candidates: choices.count) {
+        if canParallelize(frameBytes: frameBytes, candidates: choices.count) {
             let completed = OSAllocatedUnfairLock(initialState: [Self: Result<Bytes, Error>]())
             DispatchQueue.concurrentPerform(iterations: choices.count) { [choices] i in
                 let kind = choices[i]

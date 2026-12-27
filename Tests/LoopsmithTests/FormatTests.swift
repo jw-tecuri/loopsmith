@@ -323,6 +323,42 @@ struct FormatTests {
         }
     }
 
+    @Test func weightedSplitMatchesSortedMedianIncludingTiesAndSkew() throws {
+        for count in [2, 24, 25, 127, 1024] {
+            let keys = Array(0..<count)
+            func less(_ a: Int, _ b: Int) -> Bool {
+                a % 7 == b % 7 ? a < b : a % 7 < b % 7
+            }
+            let sorted = keys.sorted(by: less)
+            for heavy in [-1, sorted[0], sorted[count / 2], sorted[count - 1]] {
+                let weights = keys.map { $0 == heavy ? 100_000 : 1 + $0 % 11 }
+                let population = weights.reduce(0, +)
+                var expected = 0, sum = 0
+                while sum < population / 2 && expected < count - 1 {
+                    sum += weights[sorted[expected]]
+                    expected += 1
+                }
+                for var values in [keys, sorted, Array(sorted.reversed())] {
+                    let split = try PaletteHistogram.weightedSplit(&values, weights: weights,
+                                                                   population: population, less: less)
+                    #expect(split == expected)
+                    #expect(values[..<split].sorted(by: less) == Array(sorted[..<expected]))
+                    #expect(values[split...].sorted(by: less) == Array(sorted[expected...]))
+                }
+            }
+        }
+    }
+
+    @Test func weightedSplitHonorsCancellation() async {
+        let task = Task {
+            var keys = Array(0..<128)
+            let weights = Array(repeating: 1, count: keys.count)
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try PaletteHistogram.weightedSplit(&keys, weights: weights, population: 128, less: <)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func centerSearchMatchesFullScanFromAnyAssignment() {
         let centers = (0..<31).map { oklab(($0 * 0x9e3779) & 0xffffff) }
         let dense = CenterSearch(centers, distinctColorCount: 4096)

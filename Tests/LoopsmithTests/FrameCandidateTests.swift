@@ -37,13 +37,12 @@ struct FrameCandidateTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func onlyEligibleCandidatesRunOnce(allowParallel: Bool) throws {
+    @Test(arguments: [4096, 4096 * 4096])
+    func onlyEligibleCandidatesRunOnce(frameBytes: Int) throws {
         for delta in [FrameCandidate.rectangle, .transparent] {
             let calls = OSAllocatedUnfairLock(initialState: [FrameCandidate]())
             let result = try FrameCandidate.best(
-                frameBytes: 4096, rectangle: delta == .rectangle, transparent: delta == .transparent,
-                allowParallel: allowParallel
+                frameBytes: frameBytes, rectangle: delta == .rectangle, transparent: delta == .transparent
             ) { kind in
                 calls.withLock { $0.append(kind) }
                 return kind == .full ? [1, 2] : [3]

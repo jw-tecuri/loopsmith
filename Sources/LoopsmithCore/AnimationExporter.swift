@@ -9,6 +9,45 @@ public enum AnimationExportOutcome: Sendable {
     case stillImage
 }
 
+/// Owns the file and delta state while the exporter maps the next frame.
+/// Only immutable indices and palette bytes cross the actor boundary.
+private actor IndexedWriter {
+    private enum Destination {
+        case gif(GIFWriter)
+        case png(APNGWriter)
+    }
+
+    private let destination: Destination
+    private let ticksPerSecond: Double
+
+    init(url: URL, settings: ExportSettings, rgb: [UInt8], allowKey: Bool) throws {
+        ticksPerSecond = settings.delayTicksPerSecond
+        if settings.format == .gif {
+            destination = .gif(try GIFWriter(url: url, width: settings.width, height: settings.height,
+                                             palette: rgb, loopCount: settings.loopCount))
+        } else {
+            destination = .png(try APNGWriter(url: url, settings: settings, palette: rgb, allowKey: allowKey))
+        }
+    }
+
+    func add(_ indices: [UInt8], ticks: Double) throws {
+        try Task.checkCancellation()
+        try autoreleasepool {
+            switch destination {
+            case .gif(let gif): try gif.add(indices, delay: ticks / ticksPerSecond)
+            case .png(let png): try png.addIndices(indices, milliseconds: Int(ticks))
+            }
+        }
+    }
+
+    func finish() throws {
+        switch destination {
+        case .gif(let gif): try gif.finish()
+        case .png(let png): try png.finish()
+        }
+    }
+}
+
 public actor AnimationExporter {
     /// Progress reported once every frame is added when ImageIO still has to encode them all
     /// (`ExportSettings.finishesInImageIO`); 1.0 follows when the file is complete.
@@ -27,11 +66,16 @@ public actor AnimationExporter {
 
     private static let paletteSampleLimit = 60
 
-    // Only keep complete sets of rendered RGBA frames. The palette pass visits
-    // every source index in order for these clips, even for reverse and palindrome.
+    // Bound the lookahead to one additional byte per pixel, at most 4 MiB.
+    static func canOverlapMapping(_ settings: ExportSettings) -> Bool {
+        settings.usesPalette && settings.frameCount > 1 && settings.width > 0 && settings.height > 0
+            && settings.width <= (4 * 1024 * 1024) / settings.height
+    }
+
+    // Cache complete sets only. Sampling still uses at most 60 source positions.
     static func canReusePaletteFrames(_ settings: ExportSettings) -> Bool {
         let count = settings.sourceFrameCount
-        return settings.usesOptimizedPalette && count > 1 && count <= paletteSampleLimit
+        return settings.usesOptimizedPalette && count > 1 && count <= 240
             && settings.width > 0 && settings.height > 0
             && count <= (64 * 1024 * 1024) / 4 / settings.width / settings.height
     }
@@ -113,7 +157,7 @@ public actor AnimationExporter {
         return frames.count == times.count ? frames : nil
     }
 
-    private func webpError(_ encoder: OpaquePointer) -> LoopsmithError {
+    private static func webpError(_ encoder: OpaquePointer) -> LoopsmithError {
         if LoopsmithWebPOutputLimitExceeded(encoder) != 0 { return .webpSizeLimit }
         return .encoding("WebP: " + String(cString: LoopsmithWebPError(encoder)))
     }
@@ -200,18 +244,25 @@ public actor AnimationExporter {
                 // Cached clips will encode from the stored bytes. The other path has no source buffer yet.
                 defer { renderer.releaseSource() }
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
-                try await processFrames(indices) { sample, frame in
+                let extended = reuseFrames && settings.sourceFrameCount > samples
+                let visits = extended ? Array(0..<settings.sourceFrameCount) : indices
+                let sampleIndices = Set(indices)
+                try await processFrames(visits) { position, frame in
                     try autoreleasepool {
                         if reuseFrames {
                             let pixels = try renderer.pixels(frame)
                             renderedFrames.append(pixels)
-                            add(try renderer.paletteSample(pixels))
-                        } else {
-                            // Avoid a full output render during the separate sampling pass.
+                            if !extended {
+                                add(try renderer.paletteSample(pixels))
+                                return
+                            }
+                        }
+                        // Longer selections always sample the source crop, even when cached.
+                        if sampleIndices.contains(visits[position]) {
                             add(try renderer.paletteSample(frame))
                         }
                     }
-                    await progress(paletteProgress * Double(sample + 1) / Double(samples))
+                    await progress(paletteProgress * Double(position + 1) / Double(visits.count))
                 }
                 try Task.checkCancellation()
             }
@@ -230,11 +281,9 @@ public actor AnimationExporter {
                 palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
             } else { palette = .fixed(colors: settings.colors, reservingTransparency: reserve) }
         }
-        let gif: GIFWriter?
-        if settings.format == .gif, let palette {
-            gif = try GIFWriter(url: temporary, width: settings.width, height: settings.height,
-                                palette: palette.rgb, loopCount: settings.loopCount)
-        } else { gif = nil }
+        let indexedWriter = try palette.map {
+            try IndexedWriter(url: temporary, settings: settings, rgb: $0.rgb, allowKey: allowKey)
+        }
         var automaticGIF: CGImageDestination?
         if settings.format == .gif && settings.colorMode == .automatic {
             guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.gif.identifier as CFString, settings.frameCount, nil) else { throw LoopsmithError.encoding("ImageIO could not create the GIF") }
@@ -244,8 +293,8 @@ public actor AnimationExporter {
                 CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: settings.loopCount]] as CFDictionary)
             }
         }
-        let png = settings.format == .apng
-            ? try APNGWriter(url: temporary, settings: settings, palette: palette, allowKey: allowKey)
+        let directPNG = settings.format == .apng && palette == nil
+            ? try APNGWriter(url: temporary, settings: settings, palette: nil, allowKey: allowKey)
             : nil
         var webp: OpaquePointer?
         if settings.format == .webp {
@@ -261,46 +310,62 @@ public actor AnimationExporter {
         // ImageIO reserves its own finishing phase. The other writers reserve one
         // step for finalization and publication so only a saved file reaches 100%.
         let progressSteps = Double(order.count + (settings.finishesInImageIO ? 0 : 1))
-        func encodeFrame(_ outputIndex: Int, _ frame: CGImage?) async throws {
-            let sourceIndex = order[outputIndex]
-            try Task.checkCancellation()
-            let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
-            let delay = delayTicks / settings.delayTicksPerSecond
-            try autoreleasepool {
-                let bytes: [UInt8]
-                if let frame {
-                    bytes = try renderer.pixels(frame)
-                    if let automaticGIF {
-                        CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [
-                            kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
-                        ]] as CFDictionary)
-                        return
+        let overlapMapping = Self.canOverlapMapping(settings)
+        try await withThrowingTaskGroup(of: Void.self) { writes in
+            func encodeFrame(_ outputIndex: Int, _ frame: CGImage?) async throws {
+                let sourceIndex = order[outputIndex]
+                try Task.checkCancellation()
+                let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
+                let indices: [UInt8]? = try autoreleasepool {
+                    let bytes: [UInt8]
+                    if let frame {
+                        bytes = try renderer.pixels(frame)
+                        if let automaticGIF {
+                            let delay = delayTicks / settings.delayTicksPerSecond
+                            CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [
+                                kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
+                            ]] as CFDictionary)
+                            return nil
+                        }
+                    } else {
+                        bytes = renderedFrames[sourceIndex]
                     }
-                } else {
-                    bytes = renderedFrames[sourceIndex]
+                    if let palette {
+                        return palette.indices(bytes, width: settings.width, dither: settings.effectiveDither)
+                    }
+                    if let directPNG {
+                        try directPNG.add(bytes, milliseconds: Int(delayTicks))
+                    } else if let webp {
+                        guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else {
+                            throw Self.webpError(webp)
+                        }
+                    }
+                    return nil
                 }
-                if let palette, let gif {
-                    try gif.add(palette.indices(bytes, width: settings.width, dither: settings.effectiveDither), delay: delay)
-                } else if let png {
-                    try png.add(bytes, milliseconds: Int(delayTicks))
-                } else if let webp {
-                    guard bytes.withUnsafeBufferPointer({ LoopsmithWebPAdd(webp, $0.baseAddress, Int32(settings.width*4), Int32(timestamp)) }) != 0 else {
-                        throw webpError(webp)
+                if let indices, let indexedWriter {
+                    if overlapMapping {
+                        // One outstanding write keeps memory bounded and submissions in order.
+                        _ = try await writes.next()
+                        try Task.checkCancellation()
+                        writes.addTask { try await indexedWriter.add(indices, ticks: delayTicks) }
+                    } else {
+                        try await indexedWriter.add(indices, ticks: delayTicks)
                     }
                 }
+                if webp != nil { timestamp += Int(delayTicks) }
+                // Divide first so the last Automatic GIF frame reaches finishingProgress exactly.
+                let fraction = Double(outputIndex + 1) / progressSteps
+                await progress(paletteProgress + (framesDone - paletteProgress) * fraction)
             }
-            if webp != nil { timestamp += Int(delayTicks) }
-            // Divide first so the last Automatic GIF frame reaches finishingProgress exactly.
-            let fraction = Double(outputIndex + 1) / progressSteps
-            await progress(paletteProgress + (framesDone - paletteProgress) * fraction)
-        }
-        if renderedFrames.isEmpty {
-            try await processFrames(order, consume: encodeFrame)
-        } else {
-            for index in order.indices { try await encodeFrame(index, nil) }
+            if renderedFrames.isEmpty {
+                try await processFrames(order, consume: encodeFrame)
+            } else {
+                for index in order.indices { try await encodeFrame(index, nil) }
+            }
+            try await writes.waitForAll()
         }
         try Task.checkCancellation()
-        try gif?.finish()
+        try await indexedWriter?.finish()
         if let destination = automaticGIF {
             let finished = CGImageDestinationFinalize(destination)
             try Task.checkCancellation()
@@ -309,10 +374,10 @@ public actor AnimationExporter {
         let outcome: AnimationExportOutcome
         if let webp {
             var animated: Int32 = 0
-            guard LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path, &animated) != 0 else { throw webpError(webp) }
+            guard LoopsmithWebPFinish(webp, Int32(timestamp), temporary.path, &animated) != 0 else { throw Self.webpError(webp) }
             outcome = animated != 0 ? .asRequested : .stillImage
-        } else if let png {
-            try png.finish()
+        } else if settings.format == .apng {
+            try directPNG?.finish()
             outcome = try Self.verifyPNG(at: temporary, settings: settings)
         } else {
             outcome = .asRequested

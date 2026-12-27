@@ -222,7 +222,7 @@ struct CompressionTests {
         let settings = ExportSettings(start: 0, end: 0.4, fps: 10, width: 96, height: 64, crop: Crop(),
                                       format: .apng, colors: 16, grayscale: mode == .grayscale, reduceAPNGColors: mode == .indexed)
         let palette = mode == .indexed ? IndexedPalette.fixed(colors: 16, reservingTransparency: true) : nil
-        let writer = try APNGWriter(url: result, settings: settings, palette: palette, allowKey: true)
+        let writer = try APNGWriter(url: result, settings: settings, palette: palette?.rgb, allowKey: true)
         var pictures = [[UInt8]]()
         var state: UInt32 = 123
         var rgba = [UInt8]()
@@ -238,16 +238,19 @@ struct CompressionTests {
                 rgba.replaceSubrange(0..<4, with: [0, 0, 0, 255])
                 rgba.replaceSubrange((rgba.count-4)..<rgba.count, with: [255, 255, 255, 255])
             }
-            try writer.add(rgba, milliseconds: 100)
             if let palette {
                 let indices = palette.indices(rgba, width: 96, dither: settings.dither)
+                try writer.addIndices(indices, milliseconds: 100)
                 var expected = rgba
                 for (i, index) in indices.enumerated() {
                     let offset = Int(index) * 3
                     for c in 0..<3 { expected[4*i+c] = palette.rgb[offset+c] }
                 }
                 pictures.append(expected)
-            } else { pictures.append(rgba) }
+            } else {
+                try writer.add(rgba, milliseconds: 100)
+                pictures.append(rgba)
+            }
         }
         try writer.finish()
         let data = try Data(contentsOf: result)

@@ -24,6 +24,47 @@ struct PaletteHistogram {
         }
     }
 
+    /// Partition at the first key reaching half the weight, keeping both sides nonempty.
+    /// The caller orders equal channel values by their original packed RGB key.
+    static func weightedSplit(_ keys: inout [Int], weights: [Int], population: Int,
+                              less: (Int, Int) -> Bool) throws -> Int {
+        var low = 0, high = keys.count, target = population / 2
+        // Bound partition work even on hostile pivot sequences. Sort the remaining
+        // range for small boxes or after six full passes' worth of comparisons.
+        var budget = keys.count * 6
+        while high - low > 24 && budget >= high - low {
+            try Task.checkCancellation()
+            budget -= high - low
+            let middle = (low + high) / 2
+            let last = high - 1
+            if less(keys[middle], keys[low]) { keys.swapAt(middle, low) }
+            if less(keys[last], keys[low]) { keys.swapAt(last, low) }
+            if less(keys[middle], keys[last]) { keys.swapAt(middle, last) }
+            let pivot = keys[last]
+            var split = low, weight = 0
+            for i in low..<last where less(keys[i], pivot) {
+                weight += weights[keys[i]]
+                keys.swapAt(split, i)
+                split += 1
+            }
+            keys.swapAt(split, last)
+            if target <= weight {
+                high = split
+            } else {
+                target -= weight + weights[pivot]
+                if target <= 0 { return min(split + 1, keys.count - 1) }
+                low = split + 1
+            }
+        }
+        try Task.checkCancellation()
+        keys[low..<high].sort(by: less)
+        for i in low..<high {
+            target -= weights[keys[i]]
+            if target <= 0 { return min(i + 1, keys.count - 1) }
+        }
+        preconditionFailure("Inconsistent palette weights")
+    }
+
     func palette(colors: Int) throws -> [UInt8] {
         try Task.checkCancellation()
         // Stable key order resolves split ties and keeps floating-point sums reproducible.
@@ -40,10 +81,11 @@ struct PaletteHistogram {
             let population: Int
             let channel: Int
             let priority: Double
+            let parentChannel: Int
         }
 
         // Scan once per box without allocating a temporary array for each axis.
-        func box(_ keys: [Int]) -> Box {
+        func box(_ keys: [Int], parentChannel: Int = 0) -> Box {
             var low = labs[keys[0]], high = low
             var population = 0
             for key in keys {
@@ -57,7 +99,12 @@ struct PaletteHistogram {
             let spans = high - low
             let channel = (0..<3).max { spans[$0] < spans[$1] }!
             return Box(keys: keys, population: population, channel: channel,
-                       priority: spans[channel] * Double(population).squareRoot())
+                       priority: spans[channel] * Double(population).squareRoot(), parentChannel: parentChannel)
+        }
+
+        func less(_ a: Int, _ b: Int, on channel: Int) -> Bool {
+            let x = labs[a][channel], y = labs[b][channel]
+            return x == y ? a < b : x < y
         }
 
         var boxes = [box(Array(labs.indices))]
@@ -66,23 +113,22 @@ struct PaletteHistogram {
             let candidates = boxes.indices.filter { boxes[$0].keys.count > 1 }
             guard let index = candidates.max(by: { boxes[$0].priority < boxes[$1].priority }) else { break }
             let old = boxes.remove(at: index)
-            let sorted = old.keys.sorted { a, b in
-                let x = labs[a][old.channel], y = labs[b][old.channel]
-                return x == y ? a < b : x < y
+            var keys = old.keys
+            let split = try Self.weightedSplit(&keys, weights: weights, population: old.population) {
+                less($0, $1, on: old.channel)
             }
-            var sum = 0, split = 1
-            for i in 0..<(sorted.count-1) {
-                sum += weights[sorted[i]]; split = i+1
-                if sum >= old.population/2 { break }
-            }
-            boxes.append(box(Array(sorted[..<split])))
-            boxes.append(box(Array(sorted[split...])))
+            boxes.append(box(Array(keys[..<split]), parentChannel: old.channel))
+            boxes.append(box(Array(keys[split...]), parentChannel: old.channel))
         }
         // Seed both the centers and the first search from the median-cut boxes.
         var assignments = [Int](repeating: 0, count: labs.count)
-        var centers = boxes.enumerated().map { index, box in
+        var centers = try boxes.enumerated().map { index, box in
+            try Task.checkCancellation()
+            // Restore the parent split's order only at leaves, so floating-point
+            // sums match a full sort at every split.
+            let keys = box.keys.sorted { less($0, $1, on: box.parentChannel) }
             var sum = SIMD3<Double>.zero
-            for key in box.keys {
+            for key in keys {
                 assignments[key] = index
                 sum += labs[key] * Double(weights[key])
             }
