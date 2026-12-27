@@ -980,10 +980,14 @@ import LoopsmithCore
                     && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
                     && (1.05..<4).contains(editor.player.currentTime().seconds)
             }
-            editor.pause()
-            try await eventually("the pause on the replica to finish") {
-                editor.seekID == nil && showing(editor, editor.playhead)
+            // Establish a fixed starting frame inside the replica. Pausing at an
+            // arbitrary clock tick can seek back to the exact loop boundary.
+            let replica = try #require(editor.player.currentItem)
+            editor.seek(1.5)
+            try await eventually("the replica to settle at 1.5 s") {
+                editor.seekID == nil && showing(editor, 1.5) && layer.isReadyForDisplay
             }
+            #expect(editor.player.currentItem === replica)
         }
         let original = try #require(editor.player.currentItem)
         try await eventually("the first picture") { layer.isReadyForDisplay }
