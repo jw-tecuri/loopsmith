@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Live filter playback and export
+
+On the Apple M2, changing the composition on a playing item sometimes left the clock frozen while the player reported rate 1. Removing a composition directly from the paused item could also fail with “Operation Stopped”. During playback, parameter edits now update the renderer snapshot. Changes that require a different composition prepare a new item and resume at the displayed frame. A paused item redraws in place after any pending scrub. The three filter playback tests passed 12 consecutive runs after this change. They check actual pixel changes, scrubbing, clip replacement, crop adjustment, a complete filtered wrap and restoring native playback.
+
+A 72-frame filtered GIF exposed a sampling error. Cached exports included more than the intended 60 palette samples. The regression test compares the global GIF color table with one built independently from the 60 selected positions. Cancellation during filtered palette preparation preserved the destination. With filters off, 74 optimized-build GIF and APNG files matched the saved cache study baselines byte for byte.
+
 ## Playback after a loop
 
 [The Swift 6 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/52279416718) timed out during the setup seek before the forward marker step. [The next run](https://github.com/jw-tecuri/loopsmith/actions/runs/52281301012) passed both marker cases but timed out during the equivalent setup seek before the jump sequence. Neither log identified which seek condition failed.

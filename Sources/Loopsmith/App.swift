@@ -292,7 +292,11 @@ final class Editor: ObservableObject {
     private func schedulePreview() {
         guard refreshTask == nil, !filters.isEmpty || playbackFilters.current != nil else { return }
         refreshTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(33))
+            // Installing a composition during a scrub can interrupt the seek.
+            // Keep coalescing edits until the player reaches its latest target.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(33))
+            } while self?.seeking == true
             guard let self else { return }
             refreshTask = nil
             guard let asset, let info else { return }
@@ -300,18 +304,19 @@ final class Editor: ObservableObject {
             guard next != playbackFilters.current else { return }
             previewIncludesCrop = next?.editing == false
             openingFrame = nil
-            if playing, !seeking, let next, playbackFilters.updateInPlace(next) {
+            if playing, let next, playbackFilters.updateInPlace(next) {
                 updateOpeningFrame()
                 return
             }
-            // Refresh a paused picture with a new composition. Never change
-            // preloaded loop replicas in place, which can stall the queue.
-            let resume = seeking ? playhead : shownTime
-            if playing { player.pause() }
-            playbackFilters.configure(next, asset: asset, info: info, item: player.currentItem)
             if playing {
-                loopSelection(resumingAt: resume)
+                // Changing a running item's composition can leave its clock
+                // stuck at rate 1. Prepare the replacement before switching.
+                let resume = shownTime
+                playbackFilters.configure(next, asset: asset, info: info, pausedItem: nil)
+                loopSelection(resumingAt: resume, replaceCurrent: true)
             } else {
+                // Keep the exact paused picture and rebuild the queue on Play.
+                playbackFilters.configure(next, asset: asset, info: info, pausedItem: player.currentItem)
                 loopRange = nil
                 updateOpeningFrame()
             }
@@ -359,7 +364,7 @@ final class Editor: ObservableObject {
     }
     /// Only the first pass may start outside the selection. All queued replicas
     /// start at Start and wrap at the exclusive end, without a seek at the seam.
-    private func loopSelection(resumingAt time: Double?) {
+    private func loopSelection(resumingAt time: Double?, replaceCurrent: Bool = false) {
         guard let info, let asset else { return }
         let end = selectionEnd
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
@@ -371,10 +376,10 @@ final class Editor: ObservableObject {
         let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
         if time != nil {
-            let item = player.currentItem ?? makeItem(asset)
-            if player.currentItem == nil { player.insert(item, after: nil) }
+            let item = replaceCurrent ? makeItem(asset) : player.currentItem ?? makeItem(asset)
             item.forwardPlaybackEndTime = playTail ? info.time(info.duration) : range.end
-            firstPass = (item, owner, playTail)
+            if item !== player.currentItem { player.replaceCurrentItem(with: item) }
+            firstPass = (item, replaceCurrent ? nil : owner, playTail)
         } else {
             // A live trim excluded the displayed picture. Start with a fresh
             // loop replica so the old frame cannot leak into the new range.

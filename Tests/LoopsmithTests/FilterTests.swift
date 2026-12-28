@@ -69,6 +69,35 @@ struct FilterTests {
 }
 
 extension EditorTests {
+    private func firstPixel(_ output: AVPlayerItemVideoOutput, on item: AVPlayerItem) -> [UInt8]? {
+        guard let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil),
+              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        return Array(UnsafeRawBufferPointer(start: base, count: 4))
+    }
+
+    @Test func filterEditDuringScrubbingUsesFinalTargetAndResetsOnNewClip() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let kind = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Invert" })
+        editor.seek(1.7)
+        editor.addFilter(kind)
+        editor.seek(0.2)
+        editor.seek(1.1)
+        try await eventually("last scrubbed position with the new filter") {
+            editor.seekID == nil && showing(editor, 1.1) && editor.player.currentItem?.videoComposition != nil
+        }
+        #expect(!editor.playing && editor.settings.filters == editor.filters)
+        editor.load(try await helper.fixture(in: folder, rotated: true))
+        await editor.importTask?.value
+        #expect(editor.error == nil && editor.info?.height == 80)
+        #expect(editor.filters.isEmpty && !editor.showingFilters && !editor.previewIncludesCrop)
+        #expect(editor.player.currentItem?.videoComposition == nil)
+    }
+
     @Test func controlEditsChangePausedAndPlayingPixelsWithoutReplacingTheItem() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -85,11 +114,7 @@ extension EditorTests {
         func checkBrightness(_ value: Double) async throws {
             editor.filters[0].values["inputBrightness"] = value
             try await eventually("brightness \(value) on the visible frame") {
-                guard layer.isReadyForDisplay, let buffer = output.copyPixelBuffer(
-                    forItemTime: item.currentTime(), itemTimeForDisplay: nil) else { return false }
-                CVPixelBufferLockBaseAddress(buffer, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-                let pixel = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+                guard layer.isReadyForDisplay, let pixel = firstPixel(output, on: item) else { return false }
                 return value > 0 ? pixel[1] > 225 : pixel[2] < 30
             }
         }
@@ -120,12 +145,8 @@ extension EditorTests {
             var last: [UInt8] = []
             try await eventually("red channel high = \(red), last \(last), error \(editor.error ?? "none")") {
                 guard layer.isReadyForDisplay, editor.seekID == nil,
-                      let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
-                else { return false }
-                CVPixelBufferLockBaseAddress(buffer, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-                let pixel = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-                last = Array(UnsafeBufferPointer(start: pixel, count: 4))
+                      let pixel = firstPixel(output, on: item) else { return false }
+                last = pixel
                 return red ? (pixel[2] > 200 && pixel[1] < 100) : (pixel[2] < 165 && pixel[1] > 220 && pixel[0] > 220)
             }
         }
@@ -139,9 +160,19 @@ extension EditorTests {
         editor.togglePlayback()
         try await eventually("playing the original") { editor.player.timeControlStatus == .playing }
         editor.filters[0].enabled = true
-        try await eventually( "a filtered loop replica, clock \(editor.player.currentTime().seconds), playing \(editor.playing), " + "rate \(editor.player.rate), same \(item === editor.player.currentItem), ready \(layer.isReadyForDisplay), " + "compositions \(editor.player.items().map { $0.videoComposition != nil }), error \(editor.error ?? "none")" ) {
+        try await eventually(
+            "a filtered loop replica, clock \(editor.player.currentTime().seconds), rate \(editor.player.rate), "
+                + "same item \(item === editor.player.currentItem), ready \(layer.isReadyForDisplay), "
+                + "compositions \(editor.player.items().map { $0.videoComposition != nil }), error \(editor.error ?? "none")"
+        ) {
             editor.player.currentItem !== item && editor.player.currentItem?.videoComposition != nil
                 && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
+        }
+        let first = try #require(editor.player.currentItem)
+        try await eventually("a complete wrap with the effect still active") {
+            editor.player.currentItem !== first && editor.player.currentItem?.videoComposition != nil
+                && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
+                && (0.25..<1.0).contains(editor.player.currentTime().seconds)
         }
         editor.cropping = true
         editor.crop = Crop(x: 0, y: 0, width: 0.5, height: 1)
@@ -153,7 +184,7 @@ extension EditorTests {
             editor.playing && editor.previewIncludesCrop && editor.openingFrame?.width == editor.width
         }
         editor.filters.removeAll()
-        try await eventually("native playback restored on the next loop") {
+        try await eventually("native playback restored") {
             editor.playing && editor.player.timeControlStatus == .playing
                 && editor.player.currentItem != nil && editor.player.currentItem?.videoComposition == nil
         }

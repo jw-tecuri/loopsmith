@@ -43,7 +43,8 @@ final class PlaybackFilters {
 
     /// Setting a live item's composition back to nil can fail with "Operation Stopped".
     /// Bypass the stack on this item and leave future items on the native path.
-    func configure(_ next: FilterPreview?, asset: AVAsset, info: VideoInfo, item: AVPlayerItem?) {
+    func configure(_ next: FilterPreview?, asset: AVAsset, info: VideoInfo, pausedItem: AVPlayerItem?) {
+        guard next != nil || pausedItem != nil else { reset(); return }
         let state = next.map { OSAllocatedUnfairLock(initialState: $0) }
         snapshot = state
         let video = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
@@ -57,6 +58,6 @@ final class PlaybackFilters {
         video.renderSize = next?.size ?? CGSize(width: info.width, height: info.height)
         video.frameDuration = info.time(info.frameInterval)
         composition = next == nil ? nil : video
-        item?.videoComposition = video
+        pausedItem?.videoComposition = video
     }
 }
