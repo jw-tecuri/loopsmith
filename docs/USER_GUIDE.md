@@ -31,21 +31,24 @@ Exports use the picture shown at each sample time, based on the source frame tim
 
 ## Filters
 
-Open the **Filters** tab in the sidebar and choose **Add Filter**, or choose an effect from the **Filters** menu. The video updates while playing and while paused. Color Controls, Exposure, Gamma, Hue, Vibrance and White Point start at neutral settings. Adjust a slider or color to see a change.
+Open the **Filters** tab in the sidebar and choose **Add Filter**, or choose an effect from the **Filters** menu. Hover over a filter’s title or checkbox to see what it does. The video updates while playing and while paused. Color Controls, Exposure, Gamma, Hue, Vibrance and White Point start at neutral settings. Adjust a slider or color to see a change. The tick below each slider marks its default value.
 
-The stack runs from top to bottom. Use the arrows to change the order, uncheck an effect to bypass it, or use the circular arrow to restore its original values. The trash button removes one effect. **Remove All Filters** clears the stack. Switching back to **Export** keeps the stack active. Opening another video clears it. The original file stays untouched.
+The stack runs from top to bottom. Repeated filters are numbered in stack order, including disabled filters. For example, the second Gaussian Blur appears as **Gaussian Blur (2)**. Use the arrows to change the order, uncheck an effect to bypass it, or use the circular arrow to restore its original values. The trash button removes one effect. **Remove All Filters** clears the stack. Switching back to **Export** keeps the stack active. Opening another video clears it. The original file stays untouched.
 
 | Group | Filters |
 | --- | --- |
-| Blur | Box Blur, Disc Blur, Gaussian Blur, Median |
-| Color Adjust | Color Controls, Exposure Adjust, Gamma Adjust, Hue Adjust, Vibrance, White Point Adjust |
-| Color Effect | Invert, Monochrome, False Color, Sepia Tone, Vignette, Maximum Component, Minimum Component |
-| Halftone | CMYK Halftone, Dot Screen |
-| Photo Effect | Chrome, Fade, Instant, Mono, Noir, Process, Tonal, Transfer |
-| Sharpen | Sharpen |
-| Stylize | Comic Effect, Line Overlay |
+| Light & Color | Color Controls, Exposure, Shadows & Highlights, Gamma, Tone Curve, Temperature & Tint, White Point, Hue, Vibrance |
+| Color Effects | Invert, Monochrome, Sepia, False Color, Posterize, Thermal, X-Ray, Maximum Channel, Minimum Channel |
+| Blur | Gaussian Blur, Box Blur, Disc Blur, Motion Blur, Zoom Blur |
+| Detail & Noise | Sharpen, Unsharp Mask, Noise Reduction, Median Filter |
+| Lighting | Bloom, Gloom, Vignette |
+| Halftone | CMYK Halftone, Dot Screen, Line Screen, Hatched Screen, Circular Screen |
+| Pixel & Mosaic | Pixelate, Hexagonal Pixelate, Crystallize, Pointillize |
+| Drawing & Edges | Comic, Line Drawing, Edges |
+| Distortion | Bump, Pinch, Twirl, Vortex, Light Tunnel |
+| Photo Looks | Chrome, Fade, Instant, Mono, Noir, Process, Tonal, Transfer |
 
-Effects run on the cropped picture at the chosen output size. Radius and halftone width use output pixels. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
+Effects run on the cropped picture at the chosen output size. Pixel-based radii and halftone widths use output pixels. Distortion effects are centered on the output and use a radius expressed as a percentage of its shorter side. Tone Curve adjusts the shadows, midtones and highlights with fixed black and white endpoints. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
 
 ## Export and preview
 

@@ -2,6 +2,14 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Filter catalog and preview bounds
+
+Playback could crash when AVFoundation supplied a Core Image frame with infinite extent. Its width and height can be finite numbers too large to convert to integers. The renderer now bounds that frame to the source video before calculating the crop. A regression test uses an unbounded red image and inverts the right half. It checks the filtered output size, the original and inverted pixels while editing the crop, and an empty input.
+
+The filter study covered 14 clips at seven long-edge sizes from 320 to 1920 pixels on an Apple M2. Across the 25 selected additions, short playback probes observed 27,805 of 27,825 expected frames. Median first-frame luma SSIM against decoded full-color APNG was 0.9991. Edge Work showed large preview differences. Bokeh Blur dropped frames in the full sweep, though isolated repeats played smoothly. Both were left out.
+
+At default settings all 25 additions matched their prototypes byte for byte in RGBA on 320 × 180 and 540 × 960 checkerboards. Both slider extremes rendered at each size. These checks used macOS 27.3.1. The macOS 14 check covered SDK availability only.
+
 ## Live filter playback and export
 
 On the Apple M2, changing the composition on a playing item sometimes left the clock frozen while the player reported rate 1. Removing a composition directly from the paused item could also fail with “Operation Stopped”. During playback, parameter edits now update the renderer snapshot. Changes that require a different composition prepare a new item and resume at the displayed frame. A paused item redraws in place after any pending scrub. The three filter playback tests passed 12 consecutive runs after this change. They check actual pixel changes, scrubbing, clip replacement, crop adjustment, a complete filtered wrap and restoring native playback.

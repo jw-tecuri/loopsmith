@@ -34,6 +34,17 @@ private struct FilterChoices: View {
 
 struct FilterControls: View {
     @ObservedObject var model: Editor
+    private static let actionPadding: CGFloat = 2.5
+
+    static func rows(for filters: [VideoFilter]) -> [(filter: VideoFilter, title: String)] {
+        var counts: [String: Int] = [:]
+        return filters.map { filter in
+            let kind = filter.kind
+            let number = counts[kind.name, default: 0] + 1
+            counts[kind.name] = number
+            return (filter, number == 1 ? kind.title : "\(kind.title) (\(number))")
+        }
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -46,9 +57,9 @@ struct FilterControls: View {
                 ScrollViewReader { reader in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            ForEach(model.filters) { filter in
+                            ForEach(Self.rows(for: model.filters), id: \.filter.id) { row in
                                 Divider()
-                                controls(for: filter).id(filter.id)
+                                controls(for: row.filter, title: row.title).id(row.filter.id)
                             }
                         }
                         .padding(.trailing, 14)
@@ -69,7 +80,7 @@ struct FilterControls: View {
 
     // Color panels and slider gestures can outlive a row. Resolve the ID at
     // write time so a move or removal never edits the neighboring filter.
-    private func controls(for filter: VideoFilter) -> some View {
+    private func controls(for filter: VideoFilter, title: String) -> some View {
         let stack = $model.filters
         let binding = Binding(get: {
             stack.wrappedValue.first { $0.id == filter.id } ?? filter
@@ -79,7 +90,10 @@ struct FilterControls: View {
             }
         })
         return VStack(alignment: .leading, spacing: 6) {
-            Toggle(filter.kind.title, isOn: binding.enabled).fontWeight(.medium)
+            Toggle(title, isOn: binding.enabled)
+                .font(.system(size: 14, weight: .bold))
+                .controlHelp(filter.kind.help)
+                .padding(.bottom, Self.actionPadding + (filter.kind.parameters.isEmpty ? 0 : 5))
             ForEach(filter.kind.parameters, id: \.key) { parameter in
                 FilterParameterControl(filter: binding, parameter: parameter)
                     .disabled(!filter.enabled)
@@ -99,13 +113,17 @@ struct FilterControls: View {
                 action("Remove filter", "trash") { model.filters.removeAll { $0.id == filter.id } }
             }
             .controlSize(.small)
+            .padding(.top, Self.actionPadding)
         }
     }
 
     private func action(_ label: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
-        Button(label, systemImage: symbol, action: perform)
-            .labelStyle(.iconOnly)
-            .buttonHelp(label)
+        Button(action: perform) {
+            Label(label, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .frame(height: 14)
+        }
+        .buttonHelp(label)
     }
 
     private func move(_ id: UUID, by offset: Int) {
@@ -123,21 +141,22 @@ private struct FilterParameterControl: View {
         let key = parameter.key
         switch parameter.control {
         case let .slider(range, initial):
-            // Quantize the stored value without drawing a tick for every step.
-            let precision = range.upperBound >= 50 ? 1.0 : 100.0
+            // Round in the binding so a large range never creates thousands of native ticks.
             let value = Binding(get: { filter.values[key] ?? initial }, set: {
-                filter.values[key] = ($0 * precision).rounded() / precision
+                filter.values[key] = parameter.roundedValue($0)
             })
-            VStack(spacing: 2) {
+            VStack(spacing: SidebarSliderLayout.labelSpacing) {
                 HStack {
                     Text(parameter.label)
                     Spacer()
-                    Text(value.wrappedValue, format: .number.precision(.fractionLength(0...2))).monospacedDigit()
+                    Text(value.wrappedValue, format: .number.precision(.fractionLength(0...parameter.fractionDigits))).monospacedDigit()
                 }
-                .font(.system(size: 12))
-                Slider(value: value, in: range)
+                DefaultValueSlider(value: value, range: range, defaultValue: initial)
+                    .accessibilityValue(value.wrappedValue.formatted())
                     .accessibilityLabel(parameter.label)
+                    .controlHelp("The tick marks the default of \(initial.formatted()).")
             }
+            .padding(.bottom, 6)
         case let .color(initial):
             let color = Binding<Color>(get: {
                 let rgb = filter.colors[key] ?? initial

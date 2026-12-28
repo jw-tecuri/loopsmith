@@ -21,7 +21,6 @@ extension DitherMethod {
 
 struct ContentView: View {
     @ObservedObject var model: Editor
-    private var webpThumbInset = State<CGFloat?>(initialValue: nil)
     @Environment(\.openWindow) private var openWindow
 
     init(model: Editor) {
@@ -362,13 +361,13 @@ struct ContentView: View {
                 Divider()
                 integerControl("Frame step", value: $model.frameStep, range: 1...model.maximumFrameStep,
                                help: "Export every Nth frame of the source, for uniform motion. Each exported frame lasts N source frames at 100% speed.")
-                VStack(spacing: 4) {
+                VStack(spacing: SidebarSliderLayout.labelSpacing) {
                     HStack {
                         Text("Speed (%)").font(.system(size: 12))
                         Spacer()
                         Text("\(model.speedPercent.formatted(.number.precision(.fractionLength(0...1))))%").monospacedDigit()
                     }
-                    SpeedSlider(speed: $model.speedPercent).frame(height: 25)
+                    SpeedSlider(speed: $model.speedPercent).frame(height: SidebarSliderLayout.height)
                 }
                 .controlHelp("At 100% the export plays at source speed. At 200% each frame lasts half as long. At 50% it lasts twice as long. The frame selection, loop delay, and preview speed stay the same.")
                 let step = model.frameStep == 1 ? "Every frame" : "Every \(model.frameStep) frames"
@@ -463,44 +462,14 @@ struct ContentView: View {
         }.disabled(model.info == nil)
     }
 
-    // SwiftUI lays out the alignment rect. AppKit measures the thumb from the full frame.
-    static func measureWebPThumbInset() -> CGFloat {
-        let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
-        slider.numberOfTickMarks = 2
-        guard let cell = slider.cell as? NSSliderCell else { return 0 }
-        return cell.knobRect(flipped: slider.isFlipped).width / 2 - slider.alignmentRectInsets.left
-    }
-
-    static func webpTickPosition(value: Double, width: CGFloat, inset: CGFloat) -> CGFloat {
-        let range = ExportSettings.webpQualityRange
-        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
-        return inset + (width - 2 * inset) * fraction
-    }
-
     @ViewBuilder
     private func webpSlider(_ label: String, value: Binding<Double>, defaultValue: Double, help: String) -> some View {
-        HStack { Text(label); Spacer(); Text("\(Int(value.wrappedValue))").monospacedDigit() }
-        Slider(value: value, in: ExportSettings.webpQualityRange, step: 1)
-            .overlay(alignment: .bottom) {
-                GeometryReader { track in
-                    if let inset = webpThumbInset.wrappedValue {
-                        let x = Self.webpTickPosition(value: defaultValue, width: track.size.width, inset: inset)
-                        Capsule().fill(.secondary).frame(width: 2, height: 6).position(x: x, y: 7)
-                    }
-                }
-                .frame(height: 6)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .onAppear {
-                // AppKit can trigger another layout pass while measuring the knob.
-                // Wait until SwiftUI has finished inserting the slider.
-                guard webpThumbInset.wrappedValue == nil else { return }
-                DispatchQueue.main.async { webpThumbInset.wrappedValue = Self.measureWebPThumbInset() }
-            }
-            .accessibilityLabel("WebP \(label.lowercased())")
-            .accessibilityHint("Default: \(Int(defaultValue))")
-            .controlHelp("\(help) The tick marks the default of \(Int(defaultValue)).")
+        VStack(spacing: SidebarSliderLayout.labelSpacing) {
+            HStack { Text(label); Spacer(); Text("\(Int(value.wrappedValue))").monospacedDigit() }
+            DefaultValueSlider(value: value, range: ExportSettings.webpQualityRange, step: 1, defaultValue: defaultValue)
+                .accessibilityLabel("WebP \(label.lowercased())")
+                .controlHelp("\(help) The tick marks the default of \(Int(defaultValue)).")
+        }
         note(help)
     }
 
@@ -541,7 +510,7 @@ struct ContentView: View {
             set: { if let method = DitherMethod(rawValue: Int($0.rounded())) { model.dither = method } }
         )
         let setting = model.dither.bayerScale.map { "Bayer \($0)" } ?? model.dither.strengthLabel
-        return VStack(spacing: 4) {
+        return VStack(spacing: SidebarSliderLayout.labelSpacing) {
             HStack {
                 Text("Dithering").font(.system(size: 12))
                 Spacer(minLength: 4)
@@ -549,6 +518,7 @@ struct ContentView: View {
             }
             .accessibilityHidden(true)
             Slider(value: strength, in: 0...Double(DitherMethod.bayer0.rawValue), step: 1)
+                .frame(height: SidebarSliderLayout.height)
                 .accessibilityLabel("Dithering")
                 .accessibilityValue(model.dither.strengthLabel)
         }
@@ -590,39 +560,23 @@ struct ContentView: View {
 
 /// Logarithmic speed slider with a tick at each doubling; 100% is centered because the range is
 /// symmetric around it (12.5...800).
-struct SpeedSlider: NSViewRepresentable {
+struct SpeedSlider: View {
     @Binding var speed: Double
     private let range = ExportSettings.speedPercentRange
 
-    func makeCoordinator() -> Coordinator { Coordinator(speed: $speed) }
-
-    func makeNSView(context: Context) -> NSSlider {
-        let slider = NSSlider(value: 0, minValue: log2(range.lowerBound / 100), maxValue: log2(range.upperBound / 100),
-                              target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        slider.numberOfTickMarks = Int(log2(range.upperBound / range.lowerBound).rounded()) + 1
-        slider.tickMarkPosition = .below
-        slider.allowsTickMarkValuesOnly = false
-        slider.isContinuous = true
-        slider.setAccessibilityLabel("Speed (%)")
-        return slider
-    }
-
-    func updateNSView(_ slider: NSSlider, context: Context) {
-        context.coordinator.speed = $speed
-        slider.doubleValue = log2(min(range.upperBound, max(range.lowerBound, speed)) / 100)
-        slider.isEnabled = context.environment.isEnabled
-    }
-
-    final class Coordinator: NSObject {
-        var speed: Binding<Double>
-        init(speed: Binding<Double>) { self.speed = speed }
-        @MainActor @objc func changed(_ slider: NSSlider) {
-            let range = ExportSettings.speedPercentRange
+    var body: some View {
+        let stops = log2(range.lowerBound / 100)...log2(range.upperBound / 100)
+        let position = Binding(get: {
+            log2(min(range.upperBound, max(range.lowerBound, speed)) / 100)
+        }, set: { position in
             // Whole percent from 100% up, tenths below, so the ends land on 12.5% and 800%.
-            let value = 100 * pow(2, slider.doubleValue)
+            let value = 100 * pow(2, position)
             let rounded = value < 100 ? (value * 10).rounded() / 10 : value.rounded()
-            speed.wrappedValue = min(range.upperBound, max(range.lowerBound, rounded))
-        }
+            speed = min(range.upperBound, max(range.lowerBound, rounded))
+        })
+        TickedSlider(value: position, range: stops, ticks: Int((stops.upperBound - stops.lowerBound).rounded()) + 1)
+            .accessibilityLabel("Speed (%)")
+            .accessibilityValue("\(speed.formatted(.number.precision(.fractionLength(0...1))))%")
     }
 }
 

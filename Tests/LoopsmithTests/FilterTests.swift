@@ -8,15 +8,49 @@ import Testing
 struct FilterTests {
     private let kinds = VideoFilter.groups.flatMap(\.filters)
 
+    @MainActor @Test func duplicateTitlesFollowStackOrderIncludingDisabledFilters() throws {
+        let blur = try #require(kinds.first { $0.title == "Gaussian Blur" })
+        let invert = try #require(kinds.first { $0.title == "Invert" })
+        var filters = [VideoFilter(blur), VideoFilter(invert), VideoFilter(blur), VideoFilter(blur)]
+        filters[0].enabled = false
+        let firstID = filters[0].id
+        let rows = FilterControls.rows(for: filters)
+        #expect(rows.map(\.title) == ["Gaussian Blur", "Invert", "Gaussian Blur (2)", "Gaussian Blur (3)"])
+        filters.swapAt(0, 3)
+        let moved = FilterControls.rows(for: filters)
+        #expect(moved.last?.filter.id == firstID)
+        #expect(moved.last?.title == "Gaussian Blur (3)")
+        filters.removeFirst()
+        #expect(FilterControls.rows(for: filters).map(\.title) == ["Invert", "Gaussian Blur", "Gaussian Blur (2)"])
+        filters.remove(at: 1)
+        #expect(FilterControls.rows(for: filters).last?.title == "Gaussian Blur")
+    }
+
+    @Test func filterSlidersRepresentDefaultsAndEndpoints() {
+        for parameter in kinds.flatMap(\.parameters) {
+            guard case let .slider(range, initial) = parameter.control else { continue }
+            #expect(range.lowerBound < range.upperBound)
+            #expect(range.contains(initial))
+            for value in [range.lowerBound, initial, range.upperBound] {
+                #expect(parameter.roundedValue(value) == value)
+            }
+            if range.lowerBound < 0 {
+                #expect(parameter.roundedValue(-0.00001).sign == .plus)
+            }
+        }
+    }
+
     @Test func catalogRendersAtOutputSize() throws {
-        #expect(kinds.count == 30)
-        #expect(Set(kinds.map(\.name)).count == 30)
+        #expect(kinds.count == 55)
+        #expect(Set(kinds.map(\.name)).count == 55)
         let input = CIImage(color: CIColor(red: 0.3, green: 0.5, blue: 0.8))
             .cropped(to: CGRect(x: 0, y: 0, width: 120, height: 90))
         for kind in kinds {
             let effect = try #require(CIFilter(name: kind.name))
-            for parameter in kind.parameters {
-                #expect(effect.inputKeys.contains(parameter.key))
+            #expect(!kind.help.isEmpty)
+            #expect(Set(kind.parameters.map(\.key)).count == kind.parameters.count)
+            for key in VideoFilter(kind).inputs(in: input.extent).keys {
+                #expect(effect.inputKeys.contains(key), "\(kind.name) does not support \(key)")
             }
             let render = try #require(FilterRender(filters: [VideoFilter(kind)], width: 73, height: 51,
                                                    crop: Crop(x: 0.2, y: 0.1, width: 0.6, height: 0.5)))
@@ -27,11 +61,54 @@ struct FilterTests {
         }
     }
 
+    @Test func filterControlsConvertToCoreImageUnits() throws {
+        func filter(_ name: String) throws -> VideoFilter {
+            VideoFilter(try #require(kinds.first { $0.name == name }))
+        }
+        let bounds = CGRect(x: 10, y: 20, width: 120, height: 240)
+        var tunnel = try filter("CILightTunnel")
+        tunnel.values = ["inputRotation": 90, "inputRadiusPercent": 25]
+        let inputs = tunnel.inputs(in: bounds)
+        #expect((inputs["inputCenter"] as? CIVector)?.cgPointValue == CGPoint(x: 70, y: 140))
+        #expect(inputs["inputRadius"] as? CGFloat == 30)
+        #expect(inputs["inputRotation"] as? Double == Double.pi / 2)
+
+        var color = try filter("CITemperatureAndTint")
+        color.values = ["inputTemperature": 7200, "inputTint": -10]
+        let neutral = color.inputs(in: bounds)["inputNeutral"] as? CIVector
+        #expect(neutral?.cgPointValue == CGPoint(x: 7200, y: -10))
+
+        var curve = try filter("CIToneCurve")
+        curve.values = ["inputPoint1": -1, "inputPoint2": 0.6, "inputPoint3": 2]
+        let points = curve.inputs(in: bounds)
+        #expect((points["inputPoint1"] as? CIVector)?.cgPointValue == CGPoint(x: 0.25, y: 0))
+        #expect((points["inputPoint2"] as? CIVector)?.cgPointValue == CGPoint(x: 0.5, y: 0.6))
+        #expect((points["inputPoint3"] as? CIVector)?.cgPointValue == CGPoint(x: 0.75, y: 1))
+    }
+
+    @Test func unboundedPlaybackFrameUsesVideoDimensionsBeforeCropping() throws {
+        let invert = VideoFilter(try #require(kinds.first { $0.title == "Invert" }))
+        let render = try #require(FilterRender(filters: [invert], width: 40, height: 30,
+                                               crop: Crop(x: 0.5, y: 0, width: 0.5, height: 1)))
+        let source = CIImage(color: .red)
+        #expect(source.extent.isInfinite)
+        let size = CGSize(width: 160, height: 90)
+        let output = render.render(source, sourceSize: size)
+        #expect(output.extent == CGRect(x: 0, y: 0, width: 40, height: 30))
+        let editing = render.render(source, editingCrop: true, sourceSize: size)
+        #expect(editing.extent == CGRect(origin: .zero, size: size))
+        let image = try #require(FilterRender.context.createCGImage(editing, from: editing.extent))
+        let pixels = try rgbaBytes(image)
+        #expect(pixels[0] == 255 && pixels[1] == 0)
+        #expect(pixels[120 * 4] == 0 && pixels[120 * 4 + 1] == 255)
+        #expect(render.render(CIImage.empty()).extent.isEmpty)
+    }
+
     @Test func stackOrderBypassAndFilteredPalette() throws {
         let input = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 40))
         let image = try #require(FilterRender.context.createCGImage(input, from: input.extent))
         let invert = VideoFilter(try #require(kinds.first { $0.title == "Invert" }))
-        let maximum = VideoFilter(try #require(kinds.first { $0.title == "Maximum Component" }))
+        let maximum = VideoFilter(try #require(kinds.first { $0.title == "Maximum Channel" }))
         func renderer(_ filters: [VideoFilter]) throws -> FrameRenderer {
             try FrameRenderer(crop: Crop(), width: 192, height: 120, grayscale: false, filters: filters)
         }

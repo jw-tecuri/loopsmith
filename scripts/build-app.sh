@@ -89,7 +89,12 @@ CACHED_DIGEST=
 if [[ -f "$STAMP" ]]; then CACHED_DIGEST="$(<"$STAMP")"; fi
 rm -f "$STAMP"
 if (( CLEAN )) || [[ "$CACHED_DIGEST" != "$DIGEST" ]]; then rm -rf "$SCRATCH"; fi
-swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache"
+# Command Line Tools can record the deployment target as the SDK, which
+# opts the whole app into legacy AppKit controls even on current macOS.
+MINIMUM_MACOS=14.0
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+swift build --package-path "$SOURCE" -c release --arch arm64 --scratch-path "$SCRATCH" --cache-path "$SCRATCH/cache" \
+  -Xlinker -platform_version -Xlinker macos -Xlinker "$MINIMUM_MACOS" -Xlinker "$SDK_VERSION"
 printf '%s\n' "$DIGEST" > "$STAMP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 bash "$SOURCE/scripts/build-icon.sh"
@@ -115,7 +120,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LoopsmithBuildRevision</key><string>${REVISION:-unknown}</string>
 <key>LoopsmithBuildDirty</key><string>$BUILD_DIRTY</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSMinimumSystemVersion</key><string>$MINIMUM_MACOS</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

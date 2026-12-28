@@ -6,19 +6,31 @@ import Testing
 @testable import Loopsmith
 
 struct CompressionTests {
-    @MainActor @Test func webpDefaultTicksMatchNativeThumbCenters() throws {
-        let range = ExportSettings.webpQualityRange
+    @MainActor @Test func defaultTicksMatchNativeThumbCenters() throws {
+        try checkTicks(ExportSettings.webpQualityRange, step: 1,
+                       defaults: [ExportSettings.defaultWebPQuality, ExportSettings.Compression().webpEffort])
+        try checkTicks(-1...1, defaults: [-1, 0, 1])
+        try checkTicks(0.25...4, defaults: [1])
+        try checkTicks(0...2000, defaults: [150])
+    }
+
+    @MainActor private func checkTicks(_ range: ClosedRange<Double>, step: Double? = nil, defaults: [Double]) throws {
         let slider = NSSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
-        slider.numberOfTickMarks = Int(range.upperBound - range.lowerBound) + 1
-        slider.allowsTickMarkValuesOnly = true
+        if let step {
+            slider.numberOfTickMarks = Int(((range.upperBound - range.lowerBound) / step).rounded()) + 1
+            slider.allowsTickMarkValuesOnly = true
+        } else {
+            slider.numberOfTickMarks = 7
+            slider.allowsTickMarkValuesOnly = false
+        }
         let cell = try #require(slider.cell as? NSSliderCell)
-        let inset = ContentView.measureWebPThumbInset()
+        let inset = DefaultValueSlider.measureThumbInset()
         for width: CGFloat in [193, 208] {
             slider.frame = slider.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: width, height: 20))
-            for value in [ExportSettings.defaultWebPQuality, ExportSettings.Compression().webpEffort] {
+            for value in defaults {
                 slider.doubleValue = value
                 let center = cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
-                let tick = ContentView.webpTickPosition(value: value, width: width, inset: inset)
+                let tick = DefaultValueSlider.tickPosition(value: value, range: range, width: width, inset: inset)
                 #expect(abs(center - tick) <= 0.5)
             }
         }

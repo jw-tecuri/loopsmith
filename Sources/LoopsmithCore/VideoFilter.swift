@@ -21,8 +21,16 @@ public struct VideoFilter: Identifiable, Equatable, Sendable {
     public struct Parameter: Equatable, Sendable {
         public let key, label: String
         public let control: Control
+        public let fractionDigits: Int
 
-        init(_ key: String, _ label: String, _ control: Control) {
+        public func roundedValue(_ value: Double) -> Double {
+            let precision = pow(10.0, Double(fractionDigits))
+            let rounded = (value * precision).rounded() / precision
+            return rounded == 0 ? 0 : rounded // Avoid displaying negative zero.
+        }
+
+        init(_ key: String, _ label: String, _ control: Control, digits: Int = 2) {
+            self.fractionDigits = digits
             self.key = "input" + key
             self.label = label
             self.control = control
@@ -32,73 +40,21 @@ public struct VideoFilter: Identifiable, Equatable, Sendable {
     public struct Kind: Equatable, Sendable {
         public let title: String
         public let name: String
+        public let help: String
         public let parameters: [Parameter]
+        let centered: Bool
+        let clampEdges: Bool
 
-        init(_ title: String, _ name: String, _ parameters: [Parameter] = []) {
+        init(_ title: String, _ name: String, _ help: String, _ parameters: [Parameter] = [],
+             centered: Bool = false, clampEdges: Bool = false) {
+            self.help = help
+            self.centered = centered
+            self.clampEdges = clampEdges
             self.title = title
             self.name = "CI" + name
             self.parameters = parameters
         }
     }
-
-    public static let groups: [(title: String, filters: [Kind])] = {
-        let blur = Parameter("Radius", "Radius (px)", .slider(0...100, 8))
-        let intensity = Parameter("Intensity", "Intensity", .slider(0...1, 1))
-        let angle = Parameter("Angle", "Angle (°)", .slider(-180...180, 0))
-        let screen = [Parameter("Width", "Width (px)", .slider(2...50, 8)), angle,
-                      Parameter("Sharpness", "Sharpness", .slider(0...1, 0.7))]
-        let photos = ["Chrome", "Fade", "Instant", "Mono", "Noir", "Process", "Tonal", "Transfer"]
-        return [
-            ("Blur", [
-                Kind("Box Blur", "BoxBlur", [blur]),
-                Kind("Disc Blur", "DiscBlur", [blur]),
-                Kind("Gaussian Blur", "GaussianBlur", [blur]),
-                Kind("Median", "MedianFilter")
-            ]),
-            ("Color Adjust", [
-                Kind("Color Controls", "ColorControls", [
-                    Parameter("Saturation", "Saturation", .slider(0...2, 1)),
-                    Parameter("Brightness", "Brightness", .slider(-1...1, 0)),
-                    Parameter("Contrast", "Contrast", .slider(0.25...4, 1))
-                ]),
-                Kind("Exposure Adjust", "ExposureAdjust", [Parameter("EV", "Exposure (EV)", .slider(-5...5, 0))]),
-                Kind("Gamma Adjust", "GammaAdjust", [Parameter("Power", "Gamma", .slider(0.25...4, 1))]),
-                Kind("Hue Adjust", "HueAdjust", [angle]),
-                Kind("Vibrance", "Vibrance", [Parameter("Amount", "Amount", .slider(-1...1, 0))]),
-                Kind("White Point Adjust", "WhitePointAdjust", [Parameter("Color", "White point", .color(RGB(1, 1, 1)))])
-            ]),
-            ("Color Effect", [
-                Kind("Invert", "ColorInvert"),
-                Kind("Monochrome", "ColorMonochrome", [
-                    Parameter("Color", "Tint", .color(RGB(0.6, 0.45, 0.3))), intensity
-                ]),
-                Kind("False Color", "FalseColor", [
-                    Parameter("Color0", "Shadows", .color(RGB(0.3, 0, 0))),
-                    Parameter("Color1", "Highlights", .color(RGB(1, 0.9, 0.8)))
-                ]),
-                Kind("Sepia Tone", "SepiaTone", [intensity]),
-                Kind("Vignette", "VignetteEffect", [
-                    Parameter("Radius", "Radius (px)", .slider(0...2000, 150)),
-                    Parameter("Intensity", "Intensity", .slider(-1...1, 1)),
-                    Parameter("Falloff", "Falloff", .slider(0...1, 0.5))
-                ]),
-                Kind("Maximum Component", "MaximumComponent"),
-                Kind("Minimum Component", "MinimumComponent")
-            ]),
-            ("Halftone", [
-                Kind("CMYK Halftone", "CMYKHalftone", screen + [
-                    Parameter("GCR", "Gray replacement", .slider(0...1, 1)),
-                    Parameter("UCR", "Undercolor removal", .slider(0...1, 0.5))
-                ]),
-                Kind("Dot Screen", "DotScreen", screen)
-            ]),
-            ("Photo Effect", photos.map { Kind($0, "PhotoEffect" + $0) }),
-            ("Sharpen", [
-                Kind("Sharpen", "SharpenLuminance", [Parameter("Sharpness", "Sharpness", .slider(0...2, 0.4))])
-            ]),
-            ("Stylize", [Kind("Comic Effect", "ComicEffect"), Kind("Line Overlay", "LineOverlay")])
-        ]
-    }()
 
     public let id = UUID()
     public let kind: Kind
@@ -109,26 +65,43 @@ public struct VideoFilter: Identifiable, Equatable, Sendable {
     public init(_ kind: Kind) { self.kind = kind }
 
     func apply(to image: CIImage) -> CIImage {
+        let bounds = image.extent
+        let input = kind.clampEdges ? image.clampedToExtent() : image
+        return input.applyingFilter(kind.name, parameters: inputs(in: bounds)).cropped(to: bounds)
+    }
+
+    /// Convert editor units to Core Image inputs after cropping and scaling.
+    func inputs(in bounds: CGRect) -> [String: Any] {
         var parameters: [String: Any] = [:]
+        if kind.centered {
+            parameters[kCIInputCenterKey] = CIVector(x: bounds.midX, y: bounds.midY)
+        }
+        var neutral = CGPoint(x: 6500, y: 0)
         for parameter in kind.parameters {
             let key = parameter.key
             switch parameter.control {
             case let .slider(range, initial):
                 let value = min(range.upperBound, max(range.lowerBound, values[key] ?? initial))
-                parameters[key] = key == kCIInputAngleKey ? value * .pi / 180 : value
+                switch key {
+                case kCIInputAngleKey, "inputRotation": parameters[key] = value * .pi / 180
+                case "inputRadiusPercent":
+                    parameters[kCIInputRadiusKey] = min(bounds.width, bounds.height) * (value / 100)
+                case "inputTemperature": neutral.x = value
+                case "inputTint": neutral.y = value
+                case "inputPoint1": parameters[key] = CIVector(x: 0.25, y: value)
+                case "inputPoint2": parameters[key] = CIVector(x: 0.5, y: value)
+                case "inputPoint3": parameters[key] = CIVector(x: 0.75, y: value)
+                default: parameters[key] = value
+                }
             case let .color(initial):
                 let rgb = colors[key] ?? initial
                 parameters[key] = CIColor(red: rgb.red, green: rgb.green, blue: rgb.blue)
             }
         }
-        let bounds = image.extent
-        switch kind.name {
-        case "CIVignetteEffect", "CICMYKHalftone", "CIDotScreen":
-            parameters[kCIInputCenterKey] = CIVector(x: bounds.midX, y: bounds.midY)
-        default: break
+        if kind.name == "CITemperatureAndTint" {
+            parameters["inputNeutral"] = CIVector(cgPoint: neutral)
         }
-        let input = kind.name.hasSuffix("Blur") ? image.clampedToExtent() : image
-        return input.applyingFilter(kind.name, parameters: parameters).cropped(to: bounds)
+        return parameters
     }
 }
 
@@ -150,9 +123,21 @@ public struct FilterRender: Equatable, Sendable {
         self.crop = crop
     }
 
-    public func render(_ source: CIImage, editingCrop: Bool = false) -> CIImage {
+    public func render(_ input: CIImage, editingCrop: Bool = false, sourceSize: CGSize? = nil) -> CIImage {
+        // AVFoundation can supply an unbounded image. CGRect.infinite has finite
+        // components too large for Int, so checking isFinite alone isn't enough.
+        let extent = input.extent
+        let source: CIImage
+        if extent.isInfinite {
+            let size = sourceSize ?? CGSize(width: width, height: height)
+            source = input.cropped(to: CGRect(origin: .zero, size: size))
+        } else {
+            source = input
+        }
         let bounds = source.extent
-        var rect = crop.pixelRect(width: Int(bounds.width), height: Int(bounds.height))
+        guard let sourceWidth = Int(exactly: bounds.width.rounded(.down)), sourceWidth > 0,
+              let sourceHeight = Int(exactly: bounds.height.rounded(.down)), sourceHeight > 0 else { return source }
+        var rect = crop.pixelRect(width: sourceWidth, height: sourceHeight)
         rect.origin = CGPoint(x: bounds.minX + rect.minX, y: bounds.maxY - rect.maxY)
         let target = CGRect(x: 0, y: 0, width: width, height: height)
         var image = source.cropped(to: rect).transformed(by: .init(translationX: -rect.minX, y: -rect.minY))

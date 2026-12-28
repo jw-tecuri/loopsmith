@@ -47,15 +47,16 @@ final class PlaybackFilters {
         guard next != nil || pausedItem != nil else { reset(); return }
         let state = next.map { OSAllocatedUnfairLock(initialState: $0) }
         snapshot = state
+        let sourceSize = CGSize(width: info.width, height: info.height)
         let video = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
             guard let effect = state?.withLock({ $0 }) else {
                 request.finish(with: request.sourceImage, context: FilterRender.context)
                 return
             }
-            let image = effect.render.render(request.sourceImage, editingCrop: effect.editing)
+            let image = effect.render.render(request.sourceImage, editingCrop: effect.editing, sourceSize: sourceSize)
             request.finish(with: image, context: FilterRender.context)
         })
-        video.renderSize = next?.size ?? CGSize(width: info.width, height: info.height)
+        video.renderSize = next?.size ?? sourceSize
         video.frameDuration = info.time(info.frameInterval)
         composition = next == nil ? nil : video
         pausedItem?.videoComposition = video
