@@ -2,6 +2,10 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Marker stepping after a loop
+
+[The Swift 6 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/52279416718) timed out during the setup seek to 0.6 s, before the forward step. The log did not identify which condition failed. The test now waits for each replica to be playing between 0.55 and 0.7 s, then seeks to 0.7 s on the third replica before attaching the video output. This leaves time before the wrap at 0.9 s and keeps the setup frame distinct from both starting frames. A timeout reports the clock, item identity, display readiness, seek state and editor error.
+
 ## Rendered frame cache budgets
 
 Compared 64, 128, 256 and 512 MiB cache budgets using the Swift 6 exporter at `5ab45ff` on an Apple M2. Each budget ran once per setting in a fresh process, in shuffled order. All four outputs matched byte for byte in each of 1,196 settings. The 64 MiB threshold for sampling rendered pixels stayed fixed so the palette would not change.

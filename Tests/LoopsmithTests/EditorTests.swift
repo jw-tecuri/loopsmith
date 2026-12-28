@@ -908,18 +908,25 @@ import LoopsmithCore
         try await eventually("the first loop picture") { layer.isReadyForDisplay && editor.player.rate > 0 }
         for _ in 0..<3 {
             let item = try #require(editor.player.currentItem)
+            // The queue can change items before the new clock starts. Wait
+            // for playback with room to seek before the next wrap.
             try await eventually("the next loop picture") {
-                editor.player.currentItem != nil && editor.player.currentItem !== item && layer.isReadyForDisplay
-                    && (0.55..<0.9).contains(editor.player.currentTime().seconds)
+                editor.player.currentItem != nil && editor.player.currentItem !== item
+                    && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
+                    && (0.55..<0.7).contains(editor.player.currentTime().seconds)
             }
         }
         let item = try #require(editor.player.currentItem)
         // A newly attached output can miss the current picture if the first
         // seek lands on the frame already being displayed. Settle on a distinct
         // interior frame before attaching it and seeking to either marker.
-        editor.seek(0.6)
-        try await eventually("the loop replica to settle at 0.6 s") {
-            editor.seekID == nil && showing(editor, 0.6) && layer.isReadyForDisplay
+        editor.seek(0.7)
+        try await eventually(
+            "the loop replica to settle at 0.7 s, clock \(editor.player.currentTime().seconds), "
+                + "same item \(editor.player.currentItem === item), ready \(layer.isReadyForDisplay), "
+                + "seeking \(editor.seekID != nil), error \(editor.error ?? "none")"
+        ) {
+            editor.seekID == nil && showing(editor, 0.7) && layer.isReadyForDisplay
         }
         try #require(editor.player.currentItem === item)
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
