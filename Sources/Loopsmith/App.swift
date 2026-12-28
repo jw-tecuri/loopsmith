@@ -383,7 +383,7 @@ final class Editor: ObservableObject {
             if replaceCurrent {
                 // Seeking the player after swapping compositions can leave its
                 // clock frozen at rate 1. Set the new item's start before enqueueing.
-                item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
             } else {
                 seekAfterQueue = target
             }

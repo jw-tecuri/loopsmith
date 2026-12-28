@@ -9,10 +9,17 @@ enum SidebarSliderLayout {
 struct DefaultValueSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
-    var step: Double? = nil
+    let step: Double?
     let defaultValue: Double
     private static let thumbCenterInset = measureThumbInset()
     private var thumbInset = State<CGFloat?>(initialValue: nil)
+
+    init(value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, defaultValue: Double) {
+        _value = value
+        self.range = range
+        self.step = step
+        self.defaultValue = defaultValue
+    }
 
     @ViewBuilder private var slider: some View {
         if let step {
