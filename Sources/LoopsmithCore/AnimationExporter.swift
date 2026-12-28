@@ -252,59 +252,53 @@ public actor AnimationExporter {
         var palette: IndexedPalette?
         let reuseFrames = Self.canReuseRenderedFrames(settings)
         let preparationProgress = settings.usesOptimizedPalette || reuseFrames ? 0.2 : 0.0
-        if settings.usesPalette {
-            let reserve = settings.reservesTransparency
-            func samplePalette(_ add: ([UInt8]) -> Void) async throws {
-                let samples = min(Self.paletteSampleLimit, settings.sourceFrameCount)
-                // Cached clips will encode from the stored bytes. The other path has no source buffer yet.
-                defer { renderer.releaseSource() }
-                let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
-                let sampleRendered = Self.samplesRenderedFrames(settings)
-                let visits = reuseFrames ? Array(0..<settings.sourceFrameCount) : indices
-                let sampleIndices = Set(indices)
-                try await processFrames(visits) { position, frame in
-                    try autoreleasepool {
-                        if reuseFrames {
-                            let pixels = try renderer.pixels(frame)
-                            renderedFrames.append(pixels)
-                            if sampleRendered {
-                                add(try renderer.paletteSample(pixels))
-                                return
-                            }
-                        }
-                        // The encoding cache can extend beyond the rendered sampling limits.
-                        if sampleIndices.contains(visits[position]) {
-                            add(try renderer.paletteSample(frame))
+        // A single forward pass fills the cache and collects any palette samples.
+        func prepareFrames(_ addSample: (([UInt8]) -> Void)? = nil) async throws {
+            defer { renderer.releaseSource() }
+            let count = settings.sourceFrameCount
+            let samples = addSample == nil ? 0 : min(Self.paletteSampleLimit, count)
+            let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (count - 1) / (samples - 1) }
+            let sampleRendered = Self.samplesRenderedFrames(settings)
+            let visits = reuseFrames ? Array(0..<count) : indices
+            let sampleIndices = Set(indices)
+            try await processFrames(visits) { position, frame in
+                try autoreleasepool {
+                    if reuseFrames {
+                        let pixels = try renderer.pixels(frame)
+                        renderedFrames.append(pixels)
+                        if sampleRendered {
+                            addSample?(try renderer.paletteSample(pixels))
+                            return
                         }
                     }
-                    await progress(preparationProgress * Double(position + 1) / Double(visits.count))
+                    if let addSample, sampleIndices.contains(visits[position]) {
+                        addSample(try renderer.paletteSample(frame))
+                    }
                 }
-                try Task.checkCancellation()
+                await progress(preparationProgress * Double(position + 1) / Double(visits.count))
             }
-            if settings.usesOptimizedPalette {
-                if settings.grayscale {
-                    var histogram = GrayscaleHistogram()
-                    try await samplePalette { histogram.add($0) }
-                    palette = IndexedPalette(grayscale: histogram, colors: settings.colors, reservingTransparency: reserve)
-                } else {
-                    var histogram = PaletteHistogram()
-                    try await samplePalette { histogram.add($0) }
-                    let rgb = try histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
-                    palette = IndexedPalette(optimizedRGB: rgb, reservingTransparency: reserve)
-                }
-            } else if settings.grayscale {
-                palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
-            } else { palette = .fixed(colors: settings.colors, reservingTransparency: reserve) }
-        }
-        if reuseFrames && !settings.usesOptimizedPalette {
-            // Fixed palettes and Automatic GIF have no sampling pass to fill the cache.
-            let forward = Array(0..<settings.sourceFrameCount)
-            try await processFrames(forward) { position, frame in
-                renderedFrames.append(try autoreleasepool { try renderer.pixels(frame) })
-                await progress(preparationProgress * Double(position + 1) / Double(forward.count))
-            }
-            renderer.releaseSource()
             try Task.checkCancellation()
+        }
+
+        let reserve = settings.reservesTransparency
+        if settings.usesOptimizedPalette {
+            if settings.grayscale {
+                var histogram = GrayscaleHistogram()
+                try await prepareFrames { histogram.add($0) }
+                palette = IndexedPalette(grayscale: histogram, colors: settings.colors, reservingTransparency: reserve)
+            } else {
+                var histogram = PaletteHistogram()
+                try await prepareFrames { histogram.add($0) }
+                let rgb = try histogram.palette(colors: settings.colors - (reserve ? 1 : 0))
+                palette = IndexedPalette(optimizedRGB: rgb, reservingTransparency: reserve)
+            }
+        } else {
+            if reuseFrames { try await prepareFrames() }
+            if settings.usesPalette {
+                palette = settings.grayscale
+                    ? .grayscale(colors: settings.colors, reservingTransparency: reserve)
+                    : .fixed(colors: settings.colors, reservingTransparency: reserve)
+            }
         }
         let indexedWriter = try palette.map {
             try IndexedWriter(url: temporary, settings: settings, rgb: $0.rgb, allowKey: allowKey)

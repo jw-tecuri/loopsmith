@@ -2,6 +2,26 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Rendered frame cache budgets
+
+Compared 64, 128, 256 and 512 MiB cache budgets using the Swift 6 exporter at `5ab45ff` on an Apple M2. Each budget ran once per setting in a fresh process, in shuffled order. All four outputs matched byte for byte in each of 1,196 settings. The 64 MiB threshold for sampling rendered pixels stayed fixed so the palette would not change.
+
+The main matrix used 72 samples at 12 fps from each of the 14 test videos, repeating shorter clips by stream copy. It covered all palette sizes for optimized GIF and indexed APNG in all loop types, plus fixed palettes and Automatic GIF for palindromes. Both color and grayscale were included. Rotating the long edge among 672, 960 and 1344 pixels put 350 settings in each of three groups that first fit at 128, 256 or 512 MiB. The comparison below uses only the newly cached group at each step. Positive time savings mean faster exports.
+
+| Budget change | Median time saved | Total time saved | Median increase in peak process memory |
+| --- | ---: | ---: | ---: |
+| 64 to 128 MiB | 10.86% | 14.51% | 62 MiB |
+| 128 to 256 MiB | −0.55% | 2.37% | 130 MiB |
+| 256 to 512 MiB | −6.26% | −5.72% | 272 MiB |
+
+The 128 MiB limit gave the strongest gain for its memory cost. These cases deliberately cross cache thresholds. Individual timings can vary and the mix does not represent typical usage.
+
+An additional 90 settings used the same 72-sample Landscape, Comic and Gradient selections at 640, 672, 960, 1344 and 1920 pixels, in all three loop types with 256-color optimized GIF and indexed APNG. The remaining 56 used eight samples from each original video, with both formats at 640 pixels in palindrome order and 2048 pixels in normal order.
+
+After integrating the 128 MiB cache, all 56 short exports and 18 six-second exports at 672 pixels matched the 64 MiB baseline byte for byte. The longer cases covered each applicable combination of format, palette mode and loop type.
+
+The Swift 6 Thread Sanitizer check ran four rounds of concurrent exports through a shared exporter. Each round exported Landscape as a 672-pixel fixed-palette palindrome GIF, 320-pixel indexed and RGB APNG, and 320-pixel lossy WebP. The test cancelled a different export in each round, checked that the original file survived, compared the remaining files across rounds and checked for leftover staging folders. No races were reported.
+
 ## Bounded export concurrency and palette reuse
 
 Compared the optimized exporter at `caf0a1d` with `9e02507` on an Apple M2. All 349 output hashes matched. The first 308 cases used the first eight samples at 12 fps from all 14 repository MP4s, scaled to 320 and 640 pixels on the long edge. Each size covered RGB APNG and optimized GIF and indexed APNG at 16, 32, 64, 128 and 256 slots, with Bayer 3 and PNG compression level 6.

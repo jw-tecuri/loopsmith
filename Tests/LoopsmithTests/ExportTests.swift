@@ -248,25 +248,27 @@ struct ExportTests {
         #expect(AnimationExporter.canReuseRenderedFrames(settings))
     }
 
-    @Test(arguments: [72, 241])
-    func extendedCachePreservesSourceSamplesAndPalindromeLength(frameCount: Int) async throws {
+    // 17 square frames exceed the sampling budget. The smaller frames exceed the sample count.
+    @Test(arguments: [(17, 1024, 1024), (72, 40, 24), (241, 40, 24)])
+    func extendedCachePreservesSourceSamplesAndPalindromeLength(frameCount: Int, width: Int, height: Int) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder, frameCount: frameCount))
-        let settings = ExportSettings(start: 0, end: info.duration, fps: 10, width: 40, height: 24,
+        let settings = ExportSettings(start: 0, end: info.duration, fps: 10, width: width, height: height,
                                       crop: Crop(), format: .gif, colors: 16, loopType: .palindrome)
         let output = folder.appendingPathComponent("extended.gif")
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
         let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
         #expect(CGImageSourceGetCount(source) == 2 * frameCount - 2)
 
-        // Independently sample the original crop at 60 positions.
+        // Independently sample the original crop at up to 60 positions.
         // Compare the global GIF color table after its header.
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
-        let renderer = try FrameRenderer(crop: settings.crop, width: 40, height: 24, grayscale: false)
+        let renderer = try FrameRenderer(crop: settings.crop, width: width, height: height, grayscale: false)
         var histogram = PaletteHistogram()
-        for sample in 0..<60 {
-            let time = CMTime(value: Int64(sample * (frameCount - 1) / 59), timescale: 10)
+        let samples = min(60, frameCount)
+        for sample in 0..<samples {
+            let time = CMTime(value: Int64(sample * (frameCount - 1) / (samples - 1)), timescale: 10)
             let frame = try await generator.image(at: time).image
             histogram.add(try renderer.paletteSample(frame))
         }

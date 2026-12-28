@@ -14,6 +14,7 @@ Before committing a screenshot, use a standard color profile such as Display P3 
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-28 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | Swift 6 migration and [rendered frame cache budgets](TEST_HISTORY.md#rendered-frame-cache-budgets). All 176 tests passed. The integrated exporter matched 74 baseline files. Four concurrent export rounds passed under Thread Sanitizer. No manual GUI pass. |
 | 2026-12-27 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Bounded export concurrency and palette reuse](TEST_HISTORY.md#bounded-export-concurrency-and-palette-reuse) at `caf0a1d`. All 172 tests passed, including 10 cancellation cases. All 360 export comparisons matched. No manual GUI pass. |
 | 2026-12-27 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Direct scaling](TEST_HISTORY.md#direct-scaling-and-output-based-palette-sampling) at `994c603`. All 168 tests passed locally. All 537 optimized export comparisons matched the prototype. Decoded and exported the six new scaling MP4s at 720p. No manual GUI pass. |
 | 2026-12-27 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | 0.9.1 release candidate. All 161 tests passed locally. Repeated both loop-replica jump cases three more times with a fixed starting frame. Checked the three README screenshots for metadata and equal WebKit column widths at 320, 600, 838 and 930 pixels in both loading orders. No full manual GUI pass. |
