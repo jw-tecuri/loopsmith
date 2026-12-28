@@ -765,7 +765,7 @@ import LoopsmithCore
     @Test func playbackUsesRoundedPresentationTimesAtTheSeam() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let editor = try await loaded(helper.fixture(in: folder, timescale: 1000) { index in
+        let editor = try await loaded(helper.fixture(in: folder, timescale: 1000) { @Sendable index in
             CMTime(value: Int64((Double(index) * 1000 / 30).rounded()), timescale: 1000)
         })
         let info = try #require(editor.info)

@@ -2,7 +2,7 @@
 
 ## Build and verify
 
-No package installation, network services, or API keys are needed to build or run the app. ARM64 libwebp 1.6.0 static libraries are included with their BSD license and patent grant in `Vendor/libwebp`; the app bundles these notices. `scripts/build-webp.sh` can regenerate the libraries from the checksum-pinned official source for macOS 14+, applying the bundled animation size-limit patch. Each rebuild uses a fresh temporary directory and takes the app build lock while copying the libraries and headers into the project. For both the app and tests, use Xcode or Apple’s Command Line Tools with Swift 6 or newer and the macOS 15 SDK or newer. The SDK provides SwiftUI’s pointer styling API. On macOS 14 the app uses AppKit for the pointing hand.
+No package installation, network services, or API keys are needed to build or run the app. ARM64 libwebp 1.6.0 static libraries are included with their BSD license and patent grant in `Vendor/libwebp`; the app bundles these notices. `scripts/build-webp.sh` can regenerate the libraries from the checksum-pinned official source for macOS 14+, applying the bundled animation size-limit patch. Each rebuild uses a fresh temporary directory and takes the app build lock while copying the libraries and headers into the project. For both the app and tests, use Xcode or Apple’s Command Line Tools with Swift 6.2 or newer and the macOS 15 SDK or newer. The SDK provides SwiftUI’s pointer styling API. On macOS 14 the app uses AppKit for the pointing hand.
 
 ```sh
 bash scripts/build-app.sh

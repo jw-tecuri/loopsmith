@@ -67,7 +67,7 @@ Loopsmith reads local video formats supported by AVFoundation on your Mac. It re
 
 ## Build from source
 
-On an Apple Silicon Mac with Swift 6 or later and the macOS 15 SDK or later, run
+On an Apple Silicon Mac with Swift 6.2 or later and the macOS 15 SDK or later, run
 
 ```sh
 git clone https://github.com/jw-tecuri/loopsmith.git

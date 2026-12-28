@@ -108,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.applyIdentity()
     }
-    static func applyIdentity() {
+    @MainActor static func applyIdentity() {
         NSApp.setActivationPolicy(.regular)
         let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/AppIcon.icns")
         if let icon = NSImage(contentsOf: url) {
@@ -232,7 +232,7 @@ final class Editor: ObservableObject {
             }
         }
     }
-    deinit {
+    isolated deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
     }
     private func observePlaybackSession() {

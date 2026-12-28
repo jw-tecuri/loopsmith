@@ -605,7 +605,7 @@ struct SpeedSlider: NSViewRepresentable {
     final class Coordinator: NSObject {
         var speed: Binding<Double>
         init(speed: Binding<Double>) { self.speed = speed }
-        @objc func changed(_ slider: NSSlider) {
+        @MainActor @objc func changed(_ slider: NSSlider) {
             let range = ExportSettings.speedPercentRange
             // Whole percent from 100% up, tenths below, so the ends land on 12.5% and 800%.
             let value = 100 * pow(2, slider.doubleValue)
@@ -655,7 +655,7 @@ final class FocusDismissalView: NSView {
             return event
         }
     }
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    isolated deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 }
 
 /// The latest export, animated, in its own window.

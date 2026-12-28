@@ -1,5 +1,7 @@
 import Foundation
-import AVFoundation
+// AVAssetImageGenerator lacks Sendable conformance. Each export owns one
+// generator and joins the decoding task before reusing it or tearing it down.
+@preconcurrency import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 import CWebP
@@ -179,8 +181,9 @@ public actor AnimationExporter {
         }
     }
 
-    private func encode(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
-                        allowKey: Bool, progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
+    // Keep mutable encoder state local to this export across async callbacks.
+    private nonisolated func encode(info: VideoInfo, settings requestedSettings: ExportSettings, to url: URL,
+                                    allowKey: Bool, progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
         let settings = requestedSettings.forVideo(info)
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)

@@ -37,7 +37,7 @@ jobs:
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::Tag v$VERSION already exists"; exit 1
           fi
-      - name: Select the newest installed Xcode (Swift Testing needs Swift 6)
+      - name: Select the newest installed Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1)"
       - name: Record OS and toolchain
         run: |
