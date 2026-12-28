@@ -2,6 +2,28 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Playback color
+
+The comic clip exposed oversaturation on the main player layer. Capturing decoded buffers alone understated the change. A temporary window displayed the same repeated source frame through native playback, neutral Tone Curve with and without explicit composition color tags, and a decoded full-color APNG. The figures below are mean absolute RGB differences from the displayed APNG, in 8-bit levels after converting the window capture to sRGB. They include scaling differences. At a 640-pixel long edge the comic result improved from 9.54 to 1.60 with Rec. 709 primaries and matrix and the sRGB transfer function. Native playback measured 3.15.
+
+Synthetic 10-bit HEVC charts used a neutral ramp and saturated and muted color patches. At 960 × 540 during playback, error dropped from 9.25 to 0.61 for Rec. 709, from 3.72 to 1.43 for Display P3 and from 3.25 to 2.76 for Rec. 2020 SDR. Repeated at 640 × 360 with similar results.
+
+On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after attaching a composition differ sharply from subsequent playback. At 640 pixels the error went from 57.22 to 2.84 on Play for PQ and from 26.93 to 0.74 for HLG. Leaving HDR color settings to AVFoundation kept the paused and playing pictures consistent in that test, though the SDR export still differed. The track HDR characteristic distinguished PQ and HLG from all three SDR charts.
+
+## Neutral adjustments and additional effects
+
+The nine Light & Color filters preserved every channel of a grayscale and RGB ramp at their defaults on the M2. Tone Curve, Shadows & Highlights and Temperature & Tint previously used non-neutral demonstration settings.
+
+Bokeh Blur and Edge Work were enabled for testing despite the playback and preview limitations below. Each filter ran on comic, landscape and portrait for one second at 12 fps with a 640-pixel long edge. All 18 files decoded to the expected 12 nonblank frames each. Full-color APNG and lossless WebP decoded identically at every frame. GIF introduced the expected palette differences. This comparison checks the encoders independently of playback smoothness. It does not establish that Edge Work matches live preview.
+
+## Playback transitions and drawing filters
+
+During repeated switches between Gaussian Blur plus Invert and native playback on a short comic loop, the player sometimes reported rate 1 while the clock stayed at 0.333334333 seconds. Retaining the outgoing looper or clearing the queue still reproduced the stall. Setting the replacement item’s initial seek before enqueueing passed six runs of 24 cycles. The regression test uses three cycles, waits for the next native loop item to advance and checks pause and resume. A separate test switches filtering on and off beyond End and checks that the replacement starts at the displayed frame or later, advances and retains the end of the video as its first boundary.
+
+Line Drawing produces black lines on transparency. Compositing over white before the next effect restored visible lines. Across the same 14 clips and seven sizes as the catalog study, all 98 playback captures contained black and white pixels. Median first-frame luma SSIM against full-color APNG was 0.9913, with some fine contour differences. Edge Work produces white contours. A white background gave blank images and a misleading perfect match. Over black its median SSIM was 0.7708, with 74 of 98 cases below 0.95. Both probes observed all 1,113 expected frames per effect.
+
+A one-pixel stripe confirmed that Box Blur inputs 1, 3, 5 and 7 spread over exactly that many pixels. Input 8 also spread over seven. The control now maps radius to odd kernel width, preserving the original default appearance.
+
 ## Filter catalog and preview bounds
 
 Playback could crash when AVFoundation supplied a Core Image frame with infinite extent. Its width and height can be finite numbers too large to convert to integers. The renderer now bounds that frame to the source video before calculating the crop. A regression test uses an unbounded red image and inverts the right half. It checks the filtered output size, the original and inverted pixels while editing the crop, and an empty input.

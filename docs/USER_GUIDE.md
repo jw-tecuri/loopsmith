@@ -31,7 +31,7 @@ Exports use the picture shown at each sample time, based on the source frame tim
 
 ## Filters
 
-Open the **Filters** tab in the sidebar and choose **Add Filter**, or choose an effect from the **Filters** menu. Hover over a filter’s title or checkbox to see what it does. The video updates while playing and while paused. Color Controls, Exposure, Gamma, Hue, Vibrance and White Point start at neutral settings. Adjust a slider or color to see a change. The tick below each slider marks its default value.
+Open the **Filters** tab in the sidebar and choose **Add Filter**, or choose an effect from the **Filters** menu. Hover over a filter’s title or checkbox to see what it does. The video updates while playing and while paused. All nine **Light & Color** adjustments start at neutral settings. Adjust a slider or color to see a change. The tick below each slider marks its default value.
 
 The stack runs from top to bottom. Repeated filters are numbered in stack order, including disabled filters. For example, the second Gaussian Blur appears as **Gaussian Blur (2)**. Use the arrows to change the order, uncheck an effect to bypass it, or use the circular arrow to restore its original values. The trash button removes one effect. **Remove All Filters** clears the stack. Switching back to **Export** keeps the stack active. Opening another video clears it. The original file stays untouched.
 
@@ -39,16 +39,20 @@ The stack runs from top to bottom. Repeated filters are numbered in stack order,
 | --- | --- |
 | Light & Color | Color Controls, Exposure, Shadows & Highlights, Gamma, Tone Curve, Temperature & Tint, White Point, Hue, Vibrance |
 | Color Effects | Invert, Monochrome, Sepia, False Color, Posterize, Thermal, X-Ray, Maximum Channel, Minimum Channel |
-| Blur | Gaussian Blur, Box Blur, Disc Blur, Motion Blur, Zoom Blur |
+| Blur | Gaussian Blur, Box Blur, Disc Blur, Bokeh Blur, Motion Blur, Zoom Blur |
 | Detail & Noise | Sharpen, Unsharp Mask, Noise Reduction, Median Filter |
 | Lighting | Bloom, Gloom, Vignette |
 | Halftone | CMYK Halftone, Dot Screen, Line Screen, Hatched Screen, Circular Screen |
 | Pixel & Mosaic | Pixelate, Hexagonal Pixelate, Crystallize, Pointillize |
-| Drawing & Edges | Comic, Line Drawing, Edges |
+| Drawing & Edges | Comic, Line Drawing, Edge Work, Edges |
 | Distortion | Bump, Pinch, Twirl, Vortex, Light Tunnel |
 | Photo Looks | Chrome, Fade, Instant, Mono, Noir, Process, Tonal, Transfer |
 
-Effects run on the cropped picture at the chosen output size. Pixel-based radii and halftone widths use output pixels. Distortion effects are centered on the output and use a radius expressed as a percentage of its shorter side. Tone Curve adjusts the shadows, midtones and highlights with fixed black and white endpoints. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
+Effects run on the cropped picture at the chosen output size. Pixel-based radii and halftone widths use output pixels. Distortion effects are centered on the output and use a radius expressed as a percentage of its shorter side. Tone Curve starts with Shadows at 0.25, Midtones at 0.5 and Highlights at 0.75. Lower Shadows and raise Highlights to increase contrast. Black and white endpoints stay fixed. Line Drawing places black ink on white. Edge Work draws broad white contours on black. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
+
+Exports use 8-bit sRGB. HDR footage can look brighter or show different highlight detail in the editor because macOS handles HDR playback separately. Check **Export Preview** for the final colors.
+
+Bokeh Blur can slow playback at larger sizes. Export renders each requested sample independently of the player. Edge Work is sensitive to small differences between preview and export frames, so check the contours in **Export Preview**.
 
 ## Export and preview
 

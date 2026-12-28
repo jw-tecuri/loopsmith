@@ -56,6 +56,13 @@ final class PlaybackFilters {
             let image = effect.render.render(request.sourceImage, editingCrop: effect.editing, sourceSize: sourceSize)
             request.finish(with: image, context: FilterRender.context)
         })
+        // Match sRGB exports on wide-gamut displays. Forcing SDR tags on HDR
+        // changes the tone mapping between the first paused frame and playback.
+        if !info.isHDR {
+            video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            video.colorTransferFunction = kCVImageBufferTransferFunction_sRGB as String
+            video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        }
         video.renderSize = next?.size ?? sourceSize
         video.frameDuration = info.time(info.frameInterval)
         composition = next == nil ? nil : video

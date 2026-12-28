@@ -67,7 +67,16 @@ public struct VideoFilter: Identifiable, Equatable, Sendable {
     func apply(to image: CIImage) -> CIImage {
         let bounds = image.extent
         let input = kind.clampEdges ? image.clampedToExtent() : image
-        return input.applyingFilter(kind.name, parameters: inputs(in: bounds)).cropped(to: bounds)
+        let output = input.applyingFilter(kind.name, parameters: inputs(in: bounds)).cropped(to: bounds)
+        // Both effects draw on transparency. Make the background opaque
+        // before any downstream filter, player or encoder consumes the result.
+        let background: CIColor
+        switch kind.name {
+        case "CILineOverlay": background = .white
+        case "CIEdgeWork": background = .black
+        default: return output
+        }
+        return output.composited(over: CIImage(color: background).cropped(to: bounds))
     }
 
     /// Convert editor units to Core Image inputs after cropping and scaling.
@@ -84,6 +93,9 @@ public struct VideoFilter: Identifiable, Equatable, Sendable {
                 let value = min(range.upperBound, max(range.lowerBound, values[key] ?? initial))
                 switch key {
                 case kCIInputAngleKey, "inputRotation": parameters[key] = value * .pi / 180
+                case "inputBoxRadius":
+                    // Box Blur uses the odd kernel width, including the center pixel.
+                    parameters[kCIInputRadiusKey] = 2 * value + 1
                 case "inputRadiusPercent":
                     parameters[kCIInputRadiusKey] = min(bounds.width, bounds.height) * (value / 100)
                 case "inputTemperature": neutral.x = value

@@ -22,6 +22,7 @@ public enum LoopsmithError: LocalizedError, Equatable {
 
 public struct VideoInfo: Sendable {
     public let url: URL
+    public let isHDR: Bool
     public let duration: Double
     public let width: Int
     public let height: Int
@@ -42,7 +43,9 @@ public struct VideoInfo: Sendable {
     /// and a burst of shorter ones is thinned to the raster. A few odd frames cannot skew it.
     public let frameInterval: Double
 
-    public init(url: URL, duration: Double, width: Int, height: Int, fps: Double, frameTimes: [Double], frameTimeRounding: Double = 0) {
+    public init(url: URL, duration: Double, width: Int, height: Int, fps: Double, frameTimes: [Double],
+                frameTimeRounding: Double = 0, isHDR: Bool = false) {
+        self.isHDR = isHDR
         self.url = url; self.duration = duration; self.width = width; self.height = height; self.fps = fps
         self.frameTimes = frameTimes; self.frameTimeRounding = frameTimeRounding
         let durations = zip(frameTimes.dropFirst(), frameTimes).map { $0 - $1 }
@@ -234,7 +237,7 @@ public struct VideoInfo: Sendable {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw LoopsmithError.invalidVideo }
         // Audio can outlast the video; frames only exist within the video track.
-        let range = try await track.load(.timeRange)
+        let (range, characteristics) = try await track.load(.timeRange, .mediaCharacteristics)
         let duration = min(try await asset.load(.duration).seconds, range.end.seconds)
         guard duration > 0, duration * Double(requestTimescale) < Double(Int64.max) else {
             throw LoopsmithError.invalidVideo
@@ -262,7 +265,8 @@ public struct VideoInfo: Sendable {
         try Task.checkCancellation()
         guard let frame else { throw LoopsmithError.undecodableVideo }
         return VideoInfo(url: url, duration: duration, width: frame.width, height: frame.height, fps: fps,
-                         frameTimes: frameTimes, frameTimeRounding: frameTimeRounding)
+                         frameTimes: frameTimes, frameTimeRounding: frameTimeRounding,
+                         isHDR: characteristics.contains(.containsHDRVideo))
     }
     /// Every frame's presentation start, ascending: the track's sample times, read from its sample tables
     /// without decoding (or from its compressed samples where the format has no tables), mapped through

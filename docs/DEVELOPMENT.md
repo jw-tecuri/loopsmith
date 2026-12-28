@@ -11,7 +11,7 @@ bash scripts/test.sh
 
 The build script emits a standalone ARM64 app in `dist`. It links with the active macOS SDK version and a macOS 14 deployment target. This keeps local builds from falling back to legacy AppKit controls when Command Line Tools report the deployment target as the SDK. Pass `--clean` to clear the app’s SwiftPM build cache before compiling. The cache is also cleared whenever the contents of the private build snapshot change. The app uses SwiftUI/AppKit, AVFoundation, Accelerate (vImage), Core Graphics, ImageIO, zlib, WebKit for local animation previews, and statically linked libwebp. There is no runtime Homebrew or FFmpeg dependency. See [Architecture](ARCHITECTURE.md) for the source layout.
 
-Tests generate synthetic videos, decode the actual GIF/WebP/APNG output, check crop geometry, and drive the editor model (imports, linked sizes, Set Start/End lookups) without a window; the test target imports the app target for that.
+Most tests generate synthetic videos. The filter removal regression also uses the checked-in [comic clip](../test-media/comic.mp4). The suite decodes GIF, WebP and APNG output, checks crop geometry and drives the editor model without a window.
 
 The build script compiles a private snapshot of the inputs. A system-managed lock (`dist/.artifact.lock`) serializes cleaning, compiling and packaging. The script verifies the signed bundle before replacing `dist/Loopsmith.app`. If installation fails or is interrupted, the script restores the previous app. If another process occupies the destination or restoration fails, the script prints the location of the saved `previous.app`. Inspect the destination before moving the saved bundle back.
 

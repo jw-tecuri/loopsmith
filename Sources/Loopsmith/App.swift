@@ -370,20 +370,33 @@ final class Editor: ObservableObject {
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
         player.pause()
-        let playTail = time.map { $0 >= end } ?? false
+        var seekAfterQueue: CMTime?
         // A disabled looper can detach its current replica on deinit. Keep
         // that owner alive and queue the new loop behind the visible picture.
         let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
-        if time != nil {
+        if let time {
+            let playTail = time >= end
+            let resume = info.playbackBoundary(at: time)
+            let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
             let item = replaceCurrent ? makeItem(asset) : player.currentItem ?? makeItem(asset)
+            if replaceCurrent {
+                // Seeking the player after swapping compositions can leave its
+                // clock frozen at rate 1. Set the new item's start before enqueueing.
+                item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            } else {
+                seekAfterQueue = target
+            }
             item.forwardPlaybackEndTime = playTail ? info.time(info.duration) : range.end
             if item !== player.currentItem { player.replaceCurrentItem(with: item) }
             firstPass = (item, replaceCurrent ? nil : owner, playTail)
+            let limit = playTail ? info.duration : end
+            playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
         } else {
             // A live trim excluded the displayed picture. Start with a fresh
             // loop replica so the old frame cannot leak into the new range.
             player.removeAllItems()
+            playhead = start
         }
         observePlaybackSession()
         let loop = AVPlayerLooper(player: player, templateItem: makeItem(asset), timeRange: range,
@@ -414,16 +427,8 @@ final class Editor: ObservableObject {
                 }
             }
         }
-        guard let time else {
-            playhead = start
-            player.play()
-            return
-        }
-        let limit = playTail ? info.duration : end
-        let resume = info.playbackBoundary(at: time)
-        let target = info.frameTime(resume, before: playTail ? info.duration : cutEnd)
-        playhead = info.playbackFrameStart(at: resume, in: info.firstFrameTime..<limit)
-        seekPlayer(to: target)
+        if let seekAfterQueue { seekPlayer(to: seekAfterQueue) }
+        else { player.play() }
     }
     private func discardLoop() {
         seekID = nil; aimedTime = nil

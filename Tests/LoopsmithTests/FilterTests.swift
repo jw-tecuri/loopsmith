@@ -41,8 +41,8 @@ struct FilterTests {
     }
 
     @Test func catalogRendersAtOutputSize() throws {
-        #expect(kinds.count == 55)
-        #expect(Set(kinds.map(\.name)).count == 55)
+        #expect(kinds.count == 57)
+        #expect(Set(kinds.map(\.name)).count == kinds.count)
         let input = CIImage(color: CIColor(red: 0.3, green: 0.5, blue: 0.8))
             .cropped(to: CGRect(x: 0, y: 0, width: 120, height: 90))
         for kind in kinds {
@@ -61,11 +61,53 @@ struct FilterTests {
         }
     }
 
+    @Test func lightAndColorDefaultsPreserveSourceColors() throws {
+        let group = try #require(VideoFilter.groups.first { $0.title == "Light & Color" })
+        var bytes = [UInt8]()
+        for i in 0...255 {
+            let v = UInt8(i)
+            bytes += [v, v, v, 255, v, 255 - v, v &* 7, 255]
+        }
+        let source = CIImage(bitmapData: Data(bytes), bytesPerRow: 256 * 4,
+                             size: CGSize(width: 256, height: 2), format: .RGBA8, colorSpace: FilterRender.space)
+        for kind in group.filters {
+            let result = VideoFilter(kind).apply(to: source)
+            var rendered = [UInt8](repeating: 0, count: bytes.count)
+            FilterRender.context.render(result, toBitmap: &rendered, rowBytes: 256 * 4,
+                                        bounds: source.extent, format: .RGBA8, colorSpace: FilterRender.space)
+            let delta = zip(bytes, rendered).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(delta <= 1, "\(kind.title) changed a channel by \(delta)")
+        }
+    }
+
+    @Test(arguments: ["CILineOverlay", "CIEdgeWork"])
+    func drawingEffectsProduceOpaqueDarkAndLightPixels(name: String) throws {
+        let filter = VideoFilter(try #require(kinds.first { $0.name == name }))
+        let bounds = CGRect(x: 0, y: 0, width: 160, height: 90)
+        let pattern = try #require(CIFilter(name: "CICheckerboardGenerator",
+                                            parameters: ["inputWidth": 13])?.outputImage).cropped(to: bounds)
+        let image = try #require(FilterRender.context.createCGImage(pattern, from: bounds))
+        let renderer = try FrameRenderer(crop: Crop(), width: 160, height: 90, grayscale: false, filters: [filter])
+        let pixels = try renderer.pixels(image)
+        let offsets = stride(from: 0, to: pixels.count, by: 4)
+        #expect(offsets.contains { pixels[$0] < 100 })
+        #expect(offsets.contains { pixels[$0] > 240 })
+        let drawing = filter.apply(to: pattern)
+        var alpha = [UInt8](repeating: 0, count: 160 * 90)
+        FilterRender.context.render(drawing, toBitmap: &alpha, rowBytes: 160, bounds: bounds,
+                                    format: .A8, colorSpace: nil)
+        #expect(alpha.allSatisfy { $0 == 255 })
+    }
+
     @Test func filterControlsConvertToCoreImageUnits() throws {
         func filter(_ name: String) throws -> VideoFilter {
             VideoFilter(try #require(kinds.first { $0.name == name }))
         }
         let bounds = CGRect(x: 10, y: 20, width: 120, height: 240)
+        var box = try filter("CIBoxBlur")
+        box.values["inputBoxRadius"] = 1
+        #expect(box.inputs(in: bounds)["inputRadius"] as? Double == 3)
+
         var tunnel = try filter("CILightTunnel")
         tunnel.values = ["inputRotation": 90, "inputRadiusPercent": 25]
         let inputs = tunnel.inputs(in: bounds)
@@ -205,6 +247,26 @@ extension EditorTests {
         #expect(editor.playing && editor.player.rate > 0 && editor.player.currentItem === item)
     }
 
+    @Test func hdrPlaybackRetainsAssetCompositionColorSettings() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await helper.fixture(in: folder)
+        let info = try await VideoInfo.load(url)
+        #expect(!info.isHDR)
+        let hdr = VideoInfo(url: url, duration: info.duration, width: info.width, height: info.height,
+                            fps: info.fps, frameTimes: info.frameTimes, isHDR: true)
+        let asset = AVURLAsset(url: url)
+        let item = AVPlayerItem(asset: asset)
+        let original = AVMutableVideoComposition(asset: asset, applyingCIFiltersWithHandler: { request in
+            request.finish(with: request.sourceImage, context: FilterRender.context)
+        })
+        PlaybackFilters().configure(nil, asset: asset, info: hdr, pausedItem: item)
+        let video = try #require(item.videoComposition)
+        #expect(video.colorPrimaries == original.colorPrimaries)
+        #expect(video.colorTransferFunction == original.colorTransferFunction)
+        #expect(video.colorYCbCrMatrix == original.colorYCbCrMatrix)
+    }
+
     @Test func filterChangesRefreshPausedPictureAndSurviveLoops() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -218,6 +280,12 @@ extension EditorTests {
         item.add(output)
         defer { editor.pause(); item.remove(output) }
         try await show(editor, 0.3)
+        func checkColorTags(_ item: AVPlayerItem) throws {
+            let video = try #require(item.videoComposition)
+            #expect(video.colorPrimaries == AVVideoColorPrimaries_ITU_R_709_2)
+            #expect(video.colorTransferFunction == (kCVImageBufferTransferFunction_sRGB as String))
+            #expect(video.colorYCbCrMatrix == AVVideoYCbCrMatrix_ITU_R_709_2)
+        }
         func waitForRed(_ red: Bool) async throws {
             var last: [UInt8] = []
             try await eventually("red channel high = \(red), last \(last), error \(editor.error ?? "none")") {
@@ -230,8 +298,10 @@ extension EditorTests {
         try await waitForRed(true)
         editor.addFilter(try #require(kinds.first { $0.title == "Invert" }))
         try await waitForRed(false)
+        try checkColorTags(item)
         editor.filters[0].enabled = false
         try await waitForRed(true)
+        try checkColorTags(item)
         #expect(!editor.playing && abs(editor.playhead - 0.3) < 0.001)
         editor.setStart(0.2); editor.setEnd(1.0)
         editor.togglePlayback()
@@ -251,6 +321,8 @@ extension EditorTests {
                 && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
                 && (0.25..<1.0).contains(editor.player.currentTime().seconds)
         }
+        let replica = try #require(editor.player.currentItem)
+        try checkColorTags(replica)
         editor.cropping = true
         editor.crop = Crop(x: 0, y: 0, width: 0.5, height: 1)
         try await eventually("crop adjustment during playback") {
@@ -264,6 +336,93 @@ extension EditorTests {
         try await eventually("native playback restored") {
             editor.playing && editor.player.timeControlStatus == .playing
                 && editor.player.currentItem != nil && editor.player.currentItem?.videoComposition == nil
+        }
+    }
+
+    @Test func switchingFiltersAfterEndPreservesTheCurrentPass() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        let player = editor.player
+        let layer = AVPlayerLayer(player: player)
+        defer { editor.pause() }
+        editor.setStart(0.5)
+        editor.setEnd(1.5)
+        let info = try #require(editor.info)
+        try await show(editor, 4)
+        editor.togglePlayback()
+        try await eventually("playing beyond End") { player.currentTime().seconds > 4.1 }
+        let invert = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.name == "CIColorInvert" })
+        for enabled in [true, false] {
+            let previous = try #require(player.currentItem)
+            let position = player.currentTime().seconds
+            if enabled { editor.addFilter(invert) } else { editor.filters.removeAll() }
+            try await eventually("replacement playing after End, filtered = \(enabled)") {
+                guard let item = player.currentItem, item !== previous else { return false }
+                return (item.videoComposition != nil) == enabled && layer.isReadyForDisplay
+                    && player.timeControlStatus == .playing
+            }
+            let item = try #require(player.currentItem)
+            let resumed = player.currentTime().seconds
+            #expect(resumed >= position - info.frameInterval)
+            #expect(abs(item.forwardPlaybackEndTime.seconds - info.duration) < VideoInfo.timeTolerance)
+            try await eventually("replacement clock advancing") {
+                player.currentItem === item && player.currentTime().seconds > resumed + 0.1
+            }
+        }
+    }
+
+    @Test func removingLastFilterDuringLoopKeepsVideoMoving() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let editor = try await loaded(root.appendingPathComponent("test-media/comic.mp4"))
+        try #require(editor.info != nil)
+        let layer = AVPlayerLayer(player: editor.player)
+        defer { editor.pause() }
+        let player = editor.player
+        let kinds = VideoFilter.groups.flatMap(\.filters)
+        let blur = try #require(kinds.first { $0.title == "Gaussian Blur" })
+        let invert = try #require(kinds.first { $0.title == "Invert" })
+        editor.setStart(0.2)
+        editor.setEnd(0.7)
+        editor.addFilter(blur)
+        editor.addFilter(invert)
+        func state() -> String {
+            "clock \(player.currentTime().seconds), rate \(player.rate), ready \(layer.isReadyForDisplay), "
+                + "error \(editor.error ?? "none")"
+        }
+        try await eventually("paused filters \(state())") { layer.isReadyForDisplay && editor.previewIncludesCrop }
+        editor.togglePlayback()
+        for i in 0..<3 {
+            try await eventually("filtered loop \(i) \(state())") {
+                player.currentItem?.videoComposition != nil && player.timeControlStatus == .playing
+                    && player.currentTime().seconds >= 0.48 && layer.isReadyForDisplay
+            }
+            editor.filters.removeLast()
+            try await Task.sleep(for: .milliseconds(50 + i * 64))
+            editor.filters.removeAll()
+            try await eventually("native playback \(i) \(state())") {
+                !editor.previewIncludesCrop && player.currentItem != nil && player.currentItem?.videoComposition == nil
+                    && player.timeControlStatus == .playing && layer.isReadyForDisplay
+            }
+            let item = player.currentItem
+            try await eventually("native wrap \(i) \(state())") {
+                player.currentItem !== item && player.currentItem != nil && player.currentItem?.videoComposition == nil
+                    && player.timeControlStatus == .playing && layer.isReadyForDisplay && player.currentTime().seconds > 0.32
+            }
+            if i < 2 {
+                editor.addFilter(blur)
+                editor.addFilter(invert)
+            }
+        }
+        editor.pause()
+        try await eventually("pause after removal") { editor.seekID == nil && !editor.playing }
+        let paused = player.currentTime()
+        let pausedItem = player.currentItem
+        editor.togglePlayback()
+        try await eventually("resume after removal \(state())") {
+            player.timeControlStatus == .playing && layer.isReadyForDisplay
+                && (player.currentItem !== pausedItem || player.currentTime().seconds > paused.seconds + 0.02)
         }
     }
 }

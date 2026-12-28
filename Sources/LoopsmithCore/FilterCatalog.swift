@@ -22,8 +22,8 @@ extension VideoFilter {
                      [Parameter("EV", "Exposure (EV)", .slider(-5...5, 0))]),
                 Kind("Shadows & Highlights", "HighlightShadowAdjust",
                      "Lift dark areas or bring out detail in bright areas.", [
-                    Parameter("ShadowAmount", "Shadows", .slider(-1...1, 0.55)),
-                    Parameter("HighlightAmount", "Highlights", .slider(0.3...1, 0.7)),
+                    Parameter("ShadowAmount", "Shadows", .slider(-1...1, 0)),
+                    Parameter("HighlightAmount", "Highlights", .slider(0.3...1, 1)),
                     Parameter("Radius", "Radius (px)", .slider(0...10, 0))
                 ]),
                 Kind("Gamma", "GammaAdjust",
@@ -31,14 +31,14 @@ extension VideoFilter {
                      [Parameter("Power", "Gamma", .slider(0.25...4, 1))]),
                 Kind("Tone Curve", "ToneCurve",
                      "Shape contrast by adjusting dark, middle and bright tones.", [
-                    Parameter("Point1", "Shadows", .slider(0...1, 0.17)),
+                    Parameter("Point1", "Shadows", .slider(0...1, 0.25)),
                     Parameter("Point2", "Midtones", .slider(0...1, 0.5)),
-                    Parameter("Point3", "Highlights", .slider(0...1, 0.83))
+                    Parameter("Point3", "Highlights", .slider(0...1, 0.75))
                 ]),
                 Kind("Temperature & Tint", "TemperatureAndTint",
                      "Adjust the balance between warm and cool tones and between green and magenta.", [
-                    Parameter("Temperature", "Temperature (K)", .slider(2000...12000, 5100), digits: 0),
-                    Parameter("Tint", "Tint", .slider(-100...100, 15), digits: 0)
+                    Parameter("Temperature", "Temperature (K)", .slider(2000...12000, 6500), digits: 0),
+                    Parameter("Tint", "Tint", .slider(-100...100, 0), digits: 0)
                 ]),
                 Kind("White Point", "WhitePointAdjust",
                      "Tint the picture by choosing a new color for white.",
@@ -82,10 +82,17 @@ extension VideoFilter {
                      [blur], clampEdges: true),
                 Kind("Box Blur", "BoxBlur",
                      "Average pixels in a square neighborhood.",
-                     [blur], clampEdges: true),
+                     [Parameter("BoxRadius", "Radius (px)", .slider(0...49, 3), digits: 0)], clampEdges: true),
                 Kind("Disc Blur", "DiscBlur",
                      "Average pixels inside a circular area.",
                      [blur], clampEdges: true),
+                Kind("Bokeh Blur", "BokehBlur",
+                     "Soften focus and turn bright spots into discs of light. Playback may slow down at large sizes.", [
+                    Parameter("Radius", "Radius (px)", .slider(0...100, 20), digits: 0),
+                    Parameter("RingAmount", "Ring amount", .slider(0...1, 0)),
+                    Parameter("RingSize", "Ring size", .slider(0...0.2, 0.1)),
+                    Parameter("Softness", "Softness", .slider(0.25...1, 1))
+                ], clampEdges: true),
                 Kind("Motion Blur", "MotionBlur",
                      "Smear each frame in one direction to suggest movement.", [
                     Parameter("Radius", "Radius (px)", .slider(0...100, 20), digits: 0),
@@ -169,6 +176,9 @@ extension VideoFilter {
                      "Add ink outlines and simplified shading."),
                 Kind("Line Drawing", "LineOverlay",
                      "Trace the picture with fine dark lines on a light background."),
+                Kind("Edge Work", "EdgeWork",
+                     "Draw broad white contours on black. Check Export Preview because fine details can differ.",
+                     [Parameter("Radius", "Radius (px)", .slider(0...20, 3))], clampEdges: true),
                 Kind("Edges", "Edges",
                      "Show changes in color as bright edges against a dark background.",
                      [Parameter("Intensity", "Intensity", .slider(0...10, 1))], clampEdges: true)
