@@ -190,24 +190,31 @@ struct ExportTests {
 
     @Test func renderedFrameReuseIsLimitedByBytesInsteadOfFrameCount() {
         var settings = ExportSettings(start: 0, end: 2, fps: 30, width: 640, height: 360, crop: Crop())
-        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        #expect(AnimationExporter.samplesRenderedFrames(settings))
         settings.loopType = .palindrome
         #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.end = 2.1
+        #expect(!AnimationExporter.samplesRenderedFrames(settings))
         #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.width = 320
         settings.height = 180
-        settings.end = 8
+        settings.end = 19.4
+        #expect(settings.sourceFrameCount == 582)
         #expect(AnimationExporter.canReuseRenderedFrames(settings))
-        settings.end = 9.7
-        #expect(settings.sourceFrameCount == 291)
-        #expect(AnimationExporter.canReuseRenderedFrames(settings))
-        settings.end = 9.8
+        settings.end = 19.5
         #expect(!AnimationExporter.canReuseRenderedFrames(settings))
 
-        // Sixteen 1024 × 1024 RGBA frames fill exactly 64 MiB.
+        // Each square frame uses 4 MiB. Source frames count once, including in palindromes.
         settings = ExportSettings(start: 0, end: 1, fps: 16, width: 1024, height: 1024,
-                                  crop: Crop(), format: .apng, reduceAPNGColors: true)
+                                  crop: Crop(), format: .apng, loopType: .palindrome, reduceAPNGColors: true)
+        #expect(AnimationExporter.samplesRenderedFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.height += 1
+        #expect(!AnimationExporter.samplesRenderedFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.height -= 1
+        settings.fps = 32
+        #expect(!AnimationExporter.samplesRenderedFrames(settings))
         #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.height += 1
         #expect(!AnimationExporter.canReuseRenderedFrames(settings))
@@ -217,7 +224,7 @@ struct ExportTests {
     }
 
     @Test func onlyGIFAndIndexedPNGCacheReturnFramesWithoutPaletteSampling() {
-        var settings = ExportSettings(start: 0, end: 1, fps: 16, width: 1024, height: 1024,
+        var settings = ExportSettings(start: 0, end: 1, fps: 32, width: 1024, height: 1024,
                                       crop: Crop(), optimizePalette: false)
         for format in OutputFormat.allCases {
             settings.format = format
@@ -320,6 +327,21 @@ struct ExportTests {
         settings.optimizePalette = true
         settings.fps = 125
         try await checkCancellation(settings, cancelAt: cancelAt)
+    }
+
+    @Test func cancellationAfterFillingMoreThan64MiBPreservesDestination() async throws {
+        // At 18% progress, 18 of 20 source frames have been cached (72 MiB).
+        var settings = ExportSettings(start: 0, end: 2, fps: 10, width: 1024, height: 1024, crop: Crop())
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        #expect(!AnimationExporter.samplesRenderedFrames(settings))
+        try await checkCancellation(settings, cancelAt: 0.18)
+
+        settings.format = .apng
+        settings.reduceAPNGColors = true
+        settings.optimizePalette = false
+        settings.loopType = .palindrome
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        try await checkCancellation(settings, cancelAt: 0.18)
     }
 
     private func checkCancellation(_ settings: ExportSettings, cancelAt: Double) async throws {

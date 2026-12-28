@@ -74,15 +74,25 @@ public actor AnimationExporter {
             && settings.width <= (4 * 1024 * 1024) / settings.height
     }
 
-    // Cache complete sets only. Sampling still uses at most 60 source positions.
+    private static func renderedFramesFit(_ settings: ExportSettings, bytes: Int) -> Bool {
+        settings.width > 0 && settings.height > 0
+            && settings.sourceFrameCount <= bytes / 4 / settings.width / settings.height
+    }
+
+    // Preserve the original sampling policy independently of the encoding cache.
+    static func samplesRenderedFrames(_ settings: ExportSettings) -> Bool {
+        settings.usesOptimizedPalette && (2...paletteSampleLimit).contains(settings.sourceFrameCount)
+            && renderedFramesFit(settings, bytes: 64 * 1024 * 1024)
+    }
+
+    // Cache complete sets only.
     static func canReuseRenderedFrames(_ settings: ExportSettings) -> Bool {
         let count = settings.sourceFrameCount
         // Other formats only benefit when the return leg revisits a source frame.
         let repeats = settings.loopType == .palindrome && settings.frameCount > count
         let cacheReturn = repeats && (settings.format == .gif || settings.usesPalette)
         return (settings.usesOptimizedPalette || cacheReturn) && count > 1
-            && settings.width > 0 && settings.height > 0
-            && count <= (64 * 1024 * 1024) / 4 / settings.width / settings.height
+            && renderedFramesFit(settings, bytes: 128 * 1024 * 1024)
     }
 
     /// One child at a time owns decoding. A nil batch requests a serial retry
@@ -249,20 +259,20 @@ public actor AnimationExporter {
                 // Cached clips will encode from the stored bytes. The other path has no source buffer yet.
                 defer { renderer.releaseSource() }
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
-                let extended = reuseFrames && settings.sourceFrameCount > samples
-                let visits = extended ? Array(0..<settings.sourceFrameCount) : indices
+                let sampleRendered = Self.samplesRenderedFrames(settings)
+                let visits = reuseFrames ? Array(0..<settings.sourceFrameCount) : indices
                 let sampleIndices = Set(indices)
                 try await processFrames(visits) { position, frame in
                     try autoreleasepool {
                         if reuseFrames {
                             let pixels = try renderer.pixels(frame)
                             renderedFrames.append(pixels)
-                            if !extended {
+                            if sampleRendered {
                                 add(try renderer.paletteSample(pixels))
                                 return
                             }
                         }
-                        // Longer selections always sample the source crop, even when cached.
+                        // The encoding cache can extend beyond the rendered sampling limits.
                         if sampleIndices.contains(visits[position]) {
                             add(try renderer.paletteSample(frame))
                         }
