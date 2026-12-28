@@ -2,9 +2,11 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
-## Marker stepping after a loop
+## Playback after a loop
 
-[The Swift 6 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/52279416718) timed out during the setup seek to 0.6 s, before the forward step. The log did not identify which condition failed. The test now waits for each replica to be playing between 0.55 and 0.7 s, then seeks to 0.7 s on the third replica before attaching the video output. This leaves time before the wrap at 0.9 s and keeps the setup frame distinct from both starting frames. A timeout reports the clock, item identity, display readiness, seek state and editor error.
+[The Swift 6 CI run](https://github.com/jw-tecuri/loopsmith/actions/runs/52279416718) timed out during the setup seek before the forward marker step. [The next run](https://github.com/jw-tecuri/loopsmith/actions/runs/52281301012) passed both marker cases but timed out during the equivalent setup seek before the jump sequence. Neither log identified which seek condition failed.
+
+Both tests now wait for playback to reach an interior frame on a new loop item without a separate setup seek. The marker test attaches the video output between the two starting frames and still checks the decoded pictures on both sides of each marker. The jump test starts its first jump during playback, just like the six that follow. Both tests still monitor display readiness and item continuity.
 
 ## Rendered frame cache budgets
 

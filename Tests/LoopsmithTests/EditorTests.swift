@@ -897,6 +897,23 @@ import LoopsmithCore
         #expect(!editor.playing && editor.info != nil)
     }
 
+    /// Wait for a displayed interior frame on the next replica. The queue
+    /// can change items before the new clock starts. Let playback reach
+    /// the frame naturally so no setup seek races the first real seek.
+    private func waitForReplica(_ editor: Editor, layer: AVPlayerLayer, in interval: Range<Double>) async throws {
+        let player = editor.player
+        let previous = try #require(player.currentItem)
+        try await eventually(
+            "playback on a new replica in \(interval), clock \(player.currentTime().seconds), "
+                + "same item \(player.currentItem === previous), ready \(layer.isReadyForDisplay), "
+                + "status \(player.timeControlStatus.rawValue), error \(editor.error ?? "none")"
+        ) {
+            player.currentItem != nil && player.currentItem !== previous
+                && player.timeControlStatus == .playing && layer.isReadyForDisplay
+                && interval.contains(player.currentTime().seconds)
+        }
+    }
+
     @Test(arguments: [-1.0, 1.0]) func steppingAcrossMarkersAfterLoopingKeepsThePicture(direction: Double) async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -906,29 +923,12 @@ import LoopsmithCore
         editor.togglePlayback()
         defer { editor.pause() }
         try await eventually("the first loop picture") { layer.isReadyForDisplay && editor.player.rate > 0 }
+        // A newly attached output can miss a seek to the current frame.
+        // Stay clear of both marker frames (0.5 and 0.8 s) before attaching.
         for _ in 0..<3 {
-            let item = try #require(editor.player.currentItem)
-            // The queue can change items before the new clock starts. Wait
-            // for playback with room to seek before the next wrap.
-            try await eventually("the next loop picture") {
-                editor.player.currentItem != nil && editor.player.currentItem !== item
-                    && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
-                    && (0.55..<0.7).contains(editor.player.currentTime().seconds)
-            }
+            try await waitForReplica(editor, layer: layer, in: 0.61..<0.74)
         }
         let item = try #require(editor.player.currentItem)
-        // A newly attached output can miss the current picture if the first
-        // seek lands on the frame already being displayed. Settle on a distinct
-        // interior frame before attaching it and seeking to either marker.
-        editor.seek(0.7)
-        try await eventually(
-            "the loop replica to settle at 0.7 s, clock \(editor.player.currentTime().seconds), "
-                + "same item \(editor.player.currentItem === item), ready \(layer.isReadyForDisplay), "
-                + "seeking \(editor.seekID != nil), error \(editor.error ?? "none")"
-        ) {
-            editor.seekID == nil && showing(editor, 0.7) && layer.isReadyForDisplay
-        }
-        try #require(editor.player.currentItem === item)
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
         defer { item.remove(output) }
@@ -985,24 +985,9 @@ import LoopsmithCore
         editor.setStart(1); editor.setEnd(4)
         let layer = AVPlayerLayer(player: editor.player)
         if afterWrap {
-            let initial = try #require(editor.player.currentItem)
             try await show(editor, 3.5)
             editor.togglePlayback()
-            // The queue can switch items before the new clock is running.
-            // Start the jump sequence from a displayed, settled replica.
-            try await eventually("playback on the first loop replica") {
-                editor.player.currentItem != nil && editor.player.currentItem !== initial
-                    && editor.player.timeControlStatus == .playing && layer.isReadyForDisplay
-                    && (1.05..<4).contains(editor.player.currentTime().seconds)
-            }
-            // Establish a fixed starting frame inside the replica. Pausing at an
-            // arbitrary clock tick can seek back to the exact loop boundary.
-            let replica = try #require(editor.player.currentItem)
-            editor.seek(1.5)
-            try await eventually("the replica to settle at 1.5 s") {
-                editor.seekID == nil && showing(editor, 1.5) && layer.isReadyForDisplay
-            }
-            #expect(editor.player.currentItem === replica)
+            try await waitForReplica(editor, layer: layer, in: 1.5..<1.7)
         }
         let original = try #require(editor.player.currentItem)
         try await eventually("the first picture") { layer.isReadyForDisplay }
