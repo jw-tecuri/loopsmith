@@ -81,7 +81,10 @@ public actor AnimationExporter {
 
     // Preserve the original sampling policy independently of the encoding cache.
     static func samplesRenderedFrames(_ settings: ExportSettings) -> Bool {
-        settings.usesOptimizedPalette && (2...paletteSampleLimit).contains(settings.sourceFrameCount)
+        guard settings.usesOptimizedPalette else { return false }
+        // Source thumbnails lack the effects and can choose entirely wrong colors.
+        if settings.filters.contains(where: \.enabled) { return true }
+        return (2...paletteSampleLimit).contains(settings.sourceFrameCount)
             && renderedFramesFit(settings, bytes: 64 * 1024 * 1024)
     }
 
@@ -247,7 +250,7 @@ public actor AnimationExporter {
             }
         }
         let renderer = try FrameRenderer(crop: settings.crop, width: settings.width, height: settings.height,
-                                         grayscale: settings.grayscale)
+                                         grayscale: settings.grayscale, filters: settings.filters)
         var renderedFrames = [[UInt8]]()
         var palette: IndexedPalette?
         let reuseFrames = Self.canReuseRenderedFrames(settings)
@@ -263,15 +266,12 @@ public actor AnimationExporter {
             let sampleIndices = Set(indices)
             try await processFrames(visits) { position, frame in
                 try autoreleasepool {
-                    if reuseFrames {
-                        let pixels = try renderer.pixels(frame)
-                        renderedFrames.append(pixels)
-                        if sampleRendered {
-                            addSample?(try renderer.paletteSample(pixels))
-                            return
-                        }
-                    }
-                    if let addSample, sampleIndices.contains(visits[position]) {
+                    let pixels = reuseFrames ? try renderer.pixels(frame) : nil
+                    if let pixels { renderedFrames.append(pixels) }
+                    guard let addSample, sampleIndices.contains(visits[position]) else { return }
+                    if sampleRendered, let pixels {
+                        addSample(try renderer.paletteSample(pixels))
+                    } else {
                         addSample(try renderer.paletteSample(frame))
                     }
                 }

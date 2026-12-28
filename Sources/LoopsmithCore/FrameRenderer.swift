@@ -1,5 +1,6 @@
 import Accelerate
 import CoreGraphics
+import CoreImage
 import Foundation
 
 /// One serial frame consumer per export. Decoding can overlap, but never touches this buffer.
@@ -11,11 +12,12 @@ final class FrameRenderer {
     private let width: Int
     private let height: Int
     private let grayscale: Bool
+    private let effects: FilterRender?
     private let sampleWidth: Int
     private let sampleHeight: Int
     private var source = [UInt8]()
 
-    init(crop: Crop, width: Int, height: Int, grayscale: Bool) throws {
+    init(crop: Crop, width: Int, height: Int, grayscale: Bool, filters: [VideoFilter] = []) throws {
         guard crop.isValid else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
         guard (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else {
@@ -24,6 +26,7 @@ final class FrameRenderer {
         let scale = min(1, 160.0 / Double(max(width, height)))
         sampleWidth = max(1, Int(Double(width) * scale))
         sampleHeight = max(1, Int(Double(height) * scale))
+        effects = FilterRender(filters: filters, width: width, height: height, crop: crop)
         self.crop = crop
         self.width = width
         self.height = height
@@ -40,6 +43,17 @@ final class FrameRenderer {
     }
 
     func pixels(_ frame: CGImage) throws -> [UInt8] {
+        if let effects {
+            try Task.checkCancellation()
+            let image = effects.render(CIImage(cgImage: frame))
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            pixels.withUnsafeMutableBytes { raw in
+                FilterRender.context.render(image, toBitmap: raw.baseAddress!, rowBytes: width * 4,
+                                            bounds: image.extent, format: .RGBA8, colorSpace: Self.space)
+            }
+            try Self.finish(&pixels, grayscale: grayscale)
+            return pixels
+        }
         let cropped = try cropFrame(frame)
         // Keep the original compositing path for alpha, and skip resampling at 1:1.
         let opaque = frame.alphaInfo == .none || frame.alphaInfo == .noneSkipFirst || frame.alphaInfo == .noneSkipLast
@@ -127,7 +141,8 @@ final class FrameRenderer {
     }
 
     func paletteSample(_ frame: CGImage) throws -> [UInt8] {
-        try Self.draw(cropFrame(frame), width: sampleWidth, height: sampleHeight, grayscale: grayscale)
+        if effects != nil { return try paletteSample(pixels(frame)) }
+        return try Self.draw(cropFrame(frame), width: sampleWidth, height: sampleHeight, grayscale: grayscale)
     }
 }
 

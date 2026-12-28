@@ -9,6 +9,7 @@ struct PlayerSurface: NSViewRepresentable {
     let sourceSize: CGSize
     @Binding var crop: Crop
     let editing: Bool
+    let previewIncludesCrop: Bool
     let outputRatio: Double
     let lockedCropAspect: Double?
     func makeNSView(context: Context) -> PlayerView { PlayerView() }
@@ -21,7 +22,8 @@ struct PlayerSurface: NSViewRepresentable {
         let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         let enabled = context.environment.isEnabled
         let cursorChanged = geometryChanged || view.overlay.enabled != enabled
-        if geometryChanged || view.outputRatio != outputRatio { view.needsLayout = true }
+        if geometryChanged || view.previewIncludesCrop != previewIncludesCrop || view.outputRatio != outputRatio { view.needsLayout = true }
+        view.previewIncludesCrop = previewIncludesCrop
         view.sourceSize = sourceSize
         view.crop = crop
         view.editing = editing
@@ -70,6 +72,7 @@ final class PlayerView: NSView {
     var sourceSize = CGSize(width: 16, height: 9)
     var crop = Crop()
     var editing = false
+    var previewIncludesCrop = false
     var outputRatio = 16.0 / 9
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
@@ -97,7 +100,7 @@ final class PlayerView: NSView {
         viewport.frame = rect
         overlay.frame = rect
         overlay.isHidden = !editing
-        if editing { playerLayer.frame = CGRect(origin: .zero, size: rect.size) }
+        if editing || previewIncludesCrop { playerLayer.frame = CGRect(origin: .zero, size: rect.size) }
         else {
             // Show exactly the source pixels the export cuts (a mouse-drawn crop is fractional).
             // CALayer's local coordinates are bottom-up. Crop coordinates are top-left.

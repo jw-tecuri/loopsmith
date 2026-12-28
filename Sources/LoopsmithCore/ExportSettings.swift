@@ -66,6 +66,7 @@ public struct ExportSettings: Sendable {
         public var webpEffort = 50.0
         public init() {}
     }
+    public var filters: [VideoFilter] = []
     public var compression = Compression()
     public var reservesTransparency: Bool {
         usesPalette && frameCount > 1

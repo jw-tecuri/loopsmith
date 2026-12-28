@@ -52,7 +52,18 @@ struct ContentView: View {
                 Divider()
                 // Let the scrollbar use the existing outer margin, keeping the
                 // controls at their original width and distance from the edge.
-                outputControls.frame(width: 222).padding(.leading, 14).padding(.vertical, 14)
+                VStack(spacing: 12) {
+                    Picker("Sidebar", selection: $model.showingFilters) {
+                        Text("Export").tag(false)
+                        Text(model.filters.isEmpty ? "Filters" : "Filters (\(model.filters.count))").tag(true)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).padding(.trailing, 14)
+                    if model.showingFilters {
+                        FilterControls(model: model)
+                    } else {
+                        outputControls
+                    }
+                }.frame(width: 222).padding(.leading, 14).padding(.vertical, 14)
             }.disabled(model.busy)
             Divider()
             HStack(spacing: 10) {
@@ -102,7 +113,8 @@ struct ContentView: View {
         if let info = model.info {
             PlayerSurface(player: model.player, openingFrame: model.playing ? model.openingFrame : nil,
                           sourceSize: CGSize(width: info.width, height: info.height),
-                          crop: $model.crop, editing: model.cropping, outputRatio: Double(model.width) / Double(max(1, model.height)),
+                          crop: $model.crop, editing: model.cropping, previewIncludesCrop: model.previewIncludesCrop,
+                          outputRatio: Double(model.width) / Double(max(1, model.height)),
                           lockedCropAspect: model.keepCropRatio ? model.cropAspect : nil)
                 .frame(minHeight: 240).background(.black)
         } else {
@@ -339,7 +351,6 @@ struct ContentView: View {
     var outputControls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                heading("EXPORT SETTINGS")
                 Picker("Format", selection: $model.format) {
                     ForEach(OutputFormat.allCases, id: \.self) {
                         Text($0.rawValue).tag($0)
@@ -347,7 +358,7 @@ struct ContentView: View {
                 }
                 .buttonHelp("Choose the file format for the exported animation.")
                 Toggle("Grayscale", isOn: $model.grayscale)
-                    .buttonHelp("Export shades of gray in any format. The source preview stays in color.")
+                    .buttonHelp("Convert to grayscale after filters. This affects the export only.")
                 Divider()
                 integerControl("Frame step", value: $model.frameStep, range: 1...model.maximumFrameStep,
                                help: "Export every Nth frame of the source, for uniform motion. Each exported frame lasts N source frames at 100% speed.")

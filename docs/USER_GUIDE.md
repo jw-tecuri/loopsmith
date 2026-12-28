@@ -29,9 +29,27 @@ Exports use the picture shown at each sample time, based on the source frame tim
    - The **→** button copies the crop's pixel size to the output dimensions, scaling down proportionally only if needed to stay within 4096 pixels.
 4. Set output dimensions (or use the 320 / 480 / 640 width presets) and choose **Frame step** to control the sampling rate. With the output lock on, dimensions follow the crop's proportions, and both sides scale down together if one would exceed 4096 pixels; turn the lock off to stretch to custom dimensions.
 
+## Filters
+
+Open the **Filters** tab in the sidebar and choose **Add Filter**, or choose an effect from the **Filters** menu. The video updates while playing and while paused. Color Controls, Exposure, Gamma, Hue, Vibrance and White Point start at neutral settings. Adjust a slider or color to see a change.
+
+The stack runs from top to bottom. Use the arrows to change the order, uncheck an effect to bypass it, or use the circular arrow to restore its original values. The trash button removes one effect. **Remove All Filters** clears the stack. Switching back to **Export** keeps the stack active. Opening another video clears it. The original file stays untouched.
+
+| Group | Filters |
+| --- | --- |
+| Blur | Box Blur, Disc Blur, Gaussian Blur, Median |
+| Color Adjust | Color Controls, Exposure Adjust, Gamma Adjust, Hue Adjust, Vibrance, White Point Adjust |
+| Color Effect | Invert, Monochrome, False Color, Sepia Tone, Vignette, Maximum Component, Minimum Component |
+| Halftone | CMYK Halftone, Dot Screen |
+| Photo Effect | Chrome, Fade, Instant, Mono, Noir, Process, Tonal, Transfer |
+| Sharpen | Sharpen |
+| Stylize | Comic Effect, Line Overlay |
+
+Effects run on the cropped picture at the chosen output size. Radius and halftone width use output pixels. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
+
 ## Export and preview
 
-5. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview**, which floats above the editor while you work. Switching to another app temporarily hides the preview. It reappears when you return to Loopsmith. Close it with **Done** or press ⌘W while the preview is active. The main window lets you reopen it with **Preview** or reveal the file with **Show in Finder**. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.
+5. Select the **Export** tab. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview**, which floats above the editor while you work. Switching to another app temporarily hides the preview. It reappears when you return to Loopsmith. Close it with **Done** or press ⌘W while the preview is active. The main window lets you reopen it with **Preview** or reveal the file with **Show in Finder**. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.
 
 ## Playback and navigation
 

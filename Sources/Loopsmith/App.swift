@@ -17,6 +17,7 @@ struct LoopsmithApp: App {
         }
         .defaultSize(width: 1120, height: 790)
         .commands {
+            FilterCommands(model: model)
             CommandGroup(replacing: .appInfo) {
                 Button("About Loopsmith") {
                     AppDelegate.applyIdentity()
@@ -134,6 +135,13 @@ final class Editor: ObservableObject {
     private var firstPass: (item: AVPlayerItem, owner: AVPlayerLooper?, isTail: Bool)?
     private var onFirstPass: Bool { firstPass != nil && player.currentItem === firstPass?.item }
     private var playingTail: Bool { onFirstPass && firstPass?.isTail == true }
+    private let playbackFilters = PlaybackFilters()
+    private var refreshTask: Task<Void, Never>?
+    private var openingSource: CGImage?
+    private var filteredStillTask: Task<Void, Never>?
+    @Published private(set) var previewIncludesCrop = false
+    @Published var showingFilters = false
+    @Published var filters: [VideoFilter] = [] { didSet { schedulePreview() } }
     private var openingFrameTask: Task<Void, Never>?
     @Published private(set) var openingFrame: CGImage?
     private var looperStatus: AnyCancellable?
@@ -163,8 +171,8 @@ final class Editor: ObservableObject {
     }
     /// Linked output sizes follow the crop without interrupting source playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
-    @Published var width = 640
-    @Published var height = 360
+    @Published var width = 640 { didSet { if width != oldValue { schedulePreview() } } }
+    @Published var height = 360 { didSet { if height != oldValue { schedulePreview() } } }
     /// Export every Nth raster frame: the output rate is the raster rate / N, sampled by time.
     @Published var frameStep = 2
     @Published var loopCount = 0 {
@@ -179,7 +187,7 @@ final class Editor: ObservableObject {
     @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
     @Published var confirmingCropReset = false
-    @Published var cropping = false
+    @Published var cropping = false { didSet { if cropping != oldValue { schedulePreview() } } }
     @Published var cropAspectPreset: CropAspectPreset = .free
     var keepCropRatio: Bool { cropAspectPreset != .free }
     @Published var cropAspect = 16.0 / 9
@@ -268,6 +276,68 @@ final class Editor: ObservableObject {
         observePlaybackSession()
         error = "The video cannot be played: \(detail ?? "unknown error")"
     }
+    func addFilter(_ kind: VideoFilter.Kind) {
+        guard info != nil, !busy else { return }
+        showingFilters = true
+        filters.append(VideoFilter(kind))
+    }
+
+    private func makeItem(_ asset: AVAsset) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: asset)
+        if let composition = playbackFilters.composition { item.videoComposition = composition }
+        return item
+    }
+
+    // Combine paired width/height edits and limit slider updates to 30 Hz.
+    private func schedulePreview() {
+        guard refreshTask == nil, !filters.isEmpty || playbackFilters.current != nil else { return }
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            guard let self else { return }
+            refreshTask = nil
+            guard let asset, let info else { return }
+            let next = FilterPreview(editor: self, info: info)
+            guard next != playbackFilters.current else { return }
+            previewIncludesCrop = next?.editing == false
+            openingFrame = nil
+            if playing, !seeking, let next, playbackFilters.updateInPlace(next) {
+                updateOpeningFrame()
+                return
+            }
+            // Refresh a paused picture with a new composition. Never change
+            // preloaded loop replicas in place, which can stall the queue.
+            let resume = seeking ? playhead : shownTime
+            if playing { player.pause() }
+            playbackFilters.configure(next, asset: asset, info: info, item: player.currentItem)
+            if playing {
+                loopSelection(resumingAt: resume)
+            } else {
+                loopRange = nil
+                updateOpeningFrame()
+            }
+        }
+    }
+
+    private func updateOpeningFrame() {
+        guard let source = openingSource, let preview = playbackFilters.current else {
+            openingFrame = openingSource
+            return
+        }
+        // Render at most one still at a time. If the stack changed during
+        // rendering, skip intermediate slider values and render the latest.
+        guard filteredStillTask == nil else { return }
+        filteredStillTask = Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { preview.still(source) }.value
+            guard let self, !Task.isCancelled else { return }
+            filteredStillTask = nil
+            if preview == playbackFilters.current {
+                openingFrame = image
+            } else {
+                updateOpeningFrame()
+            }
+        }
+    }
+
     /// Stops playback on the frame on screen, moving the playhead to that frame's start like every paused
     /// position (the player already shows that frame).
     func pause() {
@@ -301,7 +371,7 @@ final class Editor: ObservableObject {
         let owner = onFirstPass ? firstPass?.owner : looper
         discardLoop()
         if time != nil {
-            let item = player.currentItem ?? AVPlayerItem(asset: asset)
+            let item = player.currentItem ?? makeItem(asset)
             if player.currentItem == nil { player.insert(item, after: nil) }
             item.forwardPlaybackEndTime = playTail ? info.time(info.duration) : range.end
             firstPass = (item, owner, playTail)
@@ -311,7 +381,7 @@ final class Editor: ObservableObject {
             player.removeAllItems()
         }
         observePlaybackSession()
-        let loop = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset), timeRange: range,
+        let loop = AVPlayerLooper(player: player, templateItem: makeItem(asset), timeRange: range,
                                   existingItemsOrdering: .loopingItemsFollowExistingItems)
         looper = loop
         loopRange = start..<end
@@ -322,7 +392,8 @@ final class Editor: ObservableObject {
             let generator = VideoInfo.frameGenerator(for: asset)
             let image = try? await generator.image(at: first).image
             guard !Task.isCancelled else { return }
-            self?.openingFrame = image
+            self?.openingSource = image
+            self?.updateOpeningFrame()
         }
         looperStatus = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
             guard status == .failed else { return }
@@ -353,6 +424,9 @@ final class Editor: ObservableObject {
         seekID = nil; aimedTime = nil
         openingFrameTask?.cancel()
         openingFrameTask = nil
+        filteredStillTask?.cancel()
+        filteredStillTask = nil
+        openingSource = nil
         openingFrame = nil
         looperStatus = nil
         looper?.disableLooping(); looper = nil
@@ -365,7 +439,7 @@ final class Editor: ObservableObject {
         discardLoop()
         player.removeAllItems()
         observePlaybackSession()
-        if let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
+        if let asset { player.replaceCurrentItem(with: makeItem(asset)) }
     }
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
@@ -392,7 +466,7 @@ final class Editor: ObservableObject {
         aimedTime = aim
         playhead = target
         guard !seeking else { return }
-        if player.currentItem == nil, let asset { player.replaceCurrentItem(with: AVPlayerItem(asset: asset)) }
+        if player.currentItem == nil, let asset { player.replaceCurrentItem(with: makeItem(asset)) }
         seekPlayer(to: aim)
     }
     /// Play can arrive while a scrub is still decoding. Only the latest seek
@@ -570,6 +644,7 @@ final class Editor: ObservableObject {
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         if settings.usesAPNGShades { settings.colors = apngShades }
+        settings.filters = filters
         settings.compression = compression
         settings.optimizeGrayscalePalette = optimizeGrayscalePalette
         return info.map { settings.forVideo($0) } ?? settings
@@ -650,11 +725,15 @@ final class Editor: ObservableObject {
                 let loaded = try await VideoInfo.load(url)
                 try Task.checkCancellation()
                 guard importID == id else { return }
+                filters = []
+                playbackFilters.reset()
+                previewIncludesCrop = false
+                showingFilters = false
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
                 cropAspectPreset = keepCropRatio ? .original : .free
                 let asset = AVURLAsset(url: url); self.asset = asset
-                let item = AVPlayerItem(asset: asset)
+                let item = makeItem(asset)
                 discardLoop()
                 player.removeAllItems()
                 observePlaybackSession()
@@ -696,6 +775,7 @@ final class Editor: ObservableObject {
     }
     /// The crop changed; linked sizes follow it from the user's last chosen side.
     private func cropChanged() {
+        schedulePreview()
         if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
     }
     func useCropSizeForOutput() {

@@ -249,22 +249,27 @@ struct ExportTests {
     }
 
     // 17 square frames exceed the sampling budget. The smaller frames exceed the sample count.
-    @Test(arguments: [(17, 1024, 1024), (72, 40, 24), (241, 40, 24)])
-    func extendedCachePreservesSourceSamplesAndPalindromeLength(frameCount: Int, width: Int, height: Int) async throws {
+    @Test(arguments: [(17, 1024, 1024, false), (72, 40, 24, false), (241, 40, 24, false), (72, 40, 24, true)])
+    func extendedCachePreservesPaletteSamplesAndPalindromeLength(frameCount: Int, width: Int, height: Int, filtered: Bool) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder, frameCount: frameCount))
-        let settings = ExportSettings(start: 0, end: info.duration, fps: 10, width: width, height: height,
+        var settings = ExportSettings(start: 0, end: info.duration, fps: 10, width: width, height: height,
                                       crop: Crop(), format: .gif, colors: 16, loopType: .palindrome)
+        if filtered {
+            let invert = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Invert" })
+            settings.filters = [VideoFilter(invert)]
+        }
         let output = folder.appendingPathComponent("extended.gif")
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
         let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
         #expect(CGImageSourceGetCount(source) == 2 * frameCount - 2)
 
-        // Independently sample the original crop at up to 60 positions.
+        // Independently sample the expected colors at up to 60 positions.
         // Compare the global GIF color table after its header.
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
-        let renderer = try FrameRenderer(crop: settings.crop, width: width, height: height, grayscale: false)
+        let renderer = try FrameRenderer(crop: settings.crop, width: width, height: height, grayscale: false,
+                                         filters: settings.filters)
         var histogram = PaletteHistogram()
         let samples = min(60, frameCount)
         for sample in 0..<samples {
@@ -329,6 +334,17 @@ struct ExportTests {
         settings.optimizePalette = true
         settings.fps = 125
         try await checkCancellation(settings, cancelAt: cancelAt)
+    }
+
+    @Test func filteredPaletteCancellationPreservesDestination() async throws {
+        let blur = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Gaussian Blur" })
+        var settings = ExportSettings(start: 0, end: 2, fps: 36, width: 40, height: 24,
+                                      crop: Crop(), format: .apng, reduceAPNGColors: true)
+        settings.filters = [VideoFilter(blur)]
+        #expect(AnimationExporter.samplesRenderedFrames(settings))
+        try await checkCancellation(settings, cancelAt: 0.1)
+        settings.filters[0].enabled = false
+        #expect(!AnimationExporter.samplesRenderedFrames(settings))
     }
 
     @Test func cancellationAfterFillingMoreThan64MiBPreservesDestination() async throws {
