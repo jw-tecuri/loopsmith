@@ -188,49 +188,78 @@ struct ExportTests {
         #expect(data.range(of: Data("ANIMEXTS1.0".utf8)) == nil)
     }
 
-    @Test func paletteFrameReuseRespectsFrameAndByteLimits() {
+    @Test func renderedFrameReuseIsLimitedByBytesInsteadOfFrameCount() {
         var settings = ExportSettings(start: 0, end: 2, fps: 30, width: 640, height: 360, crop: Crop())
-        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.loopType = .palindrome
-        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.end = 2.1
-        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.width = 320
         settings.height = 180
         settings.end = 8
-        #expect(AnimationExporter.canReusePaletteFrames(settings))
-        settings.end = 8.1
-        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.end = 9.7
+        #expect(settings.sourceFrameCount == 291)
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.end = 9.8
+        #expect(!AnimationExporter.canReuseRenderedFrames(settings))
 
         // Sixteen 1024 × 1024 RGBA frames fill exactly 64 MiB.
         settings = ExportSettings(start: 0, end: 1, fps: 16, width: 1024, height: 1024,
                                   crop: Crop(), format: .apng, reduceAPNGColors: true)
-        #expect(AnimationExporter.canReusePaletteFrames(settings))
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
         settings.height += 1
-        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+        #expect(!AnimationExporter.canReuseRenderedFrames(settings))
         settings.height -= 1
         settings.reduceAPNGColors = false
-        #expect(!AnimationExporter.canReusePaletteFrames(settings))
+        #expect(!AnimationExporter.canReuseRenderedFrames(settings))
     }
 
-    @Test func extendedCachePreservesSourceSamplesAndPalindromeLength() async throws {
+    @Test func onlyGIFAndIndexedPNGCacheReturnFramesWithoutPaletteSampling() {
+        var settings = ExportSettings(start: 0, end: 1, fps: 16, width: 1024, height: 1024,
+                                      crop: Crop(), optimizePalette: false)
+        for format in OutputFormat.allCases {
+            settings.format = format
+            for loop in LoopType.allCases {
+                settings.loopType = loop
+                #expect(AnimationExporter.canReuseRenderedFrames(settings) == (format == .gif && loop == .palindrome))
+            }
+        }
+        settings.loopType = .palindrome
+        settings.format = .apng
+        settings.reduceAPNGColors = true
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.format = .gif
+        settings.colorMode = .automatic
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+        settings.width += 1
+        #expect(!AnimationExporter.canReuseRenderedFrames(settings))
+        settings.fps = 2
+        #expect(!AnimationExporter.canReuseRenderedFrames(settings))
+        settings.loopCount = 1
+        #expect(AnimationExporter.canReuseRenderedFrames(settings))
+    }
+
+    @Test(arguments: [72, 241])
+    func extendedCachePreservesSourceSamplesAndPalindromeLength(frameCount: Int) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let info = try await VideoInfo.load(fixture(in: folder, frameCount: 72))
-        let settings = ExportSettings(start: 0, end: 7.2, fps: 10, width: 40, height: 24,
+        let info = try await VideoInfo.load(fixture(in: folder, frameCount: frameCount))
+        let settings = ExportSettings(start: 0, end: info.duration, fps: 10, width: 40, height: 24,
                                       crop: Crop(), format: .gif, colors: 16, loopType: .palindrome)
         let output = folder.appendingPathComponent("extended.gif")
         try await AnimationExporter().export(info: info, settings: settings, to: output) { _ in }
         let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
-        #expect(CGImageSourceGetCount(source) == 142)
+        #expect(CGImageSourceGetCount(source) == 2 * frameCount - 2)
 
-        // Independently sample the original crop at 60 positions, skipping 12 of
-        // the cached pictures. Compare the global GIF color table after its header.
+        // Independently sample the original crop at 60 positions.
+        // Compare the global GIF color table after its header.
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
         let renderer = try FrameRenderer(crop: settings.crop, width: 40, height: 24, grayscale: false)
         var histogram = PaletteHistogram()
         for sample in 0..<60 {
-            let time = CMTime(value: Int64(sample * 71 / 59), timescale: 10)
+            let time = CMTime(value: Int64(sample * (frameCount - 1) / 59), timescale: 10)
             let frame = try await generator.image(at: time).image
             histogram.add(try renderer.paletteSample(frame))
         }
@@ -271,17 +300,39 @@ struct ExportTests {
                       (.gif, false, 0.1, 36.0), (.gif, false, 0.98, 36.0),
                       (.apng, true, 0.1, 36.0), (.apng, true, 0.98, 36.0)])
     func testCancellationPreservesExistingFile(format: OutputFormat, indexedPNG: Bool, cancelAt: Double, fps: Double) async throws {
+        let settings = ExportSettings(start: 0, end: 2, fps: fps, width: 40, height: 24,
+                                      crop: Crop(), format: format, reduceAPNGColors: indexedPNG)
+        try await checkCancellation(settings, cancelAt: cancelAt)
+    }
+
+    @Test(arguments: [0.1, 0.2, 0.7])
+    func cancellationDuringPalindromePreparationAndReturn(cancelAt: Double) async throws {
+        var settings = ExportSettings(start: 0, end: 2, fps: 10, width: 40, height: 24, crop: Crop(),
+                                      optimizePalette: false, loopType: .palindrome)
+        try await checkCancellation(settings, cancelAt: cancelAt)
+        settings.colorMode = .automatic
+        try await checkCancellation(settings, cancelAt: cancelAt)
+        settings.colorMode = .custom
+        settings.format = .apng
+        settings.reduceAPNGColors = true
+        try await checkCancellation(settings, cancelAt: cancelAt)
+        // More than 240 samples, including held pictures.
+        settings.optimizePalette = true
+        settings.fps = 125
+        try await checkCancellation(settings, cancelAt: cancelAt)
+    }
+
+    private func checkCancellation(_ settings: ExportSettings, cancelAt: Double) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder))
-        let output = folder.appendingPathComponent("existing.\(format.fileExtension)")
+        let output = folder.appendingPathComponent("existing.\(settings.format.fileExtension)")
         let original = Data("keep me".utf8)
         try original.write(to: output)
         let task = Task {
-            try await AnimationExporter().export(info: info, settings: ExportSettings(start: 0, end: 2, fps: fps,
-                width: 40, height: 24, crop: Crop(), format: format, reduceAPNGColors: indexedPNG), to: output) { progress in
-                    if progress >= cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
-                }
+            try await AnimationExporter().export(info: info, settings: settings, to: output) { progress in
+                if progress >= cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
+            }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try Data(contentsOf: output) == original)
@@ -335,12 +386,22 @@ struct ExportTests {
 
     @Test(arguments: DitherMethod.allCases)
     func testPalindromeExportReversesFramesWithoutRepeatedEndpoints(dither: DitherMethod) async throws {
+        try await checkPalindromeGIF(dither: dither, optimizePalette: true, mode: .custom)
+    }
+
+    @Test(arguments: GIFColorMode.allCases)
+    func palindromeGIFWithoutPaletteSampling(mode: GIFColorMode) async throws {
+        try await checkPalindromeGIF(dither: .bayer3, optimizePalette: false, mode: mode)
+    }
+
+    private func checkPalindromeGIF(dither: DitherMethod, optimizePalette: Bool, mode: GIFColorMode) async throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let info = try await VideoInfo.load(fixture(in: folder))
         let output = folder.appendingPathComponent("palindrome.gif")
         let settings = ExportSettings(start: 0, end: 1, fps: 5, width: 80, height: 48,
-                                      crop: Crop(), dither: dither, loopType: .palindrome)
+                                      crop: Crop(), optimizePalette: optimizePalette, dither: dither,
+                                      colorMode: mode, loopType: .palindrome)
         #expect(settings.frameIndices == [0, 1, 2, 3, 4, 3, 2, 1])
         #expect(settings.frameCount == 8)
         #expect(abs(settings.outputDuration - 1.6) < 0.001)

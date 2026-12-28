@@ -4,7 +4,7 @@
 
 [FrameRenderer](../Sources/LoopsmithCore/FrameRenderer.swift) uses standard vImage resampling on opaque resized frames. It converts the source crop to encoded sRGB with `vImageBuffer_InitWithCGImage` and `kvImageNoAllocate`, then scales all four channels with `vImageScale_ARGB8888`. The output is opaque RGBA. Grayscale uses linear-light luminance after scaling. Each export reuses one conversion buffer up to 64 MiB while decoding can proceed in parallel. Core Graphics handles 1:1, alpha, larger crops and conversion or scaling failures.
 
-[AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) samples optimized palettes from the rendered output for cached selections of 2–60 source frames. Smaller samples use Core Graphics high-quality interpolation. Otherwise the exporter takes up to 60 small samples directly from the source crop. It can still cache all rendered frames during that pass for encoding, up to 240 source frames and 64 MiB of RGBA. The cache is independent of the decoder’s batch budget.
+[AnimationExporter](../Sources/LoopsmithCore/AnimationExporter.swift) samples optimized palettes from the rendered output for cached selections of 2–60 source frames. Smaller samples use Core Graphics high-quality interpolation. Otherwise the exporter takes up to 60 small samples directly from the source crop. It can still cache all rendered frames during that pass for encoding, provided the complete set fits within 64 MiB of RGBA. The cache is independent of the decoder’s batch budget.
 
 ## Comparison with 0.9.1
 

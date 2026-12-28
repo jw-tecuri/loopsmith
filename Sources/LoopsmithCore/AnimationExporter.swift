@@ -75,9 +75,12 @@ public actor AnimationExporter {
     }
 
     // Cache complete sets only. Sampling still uses at most 60 source positions.
-    static func canReusePaletteFrames(_ settings: ExportSettings) -> Bool {
+    static func canReuseRenderedFrames(_ settings: ExportSettings) -> Bool {
         let count = settings.sourceFrameCount
-        return settings.usesOptimizedPalette && count > 1 && count <= 240
+        // Other formats only benefit when the return leg revisits a source frame.
+        let repeats = settings.loopType == .palindrome && settings.frameCount > count
+        let cacheReturn = repeats && (settings.format == .gif || settings.usesPalette)
+        return (settings.usesOptimizedPalette || cacheReturn) && count > 1
             && settings.width > 0 && settings.height > 0
             && count <= (64 * 1024 * 1024) / 4 / settings.width / settings.height
     }
@@ -237,13 +240,12 @@ public actor AnimationExporter {
                                          grayscale: settings.grayscale)
         var renderedFrames = [[UInt8]]()
         var palette: IndexedPalette?
-        var paletteProgress = 0.0
+        let reuseFrames = Self.canReuseRenderedFrames(settings)
+        let preparationProgress = settings.usesOptimizedPalette || reuseFrames ? 0.2 : 0.0
         if settings.usesPalette {
             let reserve = settings.reservesTransparency
             func samplePalette(_ add: ([UInt8]) -> Void) async throws {
-                paletteProgress = 0.2
                 let samples = min(Self.paletteSampleLimit, settings.sourceFrameCount)
-                let reuseFrames = Self.canReusePaletteFrames(settings)
                 // Cached clips will encode from the stored bytes. The other path has no source buffer yet.
                 defer { renderer.releaseSource() }
                 let indices = (0..<samples).map { samples == 1 ? 0 : $0 * (settings.sourceFrameCount - 1) / (samples - 1) }
@@ -265,7 +267,7 @@ public actor AnimationExporter {
                             add(try renderer.paletteSample(frame))
                         }
                     }
-                    await progress(paletteProgress * Double(position + 1) / Double(visits.count))
+                    await progress(preparationProgress * Double(position + 1) / Double(visits.count))
                 }
                 try Task.checkCancellation()
             }
@@ -283,6 +285,16 @@ public actor AnimationExporter {
             } else if settings.grayscale {
                 palette = .grayscale(colors: settings.colors, reservingTransparency: reserve)
             } else { palette = .fixed(colors: settings.colors, reservingTransparency: reserve) }
+        }
+        if reuseFrames && !settings.usesOptimizedPalette {
+            // Fixed palettes and Automatic GIF have no sampling pass to fill the cache.
+            let forward = Array(0..<settings.sourceFrameCount)
+            try await processFrames(forward) { position, frame in
+                renderedFrames.append(try autoreleasepool { try renderer.pixels(frame) })
+                await progress(preparationProgress * Double(position + 1) / Double(forward.count))
+            }
+            renderer.releaseSource()
+            try Task.checkCancellation()
         }
         let indexedWriter = try palette.map {
             try IndexedWriter(url: temporary, settings: settings, rgb: $0.rgb, allowKey: allowKey)
@@ -320,18 +332,13 @@ public actor AnimationExporter {
                 try Task.checkCancellation()
                 let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
                 let indices: [UInt8]? = try autoreleasepool {
-                    let bytes: [UInt8]
-                    if let frame {
-                        bytes = try renderer.pixels(frame)
-                        if let automaticGIF {
-                            let delay = delayTicks / settings.delayTicksPerSecond
-                            CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [
-                                kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
-                            ]] as CFDictionary)
-                            return nil
-                        }
-                    } else {
-                        bytes = renderedFrames[sourceIndex]
+                    let bytes = try frame.map { try renderer.pixels($0) } ?? renderedFrames[sourceIndex]
+                    if let automaticGIF {
+                        let delay = delayTicks / settings.delayTicksPerSecond
+                        CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [
+                            kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
+                        ]] as CFDictionary)
+                        return nil
                     }
                     if let palette {
                         return palette.indices(bytes, width: settings.width, dither: settings.effectiveDither)
@@ -358,7 +365,7 @@ public actor AnimationExporter {
                 if webp != nil { timestamp += Int(delayTicks) }
                 // Divide first so the last Automatic GIF frame reaches finishingProgress exactly.
                 let fraction = Double(outputIndex + 1) / progressSteps
-                await progress(paletteProgress + (framesDone - paletteProgress) * fraction)
+                await progress(preparationProgress + (framesDone - preparationProgress) * fraction)
             }
             if renderedFrames.isEmpty {
                 try await processFrames(order, consume: encodeFrame)
