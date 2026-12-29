@@ -8,5 +8,10 @@ EXTRA_FLAGS=()
 if [[ -f "$TESTING_PLUGIN" ]]; then
   EXTRA_FLAGS=(-Xswiftc -load-plugin-library -Xswiftc "$TESTING_PLUGIN")
 fi
+# Keep real-time player and hover checks clear of competing export suites
+# on shared GitHub runners. This leaves compilation and encoder workers alone.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  EXTRA_FLAGS+=(--no-parallel)
+fi
 # The +-expansion keeps an empty array from tripping `set -u` in macOS's bash 3.2.
 swift test --scratch-path .build --cache-path .build/cache ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}
