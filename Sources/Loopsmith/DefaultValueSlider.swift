@@ -12,7 +12,10 @@ struct DefaultValueSlider: View {
     let step: Double?
     let defaultValue: Double
     private static let thumbCenterInset = measureThumbInset()
-    private var thumbInset = State<CGFloat?>(initialValue: nil)
+    // Select the property wrapper explicitly. Bare @State can resolve to
+    // a macro whose plug-in is missing from the Command Line Tools.
+    private typealias SliderState = SwiftUI.State<CGFloat?>
+    @SliderState private var thumbInset: CGFloat?
 
     init(value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, defaultValue: Double) {
         _value = value
@@ -34,7 +37,7 @@ struct DefaultValueSlider: View {
             .frame(height: SidebarSliderLayout.height)
             .overlay(alignment: .bottom) {
                 GeometryReader { track in
-                    if let inset = thumbInset.wrappedValue {
+                    if let inset = thumbInset {
                         let x = Self.tickPosition(value: defaultValue, range: range,
                                                   width: track.size.width, inset: inset)
                         Capsule().fill(.secondary).frame(width: 2, height: 6).position(x: x, y: 7)
@@ -47,8 +50,8 @@ struct DefaultValueSlider: View {
             .onAppear {
                 // AppKit can trigger another layout pass while measuring the knob.
                 // Wait until SwiftUI has finished inserting the slider.
-                guard thumbInset.wrappedValue == nil else { return }
-                DispatchQueue.main.async { thumbInset.wrappedValue = Self.thumbCenterInset }
+                guard thumbInset == nil else { return }
+                DispatchQueue.main.async { thumbInset = Self.thumbCenterInset }
             }
     }
 
