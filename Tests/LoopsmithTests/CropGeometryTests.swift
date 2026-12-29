@@ -22,8 +22,6 @@ struct CropGeometryTests {
                         check(fitted.resized(handle, dx: d, dy: -d, lockedRatio: ratio), handle)
                     }
                 }
-                check(Crop.drawn(from: CGPoint(x: 0.824, y: 0.912), to: CGPoint(x: 0.34, y: 0.29),
-                                 lockedRatio: ratio), .topLeft)
             }
         }
     }
@@ -50,7 +48,7 @@ struct CropGeometryTests {
         #expect(original.fitting(ratio: .infinity) == original)
     }
 
-    @Test func lockedResizeAndDrawStayValidAtTopLeftEdge() {
+    @Test func lockedResizesStayValidAtTopLeftEdge() {
         var state: UInt64 = 7
         func random() -> Double { state = state &* 6364136223846793005 &+ 1442695040888963407; return Double(state >> 11) / Double(1 << 53) }
         for _ in 0..<20_000 {
@@ -61,8 +59,6 @@ struct CropGeometryTests {
                 let resized = crop.resized(handle, dx: -2, dy: -2, lockedRatio: ratio)
                 #expect(resized.isValid, "\(handle) \(crop) ratio \(ratio)")
             }
-            let from = CGPoint(x: random(), y: random())
-            #expect(Crop.drawn(from: from, to: .zero, lockedRatio: ratio).isValid, "draw from \(from) ratio \(ratio)")
         }
     }
 
@@ -163,7 +159,7 @@ struct CropGeometryTests {
         #expect(abs(portrait.width * 540 / (portrait.height * 960) - 9.0 / 16) < 0.002)
     }
 
-    @Test func lockedHandlesAndDrawingPreserveRatioAtFrameEdges() {
+    @Test func lockedHandlesPreserveRatioAtFrameEdges() {
         let crop = Crop(x: 0.2, y: 0.2, width: 0.45, height: 0.3)
         for handle in CropHandle.allCases {
             for delta in [-3.0, -0.1, 0.1, 3.0] {
@@ -172,8 +168,5 @@ struct CropGeometryTests {
                 #expect(abs(result.width / result.height - 1.5) < 1e-6)
             }
         }
-        let drawn = Crop.drawn(from: CGPoint(x: 0.8, y: 0.8), to: CGPoint(x: 0.1, y: 0.2), lockedRatio: 1.5)
-        #expect(drawn.isValid)
-        #expect(abs(drawn.width / drawn.height - 1.5) < 1e-6)
     }
 }

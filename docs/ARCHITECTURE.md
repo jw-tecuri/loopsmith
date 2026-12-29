@@ -11,7 +11,7 @@ Loopsmith is a Swift Package with a macOS application target, a media library an
 
 ## Video zoom
 
-[VideoZoom.swift](../Sources/Loopsmith/VideoZoom.swift) stores a discrete step so zooming back from the 16× cap visits the same levels in reverse. The editor resets the step on successful import. The player view keeps the center in normalized image coordinates and clamps it to avoid exposing empty space. The player, held picture and loop still share one display transform. The crop overlay maps the visible region back to the full image and keeps handles at a fixed size in screen points. Zoom and pan never change export geometry or trigger a new video composition.
+[VideoZoom.swift](../Sources/Loopsmith/VideoZoom.swift) stores a discrete step so zooming back from the 16× cap visits the same levels in reverse. The editor resets the step on successful import. The player view keeps the center in normalized image coordinates and clamps it to avoid exposing empty space. The player, held picture and loop still share one display transform. The crop overlay maps the visible region back to the full image and keeps handles at a fixed size in screen points. The overlay chooses one action on mouse-down and keeps it until release. Resize handles take priority over moving the crop. When zoomed, the shaded area and crops covering every source pixel allow panning. Command-drag overrides both crop actions. Zoom and pan never change export geometry or trigger a new video composition.
 
 ## Live filters
 

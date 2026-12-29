@@ -307,16 +307,20 @@ final class CropOverlay: NSView {
     var onChange: (Crop) -> Void = { _ in }
     private var original = Crop()
     private var origin = CGPoint.zero
-    private enum Drag { case move, resize(CropHandle), draw, pan }
+    private enum Drag { case move, resize(CropHandle), pan }
     private var drag: Drag?
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Crop rectangle: drag inside to move, drag eight handles to resize, drag outside to draw")
+        setAccessibilityLabel("Drag a handle to resize the crop or drag inside to move it. When zoomed, drag outside or Command-drag anywhere to pan.")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    // Match Crop.moved: a fractional inset can still select every source pixel.
+    private var canMoveCrop: Bool {
+        crop.pixelRect(width: Int(sourceSize.width), height: Int(sourceSize.height)).size != sourceSize
+    }
     private var selection: CGRect {
         CGRect(x: image.minX + crop.x * image.width, y: image.minY + crop.y * image.height,
                width: crop.width * image.width, height: crop.height * image.height)
@@ -350,12 +354,9 @@ final class CropOverlay: NSView {
             registerCursorRect(bounds, cursor: .closedHand)
             return
         }
-        if !editing {
-            if canPan { registerCursorRect(bounds, cursor: .openHand) }
-            return
-        }
-        registerCursorRect(bounds, cursor: .crosshair)
-        registerCursorRect(selection, cursor: .openHand)
+        if canPan { registerCursorRect(bounds, cursor: .openHand) }
+        guard editing else { return }
+        if !canPan && canMoveCrop { registerCursorRect(selection, cursor: .openHand) }
         for (handle, target) in resizeTargets {
             let cursor: NSCursor = [.left, .right].contains(handle) ? .resizeLeftRight : [.top, .bottom].contains(handle) ? .resizeUpDown : .crosshair
             registerCursorRect(target, cursor: cursor)
@@ -396,17 +397,23 @@ final class CropOverlay: NSView {
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
         origin = convert(event.locationInWindow, from: nil)
-        if canPan && (!editing || event.modifierFlags.contains(.command)) {
+        drag = nil
+        let forcePan = canPan && event.modifierFlags.contains(.command)
+        if editing && !forcePan {
+            original = crop
+            if let (handle, _) = resizeTargets.first(where: { $0.1.contains(origin) }) {
+                drag = .resize(handle)
+                return
+            }
+            if canMoveCrop && selection.contains(origin) {
+                drag = .move
+                return
+            }
+        }
+        if canPan {
             drag = .pan
             NSCursor.closedHand.set()
-            return
         }
-        guard editing else { return }
-        original = crop
-        if event.modifierFlags.contains(.option) { drag = .draw }
-        else if let (handle, _) = resizeTargets.first(where: { $0.1.contains(origin) }) {
-            drag = .resize(handle)
-        } else { drag = selection.contains(origin) ? .move : .draw }
     }
     override func mouseDragged(with event: NSEvent) {
         guard enabled, let drag, !image.isEmpty else { return }
@@ -414,11 +421,6 @@ final class CropOverlay: NSView {
         let delta = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         let dx = delta.x / image.width, dy = delta.y / image.height
         let sw = Int(sourceSize.width), sh = Int(sourceSize.height)
-        let lockedRatio = lockedAspect.map { $0 * Double(sh) / Double(sw) }
-        func snapped(_ proposed: Crop, handle: CropHandle) -> Crop {
-            guard let lockedAspect else { return proposed }
-            return proposed.snappedToAspect(lockedAspect, width: sw, height: sh, handle: handle)
-        }
         switch drag {
         case .pan:
             guard canPan else { return }
@@ -427,18 +429,11 @@ final class CropOverlay: NSView {
             return
         case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: sw, sourceHeight: sh)
         case .resize(let handle):
-            crop = snapped(original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio), handle: handle)
-        case .draw:
-            let x1 = min(1, max(0, (origin.x - image.minX) / image.width))
-            let y1 = min(1, max(0, (origin.y - image.minY) / image.height))
-            let x2 = min(1, max(0, (point.x - image.minX) / image.width))
-            let y2 = min(1, max(0, (point.y - image.minY) / image.height))
-            guard abs(x2 - x1) >= 0.01, abs(y2 - y1) >= 0.01 else { return }
-            let drawn = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
-            guard drawn.isValid else { return }
-            let handle: CropHandle = y2 >= y1 ? (x2 >= x1 ? .bottomRight : .bottomLeft)
-                                                : (x2 >= x1 ? .topRight : .topLeft)
-            crop = snapped(drawn, handle: handle)
+            let lockedRatio = lockedAspect.map { $0 * Double(sh) / Double(sw) }
+            crop = original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio)
+            if let lockedAspect {
+                crop = crop.snappedToAspect(lockedAspect, width: sw, height: sh, handle: handle)
+            }
         }
         onChange(crop)
         needsDisplay = true

@@ -228,17 +228,4 @@ public extension Crop {
         }
         return Crop(x: Double(px) / Double(sw), y: Double(py) / Double(sh), width: Double(w) / Double(sw), height: Double(h) / Double(sh))
     }
-
-    static func drawn(from: CGPoint, to: CGPoint, lockedRatio: Double?) -> Crop {
-        let x1 = min(1, max(0, from.x)), y1 = min(1, max(0, from.y))
-        let x2 = min(1, max(0, to.x)), y2 = min(1, max(0, to.y))
-        var w = max(0.000001, abs(x2 - x1)), h = max(0.000001, abs(y2 - y1))
-        if let ratio = lockedRatio, ratio.isFinite, ratio > 0 {
-            if w / h > ratio { h = w / ratio } else { w = h * ratio }
-            let maxW = x2 >= x1 ? 1 - x1 : x1, maxH = y2 >= y1 ? 1 - y1 : y1
-            let scale = min(1, maxW / w, maxH / h)
-            w *= scale; h *= scale
-        }
-        return Crop(x: max(0, x2 >= x1 ? x1 : x1 - w), y: max(0, y2 >= y1 ? y1 : y1 - h), width: w, height: h)
-    }
 }

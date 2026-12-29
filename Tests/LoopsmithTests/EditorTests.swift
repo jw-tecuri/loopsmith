@@ -312,11 +312,28 @@ import LoopsmithCore
         #expect(view.playerLayer.frame == CGRect(x: 0, y: -45, width: 400, height: 225))
         view.editing = true
         view.layout()
-        try drag(CGPoint(x: 220, y: 130), CGPoint(x: 50, y: 50), .command)
+        try drag(CGPoint(x: 220, y: 130), CGPoint(x: 50, y: 50))
         #expect(view.playerLayer.frame == CGRect(x: -80, y: 0, width: 400, height: 225))
         #expect(overlay.crop == Crop())
-        try drag(CGPoint(x: 20, y: 5), CGPoint(x: 200, y: 105), .option)
-        #expect(overlay.crop.pixelRect(width: 400, height: 225) == CGRect(x: 100, y: 50, width: 180, height: 100))
+        // A subpixel inset still covers every source pixel and cannot move.
+        let full = Crop(x: 0.001, width: 0.999)
+        overlay.crop = full
+        try drag(CGPoint(x: 50, y: 50), CGPoint(x: 220, y: 130))
+        #expect(view.playerLayer.frame == CGRect(x: 0, y: -45, width: 400, height: 225))
+        #expect(overlay.crop == full)
+        try drag(CGPoint(x: 220, y: 130), CGPoint(x: 50, y: 50))
+        let crop = Crop(x: 0.25, y: 50.0 / 225, width: 0.45, height: 100.0 / 225)
+        overlay.crop = crop
+        // Start outside and cross the crop without moving it.
+        try drag(CGPoint(x: 5, y: 5), CGPoint(x: 120, y: 90))
+        #expect(view.playerLayer.frame == CGRect(x: 0, y: -45, width: 400, height: 225))
+        #expect(overlay.crop == crop)
+        try drag(CGPoint(x: 150, y: 120), CGPoint(x: 50, y: 50), .command)
+        #expect(view.playerLayer.frame == CGRect(x: -80, y: 0, width: 400, height: 225))
+        #expect(overlay.crop == crop)
+        try drag(CGPoint(x: 100, y: 50), CGPoint(x: 110, y: 60))
+        try drag(CGPoint(x: 215, y: 65), CGPoint(x: 225, y: 65))
+        #expect(overlay.crop.pixelRect(width: 400, height: 225) == CGRect(x: 110, y: 60, width: 190, height: 100))
         view.zoom = VideoZoom()
         view.layout()
         #expect(view.playerLayer.frame == view.bounds)
@@ -326,18 +343,19 @@ import LoopsmithCore
     }
 
     @Test func changingZoomOrLeavingCropCancelsAnUnfinishedCropDrag() throws {
-        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
-        view.editing = true
-        view.layout()
-        let overlay = view.overlay
-        let start = try cropEvent(.leftMouseDown, at: CGPoint(x: 40, y: 40), in: overlay, flags: .option)
-        let end = try cropEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 150), in: overlay, flags: .option)
         for changeZoom in [true, false] {
-            overlay.mouseDown(with: start)
+            let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+            view.editing = true
+            view.layout()
+            let overlay = view.overlay
+            overlay.mouseDown(with: try cropEvent(.leftMouseDown, at: .zero, in: overlay, flags: []))
+            overlay.mouseDragged(with: try cropEvent(.leftMouseDragged, at: CGPoint(x: 32, y: 18), in: overlay, flags: []))
+            let resized = overlay.crop
+            #expect(resized != Crop())
             if changeZoom { view.zoom.zoomIn() } else { view.editing = false }
             view.layout()
-            overlay.mouseDragged(with: end)
-            #expect(overlay.crop == Crop())
+            overlay.mouseDragged(with: try cropEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 150), in: overlay, flags: []))
+            #expect(overlay.crop == resized)
         }
     }
 
@@ -687,16 +705,20 @@ import LoopsmithCore
         #expect(editor.currentFrame == 9)
     }
 
-    @Test func optionDragDrawsInsideTheFullFrameAndMovingKeepsPixelSize() throws {
+    @Test func outsideDragsAtFitLeaveCropUntouchedAndMovingKeepsPixelSize() throws {
         let overlay = CropOverlay(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
         overlay.sourceSize = overlay.bounds.size
         func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, option: Bool = false) throws -> NSEvent {
             try cropEvent(type, at: CGPoint(x: x, y: y), in: overlay, flags: option ? .option : [])
         }
-        overlay.mouseDown(with: try mouse(.leftMouseDown, 81, 80, option: true))
-        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 603, 363, option: true))
-        #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 81, y: 80, width: 522, height: 283))
-        overlay.mouseUp(with: try mouse(.leftMouseUp, 603, 363, option: true))
+        let crop = Crop(x: 81.0 / 960, y: 80.0 / 540, width: 522.0 / 960, height: 283.0 / 540)
+        overlay.crop = crop
+        for option in [false, true] {
+            overlay.mouseDown(with: try mouse(.leftMouseDown, 10, 10, option: option))
+            overlay.mouseDragged(with: try mouse(.leftMouseDragged, 300, 300, option: option))
+            overlay.mouseUp(with: try mouse(.leftMouseUp, 300, 300, option: option))
+            #expect(overlay.crop == crop)
+        }
         overlay.mouseDown(with: try mouse(.leftMouseDown, 200, 200))
         overlay.mouseDragged(with: try mouse(.leftMouseDragged, 206, 203))
         #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 87, y: 83, width: 522, height: 283))
@@ -704,9 +726,7 @@ import LoopsmithCore
 
         // Even when every handle is close to the center, moving and
         // resizing must remain separate gestures.
-        overlay.mouseDown(with: try mouse(.leftMouseDown, 100, 100, option: true))
-        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 120, 120, option: true))
-        overlay.mouseUp(with: try mouse(.leftMouseUp, 120, 120, option: true))
+        overlay.crop = Crop(x: 100.0 / 960, y: 100.0 / 540, width: 20.0 / 960, height: 20.0 / 540)
         overlay.mouseDown(with: try mouse(.leftMouseDown, 110, 110))
         overlay.mouseDragged(with: try mouse(.leftMouseDragged, 116, 113))
         overlay.mouseUp(with: try mouse(.leftMouseUp, 116, 113))
