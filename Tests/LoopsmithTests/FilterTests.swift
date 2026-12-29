@@ -247,6 +247,34 @@ extension EditorTests {
         #expect(editor.playing && editor.player.rate > 0 && editor.player.currentItem === item)
     }
 
+    @Test func openingFramesPreserveHDRTransferAndLeaveSDRAsImages() throws {
+        let chart = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 63, height: 35))
+        for (name, transfer) in [(CGColorSpace.itur_2100_PQ, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ),
+                                 (CGColorSpace.itur_2100_HLG, kCVImageBufferTransferFunction_ITU_R_2100_HLG)] {
+            let space = try #require(CGColorSpace(name: name))
+            let frame = try #require(FilterRender.context.createCGImage(chart, from: chart.extent,
+                                                                       format: .RGBAh, colorSpace: space))
+            guard case .video(let sample) = OpeningFrame.make(frame, preview: nil) else {
+                Issue.record("Expected an HDR video sample for \(name)")
+                continue
+            }
+            let buffer = try #require(sample.imageBuffer)
+            #expect(CVPixelBufferGetWidth(buffer) == 63)
+            #expect(CVPixelBufferGetHeight(buffer) == 35)
+            #expect(CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+            #expect(sample.sampleAttachments[0][.displayImmediately] as? Bool == true)
+            let tag = CVBufferCopyAttachment(buffer, kCVImageBufferTransferFunctionKey, nil)
+            #expect(tag as? String == transfer as String)
+        }
+        let sdr = try #require(FilterRender.context.createCGImage(chart, from: chart.extent, format: .RGBA8,
+                                                                 colorSpace: FilterRender.space))
+        guard case .image(let frame) = OpeningFrame.make(sdr, preview: nil) else {
+            Issue.record("Expected the original SDR image")
+            return
+        }
+        #expect(frame === sdr)
+    }
+
     @Test func hdrPlaybackRetainsAssetCompositionColorSettings() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -326,16 +354,60 @@ extension EditorTests {
         editor.cropping = true
         editor.crop = Crop(x: 0, y: 0, width: 0.5, height: 1)
         try await eventually("crop adjustment during playback") {
-            editor.playing && !editor.previewIncludesCrop && editor.openingFrame?.width == 80
+            guard case .image(let image) = editor.openingFrame else { return false }
+            return editor.playing && !editor.previewIncludesCrop && image.width == 80
         }
         editor.cropping = false
         try await eventually("cropped loop still") {
-            editor.playing && editor.previewIncludesCrop && editor.openingFrame?.width == editor.width
+            guard case .image(let image) = editor.openingFrame else { return false }
+            return editor.playing && editor.previewIncludesCrop && image.width == editor.width
         }
         editor.filters.removeAll()
         try await eventually("native playback restored") {
             editor.playing && editor.player.timeControlStatus == .playing
                 && editor.player.currentItem != nil && editor.player.currentItem?.videoComposition == nil
+        }
+    }
+
+    @Test func shortFilteredLoopsKeepDeliveringFramesWithBoundedLookahead() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let player = editor.player
+        let layer = AVPlayerLayer(player: player)
+        defer { editor.pause() }
+        editor.setStart(0.2)
+        editor.setEnd(0.8)
+        try await show(editor, 0.3)
+        editor.addFilter(try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Invert" }))
+        try await eventually("paused filter") { editor.previewIncludesCrop && layer.isReadyForDisplay }
+        editor.togglePlayback()
+        for pass in 1...4 {
+            var items: [AVPlayerItem] = []
+            try await eventually("prepare successor \(pass)") {
+                items = player.items()
+                return items.count >= 2
+            }
+            try #require(items.count == 2)
+            let next = items[1]
+            #expect(next.videoComposition != nil)
+            #expect(abs(next.forwardPlaybackEndTime.seconds - 0.8) < VideoInfo.timeTolerance)
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            next.add(output)
+            defer { next.remove(output) }
+            var first: CMTime?
+            try await eventually("two filtered pictures on pass \(pass)") {
+                guard player.currentItem === next, layer.isReadyForDisplay else { return false }
+                var time = CMTime.invalid
+                guard output.copyPixelBuffer(forItemTime: next.currentTime(), itemTimeForDisplay: &time) != nil,
+                      time.isNumeric else { return false }
+                #expect(time.seconds >= 0.2 - VideoInfo.timeTolerance && time.seconds < 0.8)
+                if let first { return time > first }
+                first = time
+                return false
+            }
         }
     }
 
@@ -423,6 +495,45 @@ extension EditorTests {
         try await eventually("resume after removal \(state())") {
             player.timeControlStatus == .playing && layer.isReadyForDisplay
                 && (player.currentItem !== pausedItem || player.currentTime().seconds > paused.seconds + 0.02)
+        }
+    }
+
+    @Test func togglingExposureKeepsThePlayingItemAndRestoresSourcePixels() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 100))
+        let player = editor.player
+        let item = try #require(player.currentItem)
+        let layer = AVPlayerLayer(player: player)
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        item.add(output)
+        defer { editor.pause(); item.remove(output) }
+        try await show(editor, 0.3)
+        editor.width = 160
+        editor.updateWidth()
+        let exposure = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.name == "CIExposureAdjust" })
+        editor.addFilter(exposure)
+        editor.filters[0].values["inputEV"] = -4
+        try await eventually("darkened paused frame") {
+            guard layer.isReadyForDisplay, let pixel = firstPixel(output, on: item) else { return false }
+            return (20...120).contains(pixel[2])
+        }
+        let composition = try #require(item.videoComposition)
+        editor.togglePlayback()
+        try await eventually("playing with Exposure") { player.timeControlStatus == .playing }
+        for enabled in [false, true, false] {
+            let time = player.currentTime().seconds
+            editor.filters[0].enabled = enabled
+            try await eventually("Exposure enabled = \(enabled), clock \(player.currentTime().seconds)") {
+                guard player.currentItem === item, layer.isReadyForDisplay,
+                      player.currentTime().seconds > time + 0.1,
+                      let pixel = firstPixel(output, on: item) else { return false }
+                return enabled ? (20...120).contains(pixel[2]) : pixel[2] > 200
+            }
+            #expect(item.videoComposition === composition)
+            #expect(editor.previewIncludesCrop)
         }
     }
 }

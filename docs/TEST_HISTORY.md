@@ -2,6 +2,10 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Exposure toggles during playback
+
+A muted comic playback probe toggled Exposure 90 times, first alone, then with Gaussian Blur, then alone again. It sampled AVPlayerLayer readiness roughly every 10 ms. With Exposure alone, the original code replaced the playing item on each toggle and the layer reported 113 samples without a ready picture. The middle 30 toggles had no such samples. Keeping the same composition while bypassing the effects produced zero unready samples across all 90 toggles. Neither run reproduced a permanent blackout. The regression test checks actual pixel changes at −4 EV and unchanged player item and composition identity while the clock advances.
+
 ## Playback color
 
 The comic clip exposed oversaturation on the main player layer. Capturing decoded buffers alone understated the change. A temporary window displayed the same repeated source frame through native playback, neutral Tone Curve with and without explicit composition color tags, and a decoded full-color APNG. The figures below are mean absolute RGB differences from the displayed APNG, in 8-bit levels after converting the window capture to sRGB. They include scaling differences. At a 640-pixel long edge the comic result improved from 9.54 to 1.60 with Rec. 709 primaries and matrix and the sRGB transfer function. Native playback measured 3.15.
@@ -9,6 +13,26 @@ The comic clip exposed oversaturation on the main player layer. Capturing decode
 Synthetic 10-bit HEVC charts used a neutral ramp and saturated and muted color patches. At 960 × 540 during playback, error dropped from 9.25 to 0.61 for Rec. 709, from 3.72 to 1.43 for Display P3 and from 3.25 to 2.76 for Rec. 2020 SDR. Repeated at 640 × 360 with similar results.
 
 On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after attaching a composition differ sharply from subsequent playback. At 640 pixels the error went from 57.22 to 2.84 on Play for PQ and from 26.93 to 0.74 for HLG. Leaving HDR color settings to AVFoundation kept the paused and playing pictures consistent in that test, though the SDR export still differed. The track HDR characteristic distinguished PQ and HLG from all three SDR charts.
+
+## HDR loop transitions
+
+A temporary window used the editor and PlayerView with 960 × 540 static 10-bit HEVC charts at 24 fps, a 640 × 360 output and a half-second selection. ScreenCaptureKit captured that window at 320 × 180 in sRGB for six wraps per case. A corner marker identified the opening still. The table shows mean absolute RGB differences in 8-bit levels between the still and ordinary playback, sampled away from the marker. These measurements describe the captured image, not physical HDR display luminance.
+
+| Chart | No filters | Neutral Tone Curve |
+| --- | ---: | ---: |
+| Rec. 709 SDR | 0.13 | 0.36 |
+| Rec. 2020 PQ | 12.31 | 12.42 |
+| Rec. 2020 HLG | 16.56 | 16.69 |
+
+A second probe added a patch that changed brightness each frame. Clearing the still's contents while keeping its timing marker removed the color shift in the static patches, but the prior loop's last picture remained visible for roughly two display refreshes at 60 Hz. Check both color and first-frame timing when testing a replacement.
+
+With neutral Tone Curve, both HDR patch clips also held their last picture after the second wrap while the clock kept advancing. Native playback continued updating. The PQ clip showed the same behavior with the opening still restored. The same freeze appeared on the comic clip. AVPlayerLooper queued 22 items in the half-second test. Two pre-positioned successors restored motion in short runs but occasionally held one picture for an entire pass under load. With just one successor, every complete half-second pass in a longer window capture showed motion during a concurrent build and test run. The comic clip completed 22 measured passes, PQ completed 23 and HLG completed 22. Each pass contained 11 or 12 distinct sampled pictures at 24 fps. The regression test checks for advancing picture timestamps on four successive filtered items. A separate probe starting filtered playback from an already positioned frame advanced on 24 of 24 starts when the redundant seek was skipped.
+
+### HDR still prototypes
+
+On macOS 27, matching the source dynamic range in AVAssetImageGenerator and drawing the result in an HDR CALayer reduced the neutral Tone Curve difference to 2.99 for PQ and 6.01 for HLG. Rendering to extended linear Display P3 without retaining the source transfer function increased the difference to over 22 for both.
+
+The closest temporary prototype preserved the source PQ or HLG color space through filtering, rendered a 10-bit video-range buffer with Rec. 2020 metadata and presented it immediately using AVSampleBufferDisplayLayer. Median differences across marked captures were 0.20 for PQ and 0.22 for HLG without filters, 0.20 for both with neutral Tone Curve and 0.45 and 0.43 with Invert. These are sRGB window captures on one Mac. The integrated implementation was then checked with the same charts. Median differences were 0.18 (PQ) and 0.14 (HLG) without filters, 0.46 and 0.16 with neutral Tone Curve, 0.48 and 0.54 with Invert and 0.18 for both at 639 × 359 with neutral Tone Curve. The PQ Tone Curve run included a transient shift in the underlying player as well as the overlay. Rapidly toggling Invert 62 times per clip produced no blank captures across 613 samples. Physical HDR luminance and the macOS 14 fallback have not been tested on separate hardware.
 
 ## Neutral adjustments and additional effects
 

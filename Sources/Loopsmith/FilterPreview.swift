@@ -11,16 +11,59 @@ struct FilterPreview: Equatable, Sendable {
     let size: CGSize
 
     @MainActor init?(editor: Editor, info: VideoInfo) {
+        // A checkbox edit must not detach the playing item. With every effect
+        // bypassed, keep the same composition and apply only crop and scaling.
         guard let render = FilterRender(filters: editor.filters, width: editor.width, height: editor.height,
-                                        crop: editor.crop) else { return nil }
+                                        crop: editor.crop, keepDisabledStack: true) else { return nil }
         self.render = render
         editing = editor.cropping
         size = editing ? CGSize(width: info.width, height: info.height) : CGSize(width: render.width, height: render.height)
     }
+}
 
-    func still(_ frame: CGImage) -> CGImage? {
-        let image = render.render(CIImage(cgImage: frame), editingCrop: editing)
-        return FilterRender.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: FilterRender.space)
+// The sample and its pixel buffer are fully populated before publication.
+// Only the display layer reads them after they leave the rendering task.
+enum OpeningFrame: @unchecked Sendable {
+    case image(CGImage)
+    case video(CMSampleBuffer)
+
+    static func make(_ frame: CGImage, preview: FilterPreview?) -> OpeningFrame? {
+        let source = CIImage(cgImage: frame)
+        let image = preview.map { $0.render.render(source, editingCrop: $0.editing) } ?? source
+        if let space = frame.colorSpace, let sample = hdrSample(image, space: space) {
+            return .video(sample)
+        }
+        guard preview != nil else { return .image(frame) }
+        return FilterRender.context.createCGImage(image, from: image.extent, format: .RGBA8,
+                                                  colorSpace: FilterRender.space).map(OpeningFrame.image)
+    }
+
+    // A CGImage on an ordinary layer uses different tone mapping from AVPlayerLayer.
+    // Present the still as video with the same transfer function instead.
+    private static func hdrSample(_ image: CIImage, space: CGColorSpace) -> CMSampleBuffer? {
+        let transfer: CFString
+        switch space.name {
+        case CGColorSpace.itur_2100_PQ: transfer = kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
+        case CGColorSpace.itur_2100_HLG: transfer = kCVImageBufferTransferFunction_ITU_R_2100_HLG
+        default: return nil
+        }
+        var pixelBuffer: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as NSDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, Int(image.extent.width), Int(image.extent.height),
+                                  kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, attributes,
+                                  &pixelBuffer) == kCVReturnSuccess, let pixelBuffer else { return nil }
+        CVBufferSetAttachment(pixelBuffer, kCVImageBufferColorPrimariesKey,
+                              kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+        CVBufferSetAttachment(pixelBuffer, kCVImageBufferTransferFunctionKey, transfer, .shouldPropagate)
+        CVBufferSetAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey,
+                              kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+        FilterRender.context.render(image, to: pixelBuffer, bounds: image.extent, colorSpace: space)
+        let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        guard let format = try? CMVideoFormatDescription(imageBuffer: pixelBuffer),
+              let sample = try? CMSampleBuffer(imageBuffer: pixelBuffer, formatDescription: format,
+                                               sampleTiming: timing) else { return nil }
+        sample.sampleAttachments[0][.displayImmediately] = true
+        return sample
     }
 }
 

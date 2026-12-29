@@ -177,7 +177,7 @@ extension VideoFilter {
                 Kind("Line Drawing", "LineOverlay",
                      "Trace the picture with fine dark lines on a light background."),
                 Kind("Edge Work", "EdgeWork",
-                     "Draw broad white contours on black. Check Export Preview because fine details can differ.",
+                     "Draw broad white contours on black. Contours can change substantially on export. Check Export Preview before saving.",
                      [Parameter("Radius", "Radius (px)", .slider(0...20, 3))], clampEdges: true),
                 Kind("Edges", "Edges",
                      "Show changes in color as bright edges against a dark background.",

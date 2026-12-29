@@ -125,9 +125,11 @@ public struct FilterRender: Equatable, Sendable {
     public let width, height: Int
     public let crop: Crop
 
-    public init?(filters: [VideoFilter], width: Int, height: Int, crop: Crop) {
+    public init?(filters: [VideoFilter], width: Int, height: Int, crop: Crop,
+                 keepDisabledStack: Bool = false) {
         let active = filters.filter(\.enabled)
-        guard !active.isEmpty, crop.isValid, (1...ExportSettings.maximumDimension).contains(width),
+        guard !active.isEmpty || (keepDisabledStack && !filters.isEmpty),
+              crop.isValid, (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else { return nil }
         self.filters = active
         self.width = width

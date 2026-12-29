@@ -128,8 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
     let player = AVQueuePlayer()
-    /// Owns the queued items used during source playback (`loopSelection`).
+    /// Native playback uses a looper. Filtered playback queues one successor at a time.
     private var looper: AVPlayerLooper?
+    private var filteredRange: CMTimeRange?
+    private var loopObservation: AnyCancellable?
     private var loopRange: Range<Double>?
     /// Keep the displayed item and its original owner until the queued loop takes over.
     private var firstPass: (item: AVPlayerItem, owner: AVPlayerLooper?, isTail: Bool)?
@@ -138,13 +140,12 @@ final class Editor: ObservableObject {
     private let playbackFilters = PlaybackFilters()
     private var refreshTask: Task<Void, Never>?
     private var openingSource: CGImage?
-    private var filteredStillTask: Task<Void, Never>?
+    private var openingFrameTask: Task<Void, Never>?
+    private var openingRenderTask: Task<Void, Never>?
     @Published private(set) var previewIncludesCrop = false
     @Published var showingFilters = false
     @Published var filters: [VideoFilter] = [] { didSet { schedulePreview() } }
-    private var openingFrameTask: Task<Void, Never>?
-    @Published private(set) var openingFrame: CGImage?
-    private var looperStatus: AnyCancellable?
+    @Published private(set) var openingFrame: OpeningFrame?
     private var asset: AVURLAsset?
     /// Reset timeline navigation only when a new clip actually replaces the old one.
     var clipID: ObjectIdentifier? { asset.map(ObjectIdentifier.init) }
@@ -303,8 +304,8 @@ final class Editor: ObservableObject {
             let next = FilterPreview(editor: self, info: info)
             guard next != playbackFilters.current else { return }
             previewIncludesCrop = next?.editing == false
-            openingFrame = nil
             if playing, let next, playbackFilters.updateInPlace(next) {
+                openingFrame = nil
                 updateOpeningFrame()
                 return
             }
@@ -318,23 +319,25 @@ final class Editor: ObservableObject {
                 // Keep the exact paused picture and rebuild the queue on Play.
                 playbackFilters.configure(next, asset: asset, info: info, pausedItem: player.currentItem)
                 loopRange = nil
-                updateOpeningFrame()
+                discardOpeningFrame()
             }
         }
     }
 
     private func updateOpeningFrame() {
-        guard let source = openingSource, let preview = playbackFilters.current else {
-            openingFrame = openingSource
+        guard let source = openingSource else { return }
+        let preview = playbackFilters.current
+        if preview == nil && info?.isHDR != true {
+            openingFrame = .image(source)
             return
         }
         // Render at most one still at a time. If the stack changed during
         // rendering, skip intermediate slider values and render the latest.
-        guard filteredStillTask == nil else { return }
-        filteredStillTask = Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { preview.still(source) }.value
+        guard openingRenderTask == nil else { return }
+        openingRenderTask = Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { OpeningFrame.make(source, preview: preview) }.value
             guard let self, !Task.isCancelled else { return }
-            filteredStillTask = nil
+            openingRenderTask = nil
             if preview == playbackFilters.current {
                 openingFrame = image
             } else {
@@ -369,6 +372,7 @@ final class Editor: ObservableObject {
         let end = selectionEnd
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
         let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
+        let pendingSeek = seeking
         player.pause()
         var seekAfterQueue: CMTime?
         // A disabled looper can detach its current replica on deinit. Keep
@@ -384,7 +388,9 @@ final class Editor: ObservableObject {
                 // Seeking the player after swapping compositions can leave its
                 // clock frozen at rate 1. Set the new item's start before enqueueing.
                 item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
-            } else {
+            } else if playbackFilters.composition == nil || pendingSeek || item.currentTime() != target {
+                // A redundant seek after queuing filtered items can stall the
+                // clock on the paused picture even though the rate is 1.
                 seekAfterQueue = target
             }
             item.forwardPlaybackEndTime = playTail ? info.time(info.duration) : range.end
@@ -399,21 +405,56 @@ final class Editor: ObservableObject {
             playhead = start
         }
         observePlaybackSession()
-        let loop = AVPlayerLooper(player: player, templateItem: makeItem(asset), timeRange: range,
-                                  existingItemsOrdering: .loopingItemsFollowExistingItems)
-        looper = loop
+        if playbackFilters.composition == nil {
+            startNativeLoop(asset, range: range)
+        } else {
+            filteredRange = range
+            fillFilteredQueue()
+            loopObservation = player.publisher(for: \.currentItem, options: [.new]).sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.fillFilteredQueue() }
+            }
+        }
         loopRange = start..<end
         // AVPlayerLayer can hold the previous item's last picture throughout the first
         // frame of its successor. Keep one still for that interval across all wraps.
         let first = info.frameTime(start, before: end, aim: info.positionAim)
         openingFrameTask = Task { [weak self] in
             let generator = VideoInfo.frameGenerator(for: asset)
+            if #available(macOS 15, *), info.isHDR {
+                generator.dynamicRangePolicy = .matchSource
+            }
             let image = try? await generator.image(at: first).image
             guard !Task.isCancelled else { return }
             self?.openingSource = image
             self?.updateOpeningFrame()
         }
-        looperStatus = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
+        if let seekAfterQueue { seekPlayer(to: seekAfterQueue) }
+        else { player.play() }
+    }
+
+    // A short AVPlayerLooper selection can preload dozens of compositions.
+    // The clock then advances while the player layer holds a stale picture.
+    // Prepare one successor, positioned before it enters the queue.
+    private func fillFilteredQueue() {
+        guard let range = filteredRange, let asset else { return }
+        let count = player.items().count
+        let queueDepth = 2
+        guard count < queueDepth else { return }
+        for _ in count..<queueDepth {
+            let item = makeItem(asset)
+            item.forwardPlaybackEndTime = range.end
+            item.seek(to: range.start, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+            player.insert(item, after: nil)
+        }
+        // A very short selection can drain while the main thread is busy.
+        if count == 0, playing, loopObservation != nil { player.play() }
+    }
+
+    private func startNativeLoop(_ asset: AVAsset, range: CMTimeRange) {
+        let loop = AVPlayerLooper(player: player, templateItem: makeItem(asset), timeRange: range,
+                                  existingItemsOrdering: .loopingItemsFollowExistingItems)
+        looper = loop
+        loopObservation = loop.publisher(for: \.status).sink { [weak self, weak loop] status in
             guard status == .failed else { return }
             Task { @MainActor [weak self, weak loop] in
                 guard let self, let loop, self.looper === loop else { return }
@@ -427,25 +468,32 @@ final class Editor: ObservableObject {
                 }
             }
         }
-        if let seekAfterQueue { seekPlayer(to: seekAfterQueue) }
-        else { player.play() }
     }
-    private func discardLoop() {
-        seekID = nil; aimedTime = nil
+
+    private func discardOpeningFrame() {
         openingFrameTask?.cancel()
         openingFrameTask = nil
-        filteredStillTask?.cancel()
-        filteredStillTask = nil
+        openingRenderTask?.cancel()
+        openingRenderTask = nil
         openingSource = nil
         openingFrame = nil
-        looperStatus = nil
+    }
+
+    private func discardLoop() {
+        seekID = nil; aimedTime = nil
+        discardOpeningFrame()
+        loopObservation = nil
+        if filteredRange != nil {
+            filteredRange = nil
+            for item in player.items().dropFirst() { player.remove(item) }
+        }
         looper?.disableLooping(); looper = nil
         loopRange = nil
         firstPass = nil
     }
     /// Leaves the loop on a plain item that can seek and step anywhere in the clip.
     private func stopLooping() {
-        guard looper != nil else { return }
+        guard loopObservation != nil else { return }
         discardLoop()
         player.removeAllItems()
         observePlaybackSession()
@@ -465,7 +513,7 @@ final class Editor: ObservableObject {
         player.pause()
         let target = info.nearestFrameStart(seconds)
         // Keep the decoded item attached when stepping across either marker.
-        if looper != nil, player.currentItem != nil, looper?.status != .failed {
+        if loopObservation != nil, player.currentItem != nil, looper?.status != .failed {
             if wasPlaying { observePlaybackSession() }
         } else {
             stopLooping()

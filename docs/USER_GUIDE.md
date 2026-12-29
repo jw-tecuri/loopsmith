@@ -50,9 +50,9 @@ The stack runs from top to bottom. Repeated filters are numbered in stack order,
 
 Effects run on the cropped picture at the chosen output size. Pixel-based radii and halftone widths use output pixels. Distortion effects are centered on the output and use a radius expressed as a percentage of its shorter side. Tone Curve starts with Shadows at 0.25, Midtones at 0.5 and Highlights at 0.75. Lower Shadows and raise Highlights to increase contrast. Black and white endpoints stay fixed. Line Drawing places black ink on white. Edge Work draws broad white contours on black. During crop adjustment the area outside the rectangle shows the original image. The editor previews filters before export-only grayscale, palette reduction, dithering and compression. Use **Export Preview** to inspect the encoded result.
 
-Exports use 8-bit sRGB. HDR footage can look brighter or show different highlight detail in the editor because macOS handles HDR playback separately. Check **Export Preview** for the final colors.
+Exports use 8-bit sRGB. HDR footage can look brighter or show different highlight detail in the editor because macOS handles HDR playback separately. On macOS 15 and later, the editor uses a 10-bit opening frame for PQ and HLG loops when available. On macOS 14, the first picture at a loop boundary can briefly change brightness. Check **Export Preview** for the final colors.
 
-Bokeh Blur can slow playback at larger sizes. Export renders each requested sample independently of the player. Edge Work is sensitive to small differences between preview and export frames, so check the contours in **Export Preview**.
+Bokeh Blur can slow playback at larger sizes. Export renders each requested sample independently of the player. **Edge Work** can produce substantially different contours in the editor and the exported animation. Use **Export Preview** to check the final result before saving.
 
 ## Export and preview
 

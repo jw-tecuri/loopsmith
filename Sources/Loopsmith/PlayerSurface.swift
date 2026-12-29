@@ -5,7 +5,7 @@ import LoopsmithCore
 
 struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
-    let openingFrame: CGImage?
+    let openingFrame: OpeningFrame?
     let sourceSize: CGSize
     @Binding var crop: Crop
     let editing: Bool
@@ -41,11 +41,32 @@ struct PlayerSurface: NSViewRepresentable {
 final class PlayerView: NSView {
     let playerLayer = AVPlayerLayer()
     private let openingLayer = CALayer()
+    private var hdrLayer: AVSampleBufferDisplayLayer?
+    private weak var displayedSample: CMSampleBuffer?
     private var displayLink: CADisplayLink?
 
-    func setOpeningFrame(_ image: CGImage?) {
-        openingLayer.contents = image
-        if image == nil {
+    func setOpeningFrame(_ frame: OpeningFrame?) {
+        if case .video(let sample) = frame {
+            guard displayedSample !== sample else { return }
+            openingLayer.contents = nil
+            let layer = hdrLayer ?? AVSampleBufferDisplayLayer()
+            if hdrLayer == nil {
+                layer.videoGravity = .resize
+                layer.frame = openingLayer.bounds
+                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                openingLayer.addSublayer(layer)
+                hdrLayer = layer
+            }
+            layer.sampleBufferRenderer.enqueue(sample)
+            displayedSample = sample
+        } else {
+            hdrLayer?.removeFromSuperlayer()
+            hdrLayer = nil
+            displayedSample = nil
+            if case .image(let image) = frame { openingLayer.contents = image }
+            else { openingLayer.contents = nil }
+        }
+        if frame == nil {
             openingLayer.isHidden = true
             displayLink?.invalidate()
             displayLink = nil
