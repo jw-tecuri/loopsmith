@@ -27,6 +27,20 @@ struct OverlayTests {
         #expect(art.alpha(at: 0.8) == 0)
     }
 
+    @Test func artworkBudgetCountsSharedAndReplacedBitmapsOnce() throws {
+        let original = OverlayLayer(artwork: try artwork(.red), name: "Original")
+        let bytes = original.artwork.image.bytesPerRow * original.artwork.image.height
+        var copy = original
+        copy.id = UUID()
+        #expect(copy.fits(in: [original], byteLimit: bytes))
+        #expect(!copy.fits(in: [original], byteLimit: bytes - 1))
+        var edit = copy
+        edit.artwork = try artwork(.blue)
+        #expect(edit.fits(in: [copy], byteLimit: bytes))
+        #expect(!edit.fits(in: [original, copy], byteLimit: bytes))
+        #expect(edit.fits(in: [original, copy], byteLimit: 2 * bytes))
+    }
+
     @Test func placementBlendsAndTransparency() throws {
         let base = try artwork(.blue)
         let back = try artwork(.green)

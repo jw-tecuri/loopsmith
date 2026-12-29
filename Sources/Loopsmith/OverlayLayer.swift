@@ -79,6 +79,21 @@ struct OverlayLayer: Identifiable {
         return result
     }
 
+    // Count each bitmap once. An edit replaces its old layer, but a duplicate
+    // can still own the previous bitmap.
+    func fits(in layers: [OverlayLayer], byteLimit: Int) -> Bool {
+        let image = artwork.image
+        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(image)]
+        var remaining = byteLimit - image.bytesPerRow * image.height
+        for other in layers where other.id != id {
+            let bitmap = other.artwork.image
+            if seen.insert(ObjectIdentifier(bitmap)).inserted {
+                remaining -= bitmap.bytesPerRow * bitmap.height
+            }
+        }
+        return remaining >= 0
+    }
+
     static func readImage(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -147,18 +162,10 @@ extension Editor {
         if selectedLayer == id { selectedLayer = layers.isEmpty ? nil : layers[min(i, layers.count - 1)].id }
     }
 
-    // Duplicate layers share their bitmap until one of them is edited.
     private func fitsArtworkBudget(_ candidate: OverlayLayer) -> Bool {
-        var seen = Set<ObjectIdentifier>()
-        var remaining = 128 * 1024 * 1024
-        for layer in layers.filter({ $0.id != candidate.id }) + [candidate] {
-            let image = layer.artwork.image
-            guard seen.insert(ObjectIdentifier(image)).inserted else { continue }
-            remaining -= image.bytesPerRow * image.height
-            if remaining < 0 {
-                error = "Overlay images exceed 128 MiB. Remove a layer or use a smaller image."
-                return false
-            }
+        guard candidate.fits(in: layers, byteLimit: 128 * 1024 * 1024) else {
+            error = "Overlay images exceed 128 MiB. Remove a layer or use a smaller image."
+            return false
         }
         return true
     }
