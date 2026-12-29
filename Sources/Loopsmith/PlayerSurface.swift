@@ -5,6 +5,7 @@ import LoopsmithCore
 
 struct PlayerSurface: NSViewRepresentable {
     let editor: Editor
+    let zoom: VideoZoom
     let openingFrame: OpeningFrame?
     let sourceSize: CGSize
     @Binding var crop: Crop
@@ -23,6 +24,8 @@ struct PlayerSurface: NSViewRepresentable {
             view.playerLayer.player = editor.player
             editor.playerView = view
         }
+        view.zoom = zoom
+        view.onZoom = { editor.videoZoom = $0 }
         view.setOpeningFrame(openingFrame)
         let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         let enabled = context.environment.isEnabled
@@ -70,8 +73,7 @@ final class PlayerView: NSView {
         // A second swap can arrive while the player is still transparent.
         // Reuse the existing picture and deadline, but restart readiness.
         readyCount = 0
-        let size = viewport.bounds.size
-        guard let sample, size.width > 0, size.height > 0 else { return }
+        guard let sample, !viewport.bounds.isEmpty else { return }
         clearHeldFrame()
         let layer = AVSampleBufferDisplayLayer()
         layer.frame = playerLayer.frame
@@ -80,8 +82,7 @@ final class PlayerView: NSView {
         layer.sampleBufferRenderer.enqueue(sample)
         // The outgoing picture may already include its crop, even when the
         // incoming picture needs the player layer to crop it (or vice versa).
-        let relative = layer.frame.applying(CGAffineTransform(scaleX: 1 / size.width, y: 1 / size.height))
-        heldFrame = (layer, relative)
+        heldFrame = (layer, placement)
         releaseTask = Task { [weak self] in
             // Readiness can initially describe the old item and can precede
             // presentation by several refreshes. Require three consecutive
@@ -163,6 +164,48 @@ final class PlayerView: NSView {
         openingLayer.isHidden = !atWrap
     }
 
+    // Center in normalized image coordinates, independent of window size.
+    private var center = CGPoint(x: 0.5, y: 0.5)
+    private var placement = CGRect(x: 0, y: 0, width: 1, height: 1)
+    var zoom = VideoZoom() {
+        didSet {
+            guard zoom != oldValue else { return }
+            if !zoom.canZoomOut { center = CGPoint(x: 0.5, y: 0.5) }
+            needsLayout = true
+        }
+    }
+
+    var onZoom: (VideoZoom) -> Void = { _ in }
+
+    // The View menu can retain stale enabled states until it opens.
+    // Handle the same shortcuts in the editor window, including unshifted =.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        guard flags == .command || flags == [.command, .shift] else {
+            return super.performKeyEquivalent(with: event)
+        }
+        var next = zoom
+        switch event.charactersIgnoringModifiers {
+        case "+", "=": next.zoomIn()
+        case "-": next.zoomOut()
+        case "0": next = VideoZoom()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        if next != zoom {
+            // Key repeats may arrive before SwiftUI delivers the model update.
+            zoom = next
+            onZoom(next)
+        }
+        return true
+    }
+
+    private func pan(by delta: CGPoint) {
+        guard zoom.canZoomOut, let image = overlay.imageRect, !image.isEmpty else { return }
+        center.x -= delta.x / image.width
+        center.y -= delta.y / image.height
+        needsLayout = true
+    }
+
     let viewport = NSView()
     let overlay = CropOverlay()
     var sourceSize = CGSize(width: 16, height: 9)
@@ -184,38 +227,79 @@ final class PlayerView: NSView {
         playerLayer.videoGravity = .resize
         addSubview(viewport)
         addSubview(overlay)
+        overlay.clipsToBounds = true
+        overlay.onPan = { [weak self] delta in self?.pan(by: delta) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layout() {
         super.layout()
         let aspect = editing || outputRatio <= 0 ? sourceSize.width / sourceSize.height : outputRatio
-        let w = min(bounds.width, bounds.height * aspect)
+        let w = min(bounds.width, bounds.height * aspect) * zoom.scale
         let h = w / aspect
-        let rect = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        let width = min(w, bounds.width), height = min(h, bounds.height)
+        let rect = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
+                          width: width, height: height)
+        guard !rect.isEmpty else {
+            viewport.frame = .zero
+            overlay.frame = .zero
+            return
+        }
+        let dx = width / (2 * w), dy = height / (2 * h)
+        center.x = min(1 - dx, max(dx, center.x))
+        center.y = min(1 - dy, max(dy, center.y))
+        // Keep both AppKit views bounded by the window, even at 16×.
+        let image = CGRect(x: width / 2 - center.x * w, y: height / 2 - center.y * h, width: w, height: h)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         viewport.frame = rect
         overlay.frame = rect
-        overlay.isHidden = !editing
-        if editing || previewIncludesCrop { playerLayer.frame = CGRect(origin: .zero, size: rect.size) }
-        else {
-            // Show exactly the source pixels the export cuts (a mouse-drawn crop is fractional).
-            // CALayer's local coordinates are bottom-up. Crop coordinates are top-left.
+        overlay.imageRect = image
+        overlay.editing = editing
+        overlay.canPan = zoom.canZoomOut
+        overlay.isHidden = !editing && !zoom.canZoomOut
+
+        // Layer coordinates are bottom-up. Placement describes the full source
+        // relative to the exported image, before applying preview zoom and pan.
+        if editing || previewIncludesCrop {
+            placement = CGRect(x: 0, y: 0, width: 1, height: 1)
+        } else {
             let shown = crop.snappedToPixels(width: Int(sourceSize.width), height: Int(sourceSize.height))
-            let fullWidth = w / shown.width, fullHeight = h / shown.height
-            playerLayer.frame = CGRect(x: -shown.x * fullWidth,
-                                       y: -(1 - shown.y - shown.height) * fullHeight,
-                                       width: fullWidth, height: fullHeight)
+            placement = CGRect(x: -shown.x / shown.width, y: -(1 - shown.y - shown.height) / shown.height,
+                               width: 1 / shown.width, height: 1 / shown.height)
         }
+        let transform = CGAffineTransform(a: w, b: 0, c: 0, d: h, tx: image.minX, ty: height - image.maxY)
+        playerLayer.frame = placement.applying(transform)
         openingLayer.frame = playerLayer.frame
         if let heldFrame {
-            heldFrame.layer.frame = heldFrame.relativeFrame.applying(CGAffineTransform(scaleX: w, y: h))
+            heldFrame.layer.frame = heldFrame.relativeFrame.applying(transform)
         }
         CATransaction.commit()
     }
 }
 
 final class CropOverlay: NSView {
-    var enabled = true
+    var enabled = true {
+        didSet { if !enabled { drag = nil } }
+    }
+    var imageRect: CGRect? {
+        didSet {
+            guard imageRect != oldValue else { return }
+            // Panning changes only the origin. A new scale invalidates drag coordinates.
+            if imageRect?.size != oldValue?.size { drag = nil }
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private var image: CGRect { imageRect ?? bounds }
+    var editing = true {
+        didSet {
+            guard editing != oldValue else { return }
+            drag = nil
+            setAccessibilityElement(editing)
+            needsDisplay = true
+        }
+    }
+    var canPan = false
+    var onPan: (CGPoint) -> Void = { _ in }
     var lockedAspect: Double?
     var crop = Crop()
     /// Source pixels, so a move keeps the exported pixel size (`Crop.moved`).
@@ -223,8 +307,8 @@ final class CropOverlay: NSView {
     var onChange: (Crop) -> Void = { _ in }
     private var original = Crop()
     private var origin = CGPoint.zero
-    private enum Drag { case move, resize(CropHandle), draw }
-    private var drag: Drag = .draw
+    private enum Drag { case move, resize(CropHandle), draw, pan }
+    private var drag: Drag?
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -234,8 +318,8 @@ final class CropOverlay: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private var selection: CGRect {
-        CGRect(x: crop.x * bounds.width, y: crop.y * bounds.height,
-               width: crop.width * bounds.width, height: crop.height * bounds.height)
+        CGRect(x: image.minX + crop.x * image.width, y: image.minY + crop.y * image.height,
+               width: crop.width * image.width, height: crop.height * image.height)
     }
     private func handles(_ r: CGRect) -> [(CropHandle, CGPoint)] {
         [(.topLeft, CGPoint(x: r.minX, y: r.minY)), (.top, CGPoint(x: r.midX, y: r.minY)),
@@ -262,6 +346,14 @@ final class CropOverlay: NSView {
 
     override func resetCursorRects() {
         guard enabled else { return }
+        if case .pan = drag {
+            registerCursorRect(bounds, cursor: .closedHand)
+            return
+        }
+        if !editing {
+            if canPan { registerCursorRect(bounds, cursor: .openHand) }
+            return
+        }
         registerCursorRect(bounds, cursor: .crosshair)
         registerCursorRect(selection, cursor: .openHand)
         for (handle, target) in resizeTargets {
@@ -278,6 +370,7 @@ final class CropOverlay: NSView {
         addCursorRect(rect, cursor: cursor)
     }
     override func draw(_ dirtyRect: NSRect) {
+        guard editing else { return }
         let rect = selection
         let shade = NSBezierPath(rect: bounds)
         shade.appendRect(rect); shade.windingRule = .evenOdd
@@ -302,6 +395,13 @@ final class CropOverlay: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
+        if canPan && (!editing || event.modifierFlags.contains(.command)) {
+            drag = .pan
+            origin = event.locationInWindow
+            NSCursor.closedHand.set()
+            return
+        }
+        guard editing else { return }
         origin = convert(event.locationInWindow, from: nil)
         original = crop
         if event.modifierFlags.contains(.option) { drag = .draw }
@@ -310,9 +410,17 @@ final class CropOverlay: NSView {
         } else { drag = selection.contains(origin) ? .move : .draw }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard enabled, bounds.width > 0, bounds.height > 0 else { return }
+        guard enabled, let drag, !image.isEmpty else { return }
+        if case .pan = drag {
+            guard canPan else { return }
+            let location = event.locationInWindow
+            onPan(CGPoint(x: location.x - origin.x, y: origin.y - location.y))
+            origin = location
+            return
+        }
+        guard editing else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let dx = (point.x - origin.x) / bounds.width, dy = (point.y - origin.y) / bounds.height
+        let dx = (point.x - origin.x) / image.width, dy = (point.y - origin.y) / image.height
         let sw = Int(sourceSize.width), sh = Int(sourceSize.height)
         let lockedRatio = lockedAspect.map { $0 * Double(sh) / Double(sw) }
         func snapped(_ proposed: Crop, handle: CropHandle) -> Crop {
@@ -320,12 +428,15 @@ final class CropOverlay: NSView {
             return proposed.snappedToAspect(lockedAspect, width: sw, height: sh, handle: handle)
         }
         switch drag {
+        case .pan: return
         case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: sw, sourceHeight: sh)
         case .resize(let handle):
             crop = snapped(original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio), handle: handle)
         case .draw:
-            let x1 = min(1, max(0, origin.x / bounds.width)), y1 = min(1, max(0, origin.y / bounds.height))
-            let x2 = min(1, max(0, point.x / bounds.width)), y2 = min(1, max(0, point.y / bounds.height))
+            let x1 = min(1, max(0, (origin.x - image.minX) / image.width))
+            let y1 = min(1, max(0, (origin.y - image.minY) / image.height))
+            let x2 = min(1, max(0, (point.x - image.minX) / image.width))
+            let y2 = min(1, max(0, (point.y - image.minY) / image.height))
             guard abs(x2 - x1) >= 0.01, abs(y2 - y1) >= 0.01 else { return }
             let drawn = Crop.drawn(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2), lockedRatio: lockedRatio)
             guard drawn.isValid else { return }
@@ -336,5 +447,8 @@ final class CropOverlay: NSView {
         onChange(crop)
         needsDisplay = true
     }
-    override func mouseUp(with event: NSEvent) { window?.invalidateCursorRects(for: self) }
+    override func mouseUp(with event: NSEvent) {
+        drag = nil
+        window?.invalidateCursorRects(for: self)
+    }
 }

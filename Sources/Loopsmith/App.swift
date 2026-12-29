@@ -17,6 +17,7 @@ struct LoopsmithApp: App {
         }
         .defaultSize(width: 1120, height: 790)
         .commands {
+            CommandGroup(after: .toolbar) { VideoZoomCommands(model: model) }
             FilterCommands(model: model)
             CommandGroup(replacing: .appInfo) {
                 Button("About Loopsmith") {
@@ -129,6 +130,7 @@ final class Editor: ObservableObject {
     @Published var info: VideoInfo?
     let player = AVQueuePlayer()
     weak var playerView: PlayerView?
+    @Published var videoZoom = VideoZoom()
     /// Compositions and item replacements need a bounded queue. Plain playback can use AVPlayerLooper.
     private var looper: AVPlayerLooper?
     private var queuedRange: CMTimeRange?
@@ -792,6 +794,7 @@ final class Editor: ObservableObject {
                 try Task.checkCancellation()
                 guard importID == id else { return }
                 playerView?.clearHeldFrame()
+                videoZoom = VideoZoom()
                 filters = []
                 playbackFilters.reset()
                 previewIncludesCrop = false

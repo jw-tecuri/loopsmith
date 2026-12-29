@@ -5,9 +5,13 @@ Loopsmith is a Swift Package with a macOS application target, a media library an
 ## From a video to a selection
 
 1. [Video.swift](../Sources/LoopsmithCore/Video.swift) reads the video track, timing and displayed dimensions. A regular timeline maps user positions onto the actual source pictures, including held frames.
-2. [App.swift](../Sources/Loopsmith/App.swift) owns the editor state, player and export task. [ContentView.swift](../Sources/Loopsmith/ContentView.swift) binds the controls to that state. [Timeline.swift](../Sources/Loopsmith/Timeline.swift) handles zoom, navigation and marker interaction.
+2. [App.swift](../Sources/Loopsmith/App.swift) owns the editor state, player and export task. [ContentView.swift](../Sources/Loopsmith/ContentView.swift) binds the controls to that state. [Timeline.swift](../Sources/Loopsmith/Timeline.swift) handles timeline zoom, navigation and marker interaction.
 3. [PlayerSurface.swift](../Sources/Loopsmith/PlayerSurface.swift) displays playback and the crop overlay. [CropGeometry.swift](../Sources/LoopsmithCore/CropGeometry.swift) maps normalized coordinates to source pixels.
 4. [ExportSettings.swift](../Sources/LoopsmithCore/ExportSettings.swift) resolves the selection, sampling interval, loop order, palette and delays. Keep preview summaries and export validation tied to this model.
+
+## Video zoom
+
+[VideoZoom.swift](../Sources/Loopsmith/VideoZoom.swift) stores a discrete step so zooming back from the 16× cap visits the same levels in reverse. The editor resets the step on successful import. The player view keeps the center in normalized image coordinates and clamps it to avoid exposing empty space. The player, held picture and loop still share one display transform. The crop overlay maps the visible region back to the full image and keeps handles at a fixed size in screen points. Zoom and pan never change export geometry or trigger a new video composition.
 
 ## Live filters
 

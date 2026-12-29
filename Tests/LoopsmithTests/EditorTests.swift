@@ -227,6 +227,13 @@ import LoopsmithCore
         #expect(first.frame == CGRect(x: -80, y: -90, width: 320, height: 180))
         #expect(view.playerLayer.frame == CGRect(x: 0, y: 0, width: 160, height: 90))
 
+        view.zoom.zoomIn()
+        view.layout()
+        #expect(first.frame == CGRect(x: -120, y: -123.75, width: 400, height: 225))
+        #expect(view.playerLayer.frame == CGRect(x: -20, y: -11.25, width: 200, height: 112.5))
+        view.zoom = VideoZoom()
+        view.layout()
+
         view.holdFrame(sample)
         #expect(first.superlayer == nil)
         view.previewIncludesCrop = false
@@ -236,6 +243,102 @@ import LoopsmithCore
         #expect(second.frame == CGRect(x: 0, y: 0, width: 320, height: 180))
         try await eventually("release the held frame even if the player never becomes ready") {
             heldLayer() == nil
+        }
+    }
+
+    @Test func videoZoomStepsAreReversibleAndBounded() {
+        var zoom = VideoZoom()
+        var scales = [zoom.scale]
+        for _ in 0..<20 where zoom.canZoomIn {
+            zoom.zoomIn()
+            scales.append(zoom.scale)
+        }
+        zoom.zoomIn()
+        #expect(scales[1] == 1.25)
+        #expect(zoom.scale == 16)
+        for previous in scales.dropLast().reversed() {
+            zoom.zoomOut()
+            #expect(zoom.scale == previous)
+        }
+        zoom.zoomOut()
+        #expect(zoom == VideoZoom())
+    }
+
+    @Test func videoShortcutsWorkBeforeOpeningTheViewMenu() throws {
+        let view = PlayerView()
+        // Simulate several shortcuts before the next SwiftUI layout.
+        var changes: [CGFloat] = []
+        view.onZoom = { changes.append($0.scale) }
+        func key(_ character: String, _ flags: NSEvent.ModifierFlags = .command) throws -> Bool {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                      timestamp: 0, windowNumber: 0, context: nil,
+                                                      characters: character, charactersIgnoringModifiers: character,
+                                                      isARepeat: false, keyCode: 0))
+            return view.performKeyEquivalent(with: event)
+        }
+        #expect(try key("+", [.command, .shift]))
+        #expect(try key("="))
+        #expect(try key("-"))
+        #expect(view.zoom.scale == 1.25)
+        #expect(try key("0"))
+        #expect(view.zoom.scale == 1)
+        #expect(try !key("+", []))
+        #expect(try !key("=", [.command, .option]))
+        #expect(changes == [1.25, 1.5625, 1.25, 1])
+    }
+
+    @Test func zoomedVideoPansWithinBoundsAndKeepsCropCoordinates() throws {
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        let overlay = view.overlay
+        view.sourceSize = CGSize(width: 400, height: 225)
+        overlay.sourceSize = view.sourceSize
+        view.zoom.zoomIn()
+        view.layout()
+        func drag(_ start: CGPoint, _ end: CGPoint, _ flags: NSEvent.ModifierFlags = []) throws {
+            func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
+                                                modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            overlay.mouseDown(with: try event(.leftMouseDown, start))
+            overlay.mouseDragged(with: try event(.leftMouseDragged, end))
+            overlay.mouseUp(with: try event(.leftMouseUp, end))
+            view.layout()
+        }
+        #expect(view.playerLayer.frame == CGRect(x: -40, y: -22.5, width: 400, height: 225))
+        try drag(CGPoint(x: 50, y: 50), CGPoint(x: 220, y: 130))
+        #expect(view.playerLayer.frame == CGRect(x: 0, y: -45, width: 400, height: 225))
+        view.editing = true
+        view.layout()
+        try drag(CGPoint(x: 220, y: 130), CGPoint(x: 50, y: 50), .command)
+        #expect(view.playerLayer.frame == CGRect(x: -80, y: 0, width: 400, height: 225))
+        #expect(overlay.crop == Crop())
+        try drag(CGPoint(x: 20, y: 5), CGPoint(x: 200, y: 105), .option)
+        #expect(overlay.crop.pixelRect(width: 400, height: 225) == CGRect(x: 100, y: 50, width: 180, height: 100))
+        view.zoom = VideoZoom()
+        view.layout()
+        #expect(view.playerLayer.frame == view.bounds)
+        view.zoom.zoomIn()
+        view.layout()
+        #expect(view.playerLayer.frame.origin == CGPoint(x: -40, y: -22.5))
+    }
+
+    @Test func changingZoomOrLeavingCropCancelsAnUnfinishedCropDrag() throws {
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        view.editing = true
+        view.layout()
+        let overlay = view.overlay
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
+                                            modifierFlags: .option, timestamp: 0, windowNumber: 0,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        for changeZoom in [true, false] {
+            overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 40, y: 40)))
+            if changeZoom { view.zoom.zoomIn() } else { view.editing = false }
+            view.layout()
+            overlay.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: 200, y: 150)))
+            #expect(overlay.crop == Crop())
         }
     }
 
@@ -252,9 +355,11 @@ import LoopsmithCore
         defer { try? FileManager.default.removeItem(at: folder) }
         let first = try await helper.fixture(in: folder), second = try await helper.fixture(in: folder, rotated: true)
         let editor = Editor()
+        editor.videoZoom.zoomIn()
         editor.load(first)
         editor.load(second)
         await editor.importTask?.value
+        #expect(editor.videoZoom == VideoZoom())
         #expect(editor.info?.url == second && editor.info?.width == 48 && editor.error == nil && !editor.loading)
         // A file whose frames cannot be decoded is reported and leaves the loaded clip in place.
         editor.load(try await helper.undecodableFixture(in: folder))

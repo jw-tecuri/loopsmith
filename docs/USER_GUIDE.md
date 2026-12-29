@@ -11,6 +11,8 @@
 
    **Zoom to Selection** (the magnifying glass) fits a short selection with space on either side. Pinch or hold ⌘ and scroll up or down over the timeline to zoom around the pointer. To pan, scroll left or right without ⌘ or drag the gray thumb below the track. During playback or frame stepping, the timeline scrolls when the playhead leaves the visible range and keeps your zoom level. After manual zooming or panning, the magnifying glass first fits the selection again. Click it once more to show the full video, or double-click the timeline to go there directly. When the markers are close together, their handles spread apart while their stems stay at the exact frames.
 
+   To inspect the picture, use **View → Zoom In** (⌘+ or ⌘=), **Zoom Out** (⌘−), and **Reset Zoom** (⌘0). Zoom goes from fit to 16× in 25% steps, with a final step to the limit. Drag the magnified video to pan. While **Crop** is on, use ⌘-drag to pan and drag normally to edit the rectangle. Preview zoom leaves the timeline and exported image unchanged. Opening another clip resets the view.
+
 ![A short selection on a zoomed timeline with the playhead at frame 31](images/zoom.png)
 
 ### How frame timing works
