@@ -24,14 +24,14 @@ struct CompressionTests {
             slider.allowsTickMarkValuesOnly = false
         }
         let cell = try #require(slider.cell as? NSSliderCell)
-        let inset = DefaultValueSlider.measureThumbInset()
         for width: CGFloat in [193, 208] {
             slider.frame = slider.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: width, height: 20))
             for value in defaults {
                 slider.doubleValue = value
                 let center = cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
-                let tick = DefaultValueSlider.tickPosition(value: value, range: range, width: width, inset: inset)
-                #expect(abs(center - tick) <= 0.5)
+                let marker = DefaultValueSlider.Marker(value: value, range: range, step: step, width: width)
+                let tick = marker.position()
+                #expect(abs(center - tick) <= 0.5, "range \(range), width \(width), value \(value), center \(center), tick \(tick)")
             }
         }
     }
