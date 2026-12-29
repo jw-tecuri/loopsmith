@@ -450,6 +450,39 @@ extension EditorTests {
         }
     }
 
+    @Test func stalledFilterReplacementRecoversWhilePlaybackIsRequested() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder, frameCount: 80))
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        view.layout()
+        view.playerLayer.player = editor.player
+        editor.playerView = view
+        defer { editor.pause(); view.clearHeldFrame() }
+        editor.togglePlayback()
+        try await eventually("playing before filter change") {
+            view.playerLayer.isReadyForDisplay && editor.player.currentTime().seconds > 0.1
+        }
+        editor.addFilter(try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Invert" }))
+        try await eventually("filtered replacement") { editor.player.currentItem?.videoComposition != nil }
+        // Stop only the underlying clock to simulate a stall. A user pause
+        // invalidates the session and must never trigger automatic recovery.
+        editor.player.pause()
+        let stalled = try #require(editor.player.currentItem)
+        let position = stalled.currentTime().seconds
+        try await eventually("playing after one replacement retry") {
+            editor.player.currentItem !== stalled && editor.player.currentItem?.videoComposition != nil
+                && view.playerLayer.isReadyForDisplay && editor.player.currentTime().seconds > position + 0.1
+        }
+        editor.filters.removeAll()
+        try await eventually("returned to native playback") { editor.player.currentItem?.videoComposition == nil }
+        editor.pause()
+        let paused = editor.player.currentItem
+        try await Task.sleep(for: .seconds(2))
+        #expect(editor.player.currentItem === paused)
+        #expect(!editor.playing && editor.player.rate == 0)
+    }
+
     @Test func removingLastFilterDuringLoopKeepsVideoMoving() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

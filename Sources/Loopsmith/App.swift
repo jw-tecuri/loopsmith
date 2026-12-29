@@ -319,12 +319,30 @@ final class Editor: ObservableObject {
                 let resume = shownTime
                 playbackFilters.configure(next, asset: asset, info: info, pausedItem: nil)
                 loopSelection(resumingAt: resume, replaceCurrent: true)
+                checkReplacementProgress()
             } else {
                 // Keep the exact paused picture and rebuild the queue on Play.
                 playbackFilters.configure(next, asset: asset, info: info, pausedItem: player.currentItem)
                 loopRange = nil
                 discardOpeningFrame()
             }
+        }
+    }
+
+    // A replacement can show its first picture and report rate 1 without
+    // advancing. Rebuild once, only if the same session is still stuck.
+    private func checkReplacementProgress() {
+        guard let item = firstPass?.item else { return }
+        let session = playbackSessionID
+        Task { [weak self, weak item] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let time = item?.currentTime(), time.isNumeric else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, let item, playbackSessionID == session, playing, !seeking,
+                  player.currentItem === item, item.status == .readyToPlay,
+                  playerView?.playerLayer.isReadyForDisplay == true,
+                  item.currentTime() == time else { return }
+            loopSelection(resumingAt: shownTime, replaceCurrent: true)
         }
     }
 

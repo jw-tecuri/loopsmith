@@ -1090,19 +1090,30 @@ import LoopsmithCore
         editor.togglePlayback()
         defer { editor.pause() }
         try await eventually("the first loop picture") { layer.isReadyForDisplay && editor.player.rate > 0 }
-        // A newly attached output can miss the first paused seek. Attach to
-        // the next replica before it starts and confirm it is delivering video.
         for _ in 0..<2 {
             try await waitForReplica(editor, layer: layer, in: 0.61..<0.74)
         }
-        let item = try #require(editor.player.items().dropFirst().first)
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        // Adding an output to a playing replica can stall its clock. Prime
+        // only the next item and follow another if we miss its time window.
+        var item = try #require(editor.player.items().dropFirst().first)
+        var output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
         defer { item.remove(output) }
-        try await eventually("decoded picture between markers before pausing") {
-            guard editor.player.currentItem === item, layer.isReadyForDisplay else { return false }
+        try await eventually(
+            "decoded picture between markers, clock \(editor.player.currentTime().seconds), "
+                + "current \(editor.player.currentItem === item), ready \(layer.isReadyForDisplay)"
+        ) {
+            guard editor.player.currentItem === item else {
+                if let next = editor.player.items().dropFirst().first, next !== item {
+                    item.remove(output)
+                    item = next
+                    output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+                    item.add(output)
+                }
+                return false
+            }
             let now = item.currentTime()
-            return (0.61..<0.74).contains(now.seconds)
+            return layer.isReadyForDisplay && (0.61..<0.74).contains(now.seconds)
                 && output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) != nil
         }
         try await show(editor, direction < 0 ? editor.start : 0.8)

@@ -14,6 +14,12 @@ Synthetic 10-bit HEVC charts used a neutral ramp and saturated and muted color p
 
 On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after attaching a composition differ sharply from subsequent playback. At 640 pixels the error went from 57.22 to 2.84 on Play for PQ and from 26.93 to 0.74 for HLG. Leaving HDR color settings to AVFoundation kept the paused and playing pictures consistent in that test, though the SDR export still differed. The track HDR characteristic distinguished PQ and HLG from all three SDR charts.
 
+## Short-loop playback on CI
+
+[The zoom build](https://github.com/jw-tecuri/loopsmith/actions/runs/52512607562) timed out preparing a marker-crossing check and waiting for the third filtered pass. The marker test had targeted one specific queued item for a 130 ms sampling interval. Setup now follows queued replicas until it observes a decoded picture in the interval. The test still requires the same item to survive the pause and steps, verifies picture timestamps and watches layer readiness.
+
+The filter timeout reported a ready picture at 0.333334333 s, rate 1 and no player error, consistent with a previously observed stalled replacement. A single timeout snapshot cannot prove the clock stayed fixed. The recovery test simulates a stationary clock by pausing the underlying player while the editor still requests playback. It checks that a fresh filtered item advances and that an explicit editor pause prevents recovery.
+
 ## Hard cuts and filter changes
 
 Two synthetic clips used different solid colors before, inside and after a 1.00–1.25 s selection. Seeking exactly to Start sometimes exposed the preceding picture on both native and filtered wraps. Replacing the player item also produced brief black samples. After moving the queued seek just inside Start and holding the displayed picture beneath the player during replacement, all 1,176 window samples showed the selected color. Runs covered native playback, neutral Tone Curve and repeated removal and addition of the filter.
