@@ -20,6 +20,8 @@ On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after at
 
 The filter timeout reported a ready picture at 0.333334333 s, rate 1 and no player error, consistent with a previously observed stalled replacement. A single timeout snapshot cannot prove the clock stayed fixed. The recovery test simulates a stationary clock by pausing the underlying player while the editor still requests playback. It checks that a fresh filtered item advances and that an explicit editor pause prevents recovery.
 
+[The following run](https://github.com/jw-tecuri/loopsmith/actions/runs/52514444817) passed both cases but timed out after pausing a one-picture loop. The clock read 87.8 ms inside the expected 67–100 ms picture. The log did not record whether the seek had settled. The check now requires a completed seek, zero player rate, both the player clock and decoded picture inside that presentation interval, and the exact raster playhead. It passed eleven consecutive local runs.
+
 ## Hard cuts and filter changes
 
 Two synthetic clips used different solid colors before, inside and after a 1.00–1.25 s selection. Seeking exactly to Start sometimes exposed the preceding picture on both native and filtered wraps. Replacing the player item also produced brief black samples. After moving the queued seek just inside Start and holding the displayed picture beneath the player during replacement, all 1,176 window samples showed the selected color. Runs covered native playback, neutral Tone Curve and repeated removal and addition of the filter.

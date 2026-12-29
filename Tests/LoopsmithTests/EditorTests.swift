@@ -981,9 +981,22 @@ import LoopsmithCore
         #expect(trimmed.allSatisfy { $0 >= 0.067 - 1e-9 && $0 < 0.100 }, "trimmed output: \(trimmed)")
         editor.pause()
         #expect(editor.currentFrame == 3)
-        try await eventually("the paused rounded frame (player: \(editor.player.currentTime().seconds), playhead: \(editor.playhead), status: \(String(describing: editor.player.currentItem?.status)))") {
-            showing(editor, info.rasterTime(2))
+        // A pause during the one-picture wrap can settle inside the picture.
+        // Check the decoded frame and raster position independently.
+        let interval = info.frameTimes[2]..<info.frameTimes[3]
+        var display = CMTime.invalid
+        try await eventually(
+            "paused rounded frame, clock \(editor.player.currentTime().seconds), display \(display.seconds), "
+                + "seeking \(editor.seekID != nil), playhead \(editor.playhead)"
+        ) {
+            guard editor.seekID == nil, editor.player.rate == 0,
+                  let item = editor.player.currentItem, let frames = output.outputs[item] else { return false }
+            let now = item.currentTime()
+            return interval.contains(now.seconds)
+                && frames.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &display) != nil
+                && interval.contains(display.seconds)
         }
+        #expect(editor.playhead == info.rasterTime(2))
     }
 
     @Test func activePlaybackFailureStopsTheLoopButRetiredItemsAreIgnored() async throws {
