@@ -14,7 +14,8 @@ struct FilterPreview: Equatable, Sendable {
         // A checkbox edit must not detach the playing item. With every effect
         // bypassed, keep the same composition and apply only crop and scaling.
         guard let render = FilterRender(filters: editor.filters, width: editor.width, height: editor.height,
-                                        crop: editor.crop, keepDisabledStack: true) else { return nil }
+                                        crop: editor.crop, keepDisabledStack: true,
+                                        overlays: editor.overlaySnapshots) else { return nil }
         self.render = render
         editing = editor.cropping
         size = editing ? CGSize(width: info.width, height: info.height) : CGSize(width: render.width, height: render.height)
@@ -27,9 +28,9 @@ enum OpeningFrame: @unchecked Sendable {
     case image(CGImage)
     case video(CMSampleBuffer)
 
-    static func make(_ frame: CGImage, preview: FilterPreview?) -> OpeningFrame? {
+    static func make(_ frame: CGImage, preview: FilterPreview?, time: Double = 0) -> OpeningFrame? {
         let source = CIImage(cgImage: frame)
-        let image = preview.map { $0.render.render(source, editingCrop: $0.editing) } ?? source
+        let image = preview.map { $0.render.render(source, editingCrop: $0.editing, time: time) } ?? source
         if let space = frame.colorSpace, let sample = hdrSample(image, space: space) {
             return .video(sample)
         }
@@ -100,7 +101,9 @@ final class PlaybackFilters {
                 request.finish(with: request.sourceImage, context: FilterRender.context)
                 return
             }
-            let image = effect.render.render(request.sourceImage, editingCrop: effect.editing, sourceSize: sourceSize)
+            let time = info.nearestFrameStart(request.compositionTime.seconds)
+            let image = effect.render.render(request.sourceImage, editingCrop: effect.editing,
+                                             sourceSize: sourceSize, time: time)
             request.finish(with: image, context: FilterRender.context)
         })
         // Match sRGB exports on wide-gamut displays. Forcing SDR tags on HDR

@@ -26,6 +26,7 @@ Loopsmith runs locally. Your video stays on your Mac. Preview and exports are si
 
 - **Trim a short moment from a long recording.** Zoom the timeline to the selection, pinch over the timeline or step through one frame at a time.
 - **Crop while watching.** Drag the handles, lock an aspect ratio or type exact pixel dimensions. Use ⌘+ to inspect details and ⌘0 to fit the picture again.
+- **Add [overlays](docs/USER_GUIDE.md#overlays).** Arrange text, stickers and transparent images on the video. Preview timing, fades and blend modes as you edit.
 - **Preview filters live.** Stack [57 filters](docs/USER_GUIDE.md#filters), adjust them during playback or on a paused frame, and reorder or disable them before export.
 - **Make the turn seamless.** Palindrome plays forward and back without repeating the endpoints. You can also reverse playback, adjust speed or add a pause between plays.
 

@@ -67,6 +67,7 @@ public struct ExportSettings: Sendable {
         public init() {}
     }
     public var filters: [VideoFilter] = []
+    public var overlays: [VideoOverlay] = []
     public var compression = Compression()
     public var reservesTransparency: Bool {
         usesPalette && frameCount > 1

@@ -188,7 +188,7 @@ struct FilterTests {
 }
 
 extension EditorTests {
-    private func firstPixel(_ output: AVPlayerItemVideoOutput, on item: AVPlayerItem) -> [UInt8]? {
+    func firstPixel(_ output: AVPlayerItemVideoOutput, on item: AVPlayerItem) -> [UInt8]? {
         guard let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil),
               CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
@@ -213,7 +213,7 @@ extension EditorTests {
         editor.load(try await helper.fixture(in: folder, rotated: true))
         await editor.importTask?.value
         #expect(editor.error == nil && editor.info?.height == 80)
-        #expect(editor.filters.isEmpty && !editor.showingFilters && !editor.previewIncludesCrop)
+        #expect(editor.filters.isEmpty && editor.sidebar == .export && !editor.previewIncludesCrop)
         #expect(editor.player.currentItem?.videoComposition == nil)
     }
 

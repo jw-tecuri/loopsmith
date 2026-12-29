@@ -52,19 +52,19 @@ struct ContentView: View {
                 // Let the scrollbar use the existing outer margin, keeping the
                 // controls at their original width and distance from the edge.
                 VStack(spacing: 12) {
-                    SidebarSwitch(showingFilters: $model.showingFilters, filterCount: model.filters.count)
+                    SidebarSwitch(selection: $model.sidebar)
                         .padding(.trailing, 14)
-                    if model.showingFilters {
-                        FilterControls(model: model)
-                    } else {
-                        outputControls
+                    switch model.sidebar {
+                    case .export: outputControls
+                    case .filters: FilterControls(model: model)
+                    case .overlays: OverlayControls(model: model)
                     }
                 }.frame(width: 222).padding(.leading, 14).padding(.vertical, 14)
             }.disabled(model.busy)
             Divider()
             HStack(spacing: 10) {
                 Button("Open Video…", systemImage: "folder") { model.open() }.buttonHelp("Open a video (⌘O)").disabled(model.busy)
-                if model.loading { ProgressView().controlSize(.small) }
+                if model.loading || model.overlayImport != nil { ProgressView().controlSize(.small) }
                 Text(model.status).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if let status = model.exportStatus {
@@ -700,25 +700,23 @@ struct AnimationPreview: NSViewRepresentable {
 
 /// SwiftUI's segmented picker sizes itself to the labels even in a wider frame.
 private struct SidebarSwitch: NSViewRepresentable {
-    @Binding var showingFilters: Bool
-    let filterCount: Int
+    @Binding var selection: SidebarTab
 
-    func makeCoordinator() -> Coordinator { Coordinator($showingFilters) }
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
 
     func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: ["Export", "Filters"], trackingMode: .selectOne,
+        let control = NSSegmentedControl(labels: ["Export", "Filters", "Overlays"], trackingMode: .selectOne,
                                          target: context.coordinator, action: #selector(Coordinator.selectTab(_:)))
+        control.controlSize = .small
         control.segmentDistribution = .fillEqually
         control.setAccessibilityLabel("Sidebar")
         return control
     }
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.selection = $showingFilters
+        context.coordinator.selection = $selection
         control.isEnabled = context.environment.isEnabled
-        control.selectedSegment = showingFilters ? 1 : 0
-        let label = filterCount == 0 ? "Filters" : "Filters (\(filterCount))"
-        if control.label(forSegment: 1) != label { control.setLabel(label, forSegment: 1) }
+        control.selectedSegment = selection.rawValue
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
@@ -726,10 +724,10 @@ private struct SidebarSwitch: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator {
-        var selection: Binding<Bool>
-        init(_ selection: Binding<Bool>) { self.selection = selection }
+        var selection: Binding<SidebarTab>
+        init(_ selection: Binding<SidebarTab>) { self.selection = selection }
         @objc func selectTab(_ sender: NSSegmentedControl) {
-            selection.wrappedValue = sender.selectedSegment == 1
+            if let tab = SidebarTab(rawValue: sender.selectedSegment) { selection.wrappedValue = tab }
         }
     }
 }

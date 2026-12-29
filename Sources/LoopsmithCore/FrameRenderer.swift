@@ -17,7 +17,8 @@ final class FrameRenderer {
     private let sampleHeight: Int
     private var source = [UInt8]()
 
-    init(crop: Crop, width: Int, height: Int, grayscale: Bool, filters: [VideoFilter] = []) throws {
+    init(crop: Crop, width: Int, height: Int, grayscale: Bool, filters: [VideoFilter] = [],
+         overlays: [VideoOverlay] = []) throws {
         guard crop.isValid else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
         guard (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else {
@@ -26,7 +27,7 @@ final class FrameRenderer {
         let scale = min(1, 160.0 / Double(max(width, height)))
         sampleWidth = max(1, Int(Double(width) * scale))
         sampleHeight = max(1, Int(Double(height) * scale))
-        effects = FilterRender(filters: filters, width: width, height: height, crop: crop)
+        effects = FilterRender(filters: filters, width: width, height: height, crop: crop, overlays: overlays)
         self.crop = crop
         self.width = width
         self.height = height
@@ -42,10 +43,10 @@ final class FrameRenderer {
         width > 0 && height > 0 && width <= (64 * 1024 * 1024) / 4 / height
     }
 
-    func pixels(_ frame: CGImage) throws -> [UInt8] {
+    func pixels(_ frame: CGImage, at time: Double = 0) throws -> [UInt8] {
         if let effects {
             try Task.checkCancellation()
-            let image = effects.render(try Self.filterInput(frame))
+            let image = effects.render(try Self.filterInput(frame), time: time)
             try Task.checkCancellation()
             var pixels = [UInt8](repeating: 0, count: width * height * 4)
             pixels.withUnsafeMutableBytes { raw in
@@ -164,8 +165,8 @@ final class FrameRenderer {
         return try Self.draw(image(pixels), width: sampleWidth, height: sampleHeight, grayscale: false)
     }
 
-    func paletteSample(_ frame: CGImage) throws -> [UInt8] {
-        if effects != nil { return try paletteSample(pixels(frame)) }
+    func paletteSample(_ frame: CGImage, at time: Double = 0) throws -> [UInt8] {
+        if effects != nil { return try paletteSample(pixels(frame, at: time)) }
         return try Self.draw(cropFrame(frame), width: sampleWidth, height: sampleHeight, grayscale: grayscale)
     }
 }

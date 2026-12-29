@@ -287,7 +287,7 @@ import LoopsmithCore
         #expect(changes == [1.25, 1.5625, 1.25, 1])
     }
 
-    private func cropEvent(_ type: NSEvent.EventType, at point: CGPoint, in overlay: CropOverlay,
+    func cropEvent(_ type: NSEvent.EventType, at point: CGPoint, in overlay: NSView,
                            flags: NSEvent.ModifierFlags) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
                                         modifierFlags: flags, timestamp: 0, windowNumber: 0,

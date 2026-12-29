@@ -83,7 +83,7 @@ public actor AnimationExporter {
     static func samplesRenderedFrames(_ settings: ExportSettings) -> Bool {
         guard settings.usesOptimizedPalette else { return false }
         // Source thumbnails lack the effects and can choose entirely wrong colors.
-        if settings.filters.contains(where: \.enabled) { return true }
+        if settings.filters.contains(where: \.enabled) || settings.overlays.contains(where: \.enabled) { return true }
         return (2...paletteSampleLimit).contains(settings.sourceFrameCount)
             && renderedFramesFit(settings, bytes: 64 * 1024 * 1024)
     }
@@ -250,7 +250,8 @@ public actor AnimationExporter {
             }
         }
         let renderer = try FrameRenderer(crop: settings.crop, width: settings.width, height: settings.height,
-                                         grayscale: settings.grayscale, filters: settings.filters)
+                                         grayscale: settings.grayscale, filters: settings.filters,
+                                         overlays: settings.overlays)
         var renderedFrames = [[UInt8]]()
         var palette: IndexedPalette?
         let reuseFrames = Self.canReuseRenderedFrames(settings)
@@ -266,13 +267,14 @@ public actor AnimationExporter {
             let sampleIndices = Set(indices)
             try await processFrames(visits) { position, frame in
                 try autoreleasepool {
-                    let pixels = reuseFrames ? try renderer.pixels(frame) : nil
+                    let time = settings.start + settings.sourceOffset(visits[position])
+                    let pixels = reuseFrames ? try renderer.pixels(frame, at: time) : nil
                     if let pixels { renderedFrames.append(pixels) }
                     guard let addSample, sampleIndices.contains(visits[position]) else { return }
                     if sampleRendered, let pixels {
                         addSample(try renderer.paletteSample(pixels))
                     } else {
-                        addSample(try renderer.paletteSample(frame))
+                        addSample(try renderer.paletteSample(frame, at: time))
                     }
                 }
                 await progress(preparationProgress * Double(position + 1) / Double(visits.count))
@@ -336,7 +338,8 @@ public actor AnimationExporter {
                 try Task.checkCancellation()
                 let delayTicks = settings.outputDelayTicks(outputIndex: outputIndex, sourceIndex: sourceIndex)
                 let indices: [UInt8]? = try autoreleasepool {
-                    let bytes = try frame.map { try renderer.pixels($0) } ?? renderedFrames[sourceIndex]
+                    let time = settings.start + settings.sourceOffset(sourceIndex)
+                    let bytes = try frame.map { try renderer.pixels($0, at: time) } ?? renderedFrames[sourceIndex]
                     if let automaticGIF {
                         let delay = delayTicks / settings.delayTicksPerSecond
                         CGImageDestinationAddImage(automaticGIF, try renderer.image(bytes), [kCGImagePropertyGIFDictionary: [

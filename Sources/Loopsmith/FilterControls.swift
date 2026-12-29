@@ -6,7 +6,7 @@ struct FilterCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Filters") {
-            Button("Show Filters") { model.showingFilters = true }
+            Button("Show Filters") { model.sidebar = .filters }
                 .disabled(model.busy || model.info == nil)
             Divider()
             FilterChoices(model: model)

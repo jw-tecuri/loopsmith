@@ -146,7 +146,11 @@ final class Editor: ObservableObject {
     private var openingFrameTask: Task<Void, Never>?
     private var openingRenderTask: Task<Void, Never>?
     @Published private(set) var previewIncludesCrop = false
-    @Published var showingFilters = false
+    @Published var sidebar: SidebarTab = .export
+    @Published var layers: [OverlayLayer] = [] { didSet { schedulePreview() } }
+    @Published var selectedLayer: UUID?
+    @Published var overlayImport: Task<Void, Never>?
+    @Published var captionFocus: UUID?
     @Published var filters: [VideoFilter] = [] { didSet { schedulePreview() } }
     @Published private(set) var openingFrame: OpeningFrame?
     private var asset: AVURLAsset?
@@ -171,7 +175,10 @@ final class Editor: ObservableObject {
     /// The raster frame start for the displayed or pending position.
     var playhead: Double {
         get { position.seconds }
-        set { position.seconds = newValue }
+        set {
+            position.seconds = newValue
+            if sidebar == .overlays { playerView?.canvas.needsDisplay = true }
+        }
     }
     /// Linked output sizes follow the crop without interrupting source playback.
     @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
@@ -283,7 +290,7 @@ final class Editor: ObservableObject {
     }
     func addFilter(_ kind: VideoFilter.Kind) {
         guard info != nil, !busy else { return }
-        showingFilters = true
+        sidebar = .filters
         filters.append(VideoFilter(kind))
     }
 
@@ -295,7 +302,7 @@ final class Editor: ObservableObject {
 
     // Combine paired width/height edits and limit slider updates to 30 Hz.
     private func schedulePreview() {
-        guard refreshTask == nil, !filters.isEmpty || playbackFilters.current != nil else { return }
+        guard refreshTask == nil, !filters.isEmpty || !layers.isEmpty || playbackFilters.current != nil else { return }
         refreshTask = Task { [weak self] in
             // Installing a composition during a scrub can interrupt the seek.
             // Keep coalescing edits until the player reaches its latest target.
@@ -356,8 +363,9 @@ final class Editor: ObservableObject {
         // Render at most one still at a time. If the stack changed during
         // rendering, skip intermediate slider values and render the latest.
         guard openingRenderTask == nil else { return }
+        let time = start
         openingRenderTask = Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { OpeningFrame.make(source, preview: preview) }.value
+            let image = await Task.detached(priority: .userInitiated) { OpeningFrame.make(source, preview: preview, time: time) }.value
             guard let self, !Task.isCancelled else { return }
             openingRenderTask = nil
             if preview == playbackFilters.current {
@@ -529,6 +537,7 @@ final class Editor: ObservableObject {
     }
     /// A selection changed during playback loops the new one, or stops if it is no longer valid.
     private func selectionChanged() {
+        if !layers.isEmpty { schedulePreview() }
         guard playing else { return }
         guard selectionEnd > start else { pause(); return }
         let time = seeking ? playhead : player.currentTime().seconds
@@ -712,7 +721,7 @@ final class Editor: ObservableObject {
         crop = fits ? pixels : pixels.fitting(ratio: cropAspect / sourceAspect)
             .snappedToAspect(cropAspect, width: info.width, height: info.height)
     }
-    var busy: Bool { loading || exporting }
+    var busy: Bool { loading || exporting || overlayImport != nil }
     /// Width / height of the current crop in the source pixels the export uses.
     var cropPixelAspect: Double {
         guard let info else { return 16.0 / 9 }
@@ -731,6 +740,7 @@ final class Editor: ObservableObject {
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         if settings.usesAPNGShades { settings.colors = apngShades }
         settings.filters = filters
+        settings.overlays = overlaySnapshots
         settings.compression = compression
         settings.optimizeGrayscalePalette = optimizeGrayscalePalette
         return info.map { settings.forVideo($0) } ?? settings
@@ -798,7 +808,7 @@ final class Editor: ObservableObject {
         "\(info.width) × \(info.height) · \(String(format: "%.2f", info.duration)) seconds"
     }
     func load(_ url: URL) {
-        guard !exporting else { return }
+        guard !exporting, overlayImport == nil else { return }
         pause(); loading = true; status = "Reading video…"
         importTask?.cancel()
         let id = UUID(); importID = id
@@ -813,10 +823,13 @@ final class Editor: ObservableObject {
                 guard importID == id else { return }
                 playerView?.clearHeldFrame()
                 videoZoom = VideoZoom()
+                layers = []
+                selectedLayer = nil
+                captionFocus = nil
                 filters = []
                 playbackFilters.reset()
                 previewIncludesCrop = false
-                showingFilters = false
+                sidebar = .export
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
                 cropAspectPreset = keepCropRatio ? .original : .free

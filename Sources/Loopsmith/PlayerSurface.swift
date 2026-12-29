@@ -4,7 +4,7 @@ import AVFoundation
 import LoopsmithCore
 
 struct PlayerSurface: NSViewRepresentable {
-    let editor: Editor
+    @ObservedObject var editor: Editor
     let zoom: VideoZoom
     let openingFrame: OpeningFrame?
     let sourceSize: CGSize
@@ -36,6 +36,7 @@ struct PlayerSurface: NSViewRepresentable {
         view.crop = crop
         view.editing = editing
         view.outputRatio = outputRatio
+        view.canvas.configure(editor, active: enabled && !editing && editor.sidebar == .overlays && !editor.layers.isEmpty)
         view.overlay.crop = crop
         view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
@@ -208,6 +209,7 @@ final class PlayerView: NSView {
 
     let viewport = NSView()
     let overlay = CropOverlay()
+    let canvas = OverlayCanvas()
     var sourceSize = CGSize(width: 16, height: 9)
     var crop = Crop()
     var editing = false
@@ -227,6 +229,8 @@ final class PlayerView: NSView {
         playerLayer.videoGravity = .resize
         addSubview(viewport)
         addSubview(overlay)
+        addSubview(canvas)
+        canvas.clipsToBounds = true
         overlay.clipsToBounds = true
         overlay.onPan = { [weak self] delta in self?.pan(by: delta) }
     }
@@ -242,16 +246,19 @@ final class PlayerView: NSView {
         guard !rect.isEmpty else {
             viewport.frame = .zero
             overlay.frame = .zero
+            canvas.frame = .zero
             return
         }
         let dx = width / (2 * w), dy = height / (2 * h)
         center.x = min(1 - dx, max(dx, center.x))
         center.y = min(1 - dy, max(dy, center.y))
-        // Keep both AppKit views bounded by the window, even at 16×.
+        // Keep AppKit views bounded by the window, even at 16×.
         let image = CGRect(x: width / 2 - center.x * w, y: height / 2 - center.y * h, width: w, height: h)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         viewport.frame = rect
         overlay.frame = rect
+        canvas.frame = rect
+        canvas.image = image
         overlay.imageRect = image
         overlay.editing = editing
         overlay.canPan = zoom.canZoomOut

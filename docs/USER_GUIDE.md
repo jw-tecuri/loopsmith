@@ -56,6 +56,17 @@ Exports use 8-bit sRGB. HDR footage can look brighter or show different highligh
 
 Bokeh Blur can slow playback at larger sizes. Export renders each requested sample independently of the player. **Edge Work** can produce substantially different contours in the editor and the exported animation. Use **Export Preview** to check the final result before saving.
 
+## Overlays
+
+Open **Overlays → Add Overlay** to add text, an emoji, a shape or a local image. Images keep transparency and are loaded at up to 4096 pixels on the longest side. Animated files use their first frame. The editor allows 128 MiB of decoded overlay artwork. Duplicates share artwork until edited. Text and stickers are editable, including font, color, outline and shadow. Color emoji keep their own colors.
+
+- Select a row or click a layer on the video. Drag it to move, drag a corner to resize, or drag the circle to rotate. Double-click text to edit it. **Center** brings the layer back to the middle. When zoomed, drag empty space or hold ⌘ and drag to pan. Finish cropping to use the overlay handles.
+- The top row is in front. Use the arrows to change the order, the checkbox to hide a layer, and the duplicate or trash buttons to make a copy or delete it. Blend mode and opacity apply to the selected layer.
+- New layers follow the selection. **Set start** and **Set end** pin the respective boundary to the current source frame. Both frames are included. The end readout shows the time just after the last included frame. **Use selection** reconnects both boundaries to the markers.
+- Fades use milliseconds of source video. A fade-in starts fully transparent. Reversing the animation also reverses fades, and a palindrome retraces them. Frame step can skip short overlays.
+
+Layers stay visible on every tab. GIF, APNG and WebP apply them after crop, scaling and filters, before grayscale or palette reduction. Editing handles never appear in the export. Opening another video clears the layers.
+
 ## Export and preview
 
 5. Select the **Export** tab. Choose **GIF**, **WebP**, or **APNG** in the right panel, adjust its settings, then choose **Export…** and a destination. APNG uses the `.png` extension. The completed file opens in **Export Preview**, which floats above the editor while you work. Switching to another app temporarily hides the preview. It reappears when you return to Loopsmith. Close it with **Done** or press ⌘W while the preview is active. The main window lets you reopen it with **Preview** or reveal the file with **Show in Finder**. If the APNG or WebP encoder saves a still image instead of an animation, the save status and preview say so. Still images do not contain the requested frame timing or looping.

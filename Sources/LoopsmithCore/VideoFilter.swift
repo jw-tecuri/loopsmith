@@ -124,20 +124,23 @@ public struct FilterRender: Equatable, Sendable {
     public let filters: [VideoFilter]
     public let width, height: Int
     public let crop: Crop
+    public let overlays: [VideoOverlay]
 
     public init?(filters: [VideoFilter], width: Int, height: Int, crop: Crop,
-                 keepDisabledStack: Bool = false) {
+                 keepDisabledStack: Bool = false, overlays: [VideoOverlay] = []) {
         let active = filters.filter(\.enabled)
-        guard !active.isEmpty || (keepDisabledStack && !filters.isEmpty),
+        let layers = overlays.filter(\.enabled)
+        guard !active.isEmpty || !layers.isEmpty || (keepDisabledStack && (!filters.isEmpty || !overlays.isEmpty)),
               crop.isValid, (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else { return nil }
         self.filters = active
+        self.overlays = layers
         self.width = width
         self.height = height
         self.crop = crop
     }
 
-    public func render(_ input: CIImage, editingCrop: Bool = false, sourceSize: CGSize? = nil) -> CIImage {
+    public func render(_ input: CIImage, editingCrop: Bool = false, sourceSize: CGSize? = nil, time: Double = 0) -> CIImage {
         // AVFoundation can supply an unbounded image. CGRect.infinite has finite
         // components too large for Int, so checking isFinite alone isn't enough.
         let extent = input.extent
@@ -162,6 +165,7 @@ public struct FilterRender: Equatable, Sendable {
             ]).cropped(to: target)
         }
         for filter in filters { image = filter.apply(to: image) }
+        for layer in overlays { image = layer.apply(over: image, at: time) }
         guard editingCrop else { return image }
         // Outside the selection retain the original picture under the dimmed overlay.
         let transform = CGAffineTransform(translationX: rect.minX, y: rect.minY)
