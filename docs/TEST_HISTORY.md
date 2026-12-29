@@ -2,6 +2,14 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Filtered export memory
+
+On an M2 with 16 GB of RAM, an optimized command-line harness exported the 1080p gradient fixture with Color Controls at 12 fps. A single 192-frame, 960 × 540 full-color APNG reached 1,591 MiB peak process RSS with direct CGImage input. Clearing caches, recreating the context or wrapping the pixels in another CGImage did not stop growth. With bitmap input the same export peaked at 100 MiB and produced an identical file. Resident memory after twelve eight-frame exports dropped from 803 to 50 MiB and stayed at 50 MiB after forty exports. At 480 × 270, separate 768-frame exports peaked at 96 MiB for full-color APNG and 94 MiB for optimized GIF.
+
+A repeat after adding grayscale input conversion peaked at 104 MiB for the 192-frame export. Resident memory was 56 MiB after forty short exports. The long export and the P3, HLG and PQ charts still matched byte for byte.
+
+At a 320-pixel long edge, 11 of 14 repository APNG comparisons matched byte for byte. Color, detail and shadow differed by at most one channel level on fewer than 0.02% of pixels per clip. Passing the original BGRX bytes directly to the bitmap initializer produced the same differences. The P3, HLG and PQ charts matched byte for byte, as did 640-pixel comic GIF and WebP exports.
+
 ## Exposure toggles during playback
 
 A muted comic playback probe toggled Exposure 90 times, first alone, then with Gaussian Blur, then alone again. It sampled AVPlayerLayer readiness roughly every 10 ms. With Exposure alone, the original code replaced the playing item on each toggle and the layer reported 113 samples without a ready picture. The middle 30 toggles had no such samples. Keeping the same composition while bypassing the effects produced zero unready samples across all 90 toggles. Neither run reproduced a permanent blackout. The regression test checks actual pixel changes at −4 EV and unchanged player item and composition identity while the clock advances.

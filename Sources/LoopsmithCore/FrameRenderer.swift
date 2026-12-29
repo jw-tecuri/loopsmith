@@ -45,7 +45,8 @@ final class FrameRenderer {
     func pixels(_ frame: CGImage) throws -> [UInt8] {
         if let effects {
             try Task.checkCancellation()
-            let image = effects.render(CIImage(cgImage: frame))
+            let image = effects.render(try Self.filterInput(frame))
+            try Task.checkCancellation()
             var pixels = [UInt8](repeating: 0, count: width * height * 4)
             pixels.withUnsafeMutableBytes { raw in
                 FilterRender.context.render(image, toBitmap: raw.baseAddress!, rowBytes: width * 4,
@@ -63,6 +64,29 @@ final class FrameRenderer {
             return result
         }
         return try Self.draw(cropped, width: width, height: height, grayscale: grayscale)
+    }
+
+    /// CIImage(cgImage:) can keep a decoded frame resident long after rendering.
+    /// Give Core Image its own bitmap, preserving the RGB source profile and
+    /// half-float video samples until the final sRGB render.
+    static func filterInput(_ frame: CGImage) throws -> CIImage {
+        guard let sourceSpace = frame.colorSpace else { throw LoopsmithError.imageProcessing }
+        // The destination color space must describe the requested RGBA layout.
+        let space = sourceSpace.model == .rgb ? sourceSpace : Self.space
+        let useHalfFloat = frame.bitsPerComponent > 8
+        let bits: UInt32 = useHalfFloat ? 16 : 8
+        let alpha = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let layout: CGBitmapInfo = useHalfFloat ? [.byteOrder16Little, .floatComponents, alpha] : [.byteOrder32Big, alpha]
+        var format = vImage_CGImageFormat(bitsPerComponent: bits, bitsPerPixel: 4 * bits,
+            colorSpace: Unmanaged.passUnretained(space), bitmapInfo: layout,
+            version: 0, decode: nil, renderingIntent: .defaultIntent)
+        var buffer = vImage_Buffer()
+        guard vImageBuffer_InitWithCGImage(&buffer, &format, nil, frame, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        else { throw LoopsmithError.imageProcessing }
+        let bytes = Data(bytesNoCopy: buffer.data, count: buffer.rowBytes * frame.height, deallocator: .free)
+        return CIImage(bitmapData: bytes, bytesPerRow: buffer.rowBytes,
+                       size: CGSize(width: frame.width, height: frame.height),
+                       format: useHalfFloat ? .RGBAh : .RGBA8, colorSpace: space)
     }
 
     private func cropFrame(_ frame: CGImage) throws -> CGImage {

@@ -1,9 +1,58 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import Testing
 @testable import LoopsmithCore
 
 struct FrameRendererTests {
+    @Test func filterInputReleasesDecodedStorageBeforeRendering() throws {
+        weak var decoded: CGImage?
+        let input = try autoreleasepool {
+            // Padded BGRX rows with zero padding must still render opaque.
+            var bytes = Data(count: 128)
+            bytes[2] = 255
+            bytes[64] = 255
+            let provider = try #require(CGDataProvider(data: bytes as CFData))
+            let frame = try #require(CGImage(width: 1, height: 2, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: 64, space: FilterRender.space,
+                bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)],
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            decoded = frame
+            return try FrameRenderer.filterInput(frame)
+        }
+        #expect(decoded == nil)
+        let output = try #require(FilterRender.context.createCGImage(input, from: input.extent))
+        #expect(try rgbaBytes(output) == [255, 0, 0, 255, 0, 0, 255, 255])
+    }
+
+    @Test func filterInputConvertsGraySourcesToRGB() throws {
+        let gray = try #require(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2))
+        let provider = try #require(CGDataProvider(data: Data([0, 255]) as CFData))
+        let frame = try #require(CGImage(width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 8,
+            bytesPerRow: 2, space: gray, bitmapInfo: [], provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let input = try FrameRenderer.filterInput(frame)
+        let output = try #require(FilterRender.context.createCGImage(input, from: input.extent))
+        #expect(try rgbaBytes(output) == [0, 0, 0, 255, 255, 255, 255, 255])
+    }
+
+    @Test func filterInputPreservesExtendedRangeUntilRendering() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let values: [Float16] = [1.5, 0.5, 0.25, 1]
+        let provider = try #require(CGDataProvider(data: values.withUnsafeBytes { Data($0) } as CFData))
+        let frame = try #require(CGImage(width: 1, height: 1, bitsPerComponent: 16, bitsPerPixel: 64,
+            bytesPerRow: 8, space: space, bitmapInfo: [.floatComponents, .byteOrder16Little,
+                CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)],
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let input = try FrameRenderer.filterInput(frame)
+        var pixel = [Float](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { raw in
+            FilterRender.context.render(input, toBitmap: raw.baseAddress!, rowBytes: 16,
+                                        bounds: input.extent, format: .RGBAf, colorSpace: space)
+        }
+        #expect(pixel == values.map(Float.init))
+    }
+
     private func image(_ width: Int, _ height: Int, alpha: CGImageAlphaInfo = .noneSkipLast,
                        pixel: (Int, Int) -> [UInt8]) throws -> CGImage {
         var bytes = [UInt8]()
@@ -97,11 +146,13 @@ struct FrameRendererTests {
         #expect(throws: LoopsmithError.imageProcessing) { try renderer.image([0, 0, 0, 255]) }
     }
 
-    @Test func cancelledRenderStopsBeforeConversion() async throws {
+    @Test(arguments: [false, true]) func cancelledRenderStopsBeforeConversion(filtered: Bool) async throws {
         let task = Task {
             let frame = try image(8, 8) { _, _ in [1, 2, 3, 255] }
+            let kind = try #require(VideoFilter.groups.flatMap(\.filters).first)
+            let filters = filtered ? [VideoFilter(kind)] : []
             withUnsafeCurrentTask { $0?.cancel() }
-            return try FrameRenderer(crop: Crop(), width: 4, height: 4, grayscale: false).pixels(frame)
+            return try FrameRenderer(crop: Crop(), width: 4, height: 4, grayscale: false, filters: filters).pixels(frame)
         }
         do {
             _ = try await task.value
