@@ -477,6 +477,7 @@ extension EditorTests {
                 !editor.previewIncludesCrop && player.currentItem != nil && player.currentItem?.videoComposition == nil
                     && player.timeControlStatus == .playing && layer.isReadyForDisplay
             }
+            #expect(player.items().count <= 2)
             let item = player.currentItem
             try await eventually("native wrap \(i) \(state())") {
                 player.currentItem !== item && player.currentItem != nil && player.currentItem?.videoComposition == nil

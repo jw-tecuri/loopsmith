@@ -128,9 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
     let player = AVQueuePlayer()
-    /// Native playback uses a looper. Filtered playback queues one successor at a time.
+    /// Compositions and item replacements need a bounded queue. Plain playback can use AVPlayerLooper.
     private var looper: AVPlayerLooper?
-    private var filteredRange: CMTimeRange?
+    private var queuedRange: CMTimeRange?
     private var loopObservation: AnyCancellable?
     private var loopRange: Range<Double>?
     /// Keep the displayed item and its original owner until the queued loop takes over.
@@ -405,13 +405,15 @@ final class Editor: ObservableObject {
             playhead = start
         }
         observePlaybackSession()
-        if playbackFilters.composition == nil {
+        // Removing the last filter can replace the visible item just before
+        // End. Preloading a full looper then can stall at the first native wrap.
+        if playbackFilters.composition == nil && !replaceCurrent {
             startNativeLoop(asset, range: range)
         } else {
-            filteredRange = range
-            fillFilteredQueue()
+            queuedRange = range
+            fillPlaybackQueue()
             loopObservation = player.publisher(for: \.currentItem, options: [.new]).sink { [weak self] _ in
-                Task { @MainActor [weak self] in self?.fillFilteredQueue() }
+                Task { @MainActor [weak self] in self?.fillPlaybackQueue() }
             }
         }
         loopRange = start..<end
@@ -435,8 +437,8 @@ final class Editor: ObservableObject {
     // A short AVPlayerLooper selection can preload dozens of compositions.
     // The clock then advances while the player layer holds a stale picture.
     // Prepare one successor, positioned before it enters the queue.
-    private func fillFilteredQueue() {
-        guard let range = filteredRange, let asset else { return }
+    private func fillPlaybackQueue() {
+        guard let range = queuedRange, let asset else { return }
         let count = player.items().count
         let queueDepth = 2
         guard count < queueDepth else { return }
@@ -483,8 +485,8 @@ final class Editor: ObservableObject {
         seekID = nil; aimedTime = nil
         discardOpeningFrame()
         loopObservation = nil
-        if filteredRange != nil {
-            filteredRange = nil
+        if queuedRange != nil {
+            queuedRange = nil
             for item in player.items().dropFirst() { player.remove(item) }
         }
         looper?.disableLooping(); looper = nil

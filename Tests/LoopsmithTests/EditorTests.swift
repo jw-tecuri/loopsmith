@@ -923,15 +923,21 @@ import LoopsmithCore
         editor.togglePlayback()
         defer { editor.pause() }
         try await eventually("the first loop picture") { layer.isReadyForDisplay && editor.player.rate > 0 }
-        // A newly attached output can miss a seek to the current frame.
-        // Stay clear of both marker frames (0.5 and 0.8 s) before attaching.
-        for _ in 0..<3 {
+        // A newly attached output can miss the first paused seek. Attach to
+        // the next replica before it starts and confirm it is delivering video.
+        for _ in 0..<2 {
             try await waitForReplica(editor, layer: layer, in: 0.61..<0.74)
         }
-        let item = try #require(editor.player.currentItem)
+        let item = try #require(editor.player.items().dropFirst().first)
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
         defer { item.remove(output) }
+        try await eventually("decoded picture between markers before pausing") {
+            guard editor.player.currentItem === item, layer.isReadyForDisplay else { return false }
+            let now = item.currentTime()
+            return (0.61..<0.74).contains(now.seconds)
+                && output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) != nil
+        }
         try await show(editor, direction < 0 ? editor.start : 0.8)
         let lostFrame = OSAllocatedUnfairLock(initialState: false)
         let observation = layer.publisher(for: \.isReadyForDisplay).sink { ready in
