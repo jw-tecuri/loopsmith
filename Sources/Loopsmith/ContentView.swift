@@ -52,11 +52,8 @@ struct ContentView: View {
                 // Let the scrollbar use the existing outer margin, keeping the
                 // controls at their original width and distance from the edge.
                 VStack(spacing: 12) {
-                    Picker("Sidebar", selection: $model.showingFilters) {
-                        Text("Export").tag(false)
-                        Text(model.filters.isEmpty ? "Filters" : "Filters (\(model.filters.count))").tag(true)
-                    }
-                    .labelsHidden().pickerStyle(.segmented).padding(.trailing, 14)
+                    SidebarSwitch(showingFilters: $model.showingFilters, filterCount: model.filters.count)
+                        .padding(.trailing, 14)
                     if model.showingFilters {
                         FilterControls(model: model)
                     } else {
@@ -698,5 +695,41 @@ struct AnimationPreview: NSViewRepresentable {
             task.didFinish()
         }
         func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    }
+}
+
+/// SwiftUI's segmented picker sizes itself to the labels even in a wider frame.
+private struct SidebarSwitch: NSViewRepresentable {
+    @Binding var showingFilters: Bool
+    let filterCount: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator($showingFilters) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: ["Export", "Filters"], trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.selectTab(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setAccessibilityLabel("Sidebar")
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $showingFilters
+        control.isEnabled = context.environment.isEnabled
+        control.selectedSegment = showingFilters ? 1 : 0
+        let label = filterCount == 0 ? "Filters" : "Filters (\(filterCount))"
+        if control.label(forSegment: 1) != label { control.setLabel(label, forSegment: 1) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: nsView.intrinsicContentSize.height)
+    }
+
+    @MainActor final class Coordinator {
+        var selection: Binding<Bool>
+        init(_ selection: Binding<Bool>) { self.selection = selection }
+        @objc func selectTab(_ sender: NSSegmentedControl) {
+            selection.wrappedValue = sender.selectedSegment == 1
+        }
     }
 }
