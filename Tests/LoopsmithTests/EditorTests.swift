@@ -287,6 +287,13 @@ import LoopsmithCore
         #expect(changes == [1.25, 1.5625, 1.25, 1])
     }
 
+    private func cropEvent(_ type: NSEvent.EventType, at point: CGPoint, in overlay: CropOverlay,
+                           flags: NSEvent.ModifierFlags) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
+                                        modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
     @Test func zoomedVideoPansWithinBoundsAndKeepsCropCoordinates() throws {
         let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
         let overlay = view.overlay
@@ -295,14 +302,9 @@ import LoopsmithCore
         view.zoom.zoomIn()
         view.layout()
         func drag(_ start: CGPoint, _ end: CGPoint, _ flags: NSEvent.ModifierFlags = []) throws {
-            func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
-                try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
-                                                modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            }
-            overlay.mouseDown(with: try event(.leftMouseDown, start))
-            overlay.mouseDragged(with: try event(.leftMouseDragged, end))
-            overlay.mouseUp(with: try event(.leftMouseUp, end))
+            overlay.mouseDown(with: try cropEvent(.leftMouseDown, at: start, in: overlay, flags: flags))
+            overlay.mouseDragged(with: try cropEvent(.leftMouseDragged, at: end, in: overlay, flags: flags))
+            overlay.mouseUp(with: try cropEvent(.leftMouseUp, at: end, in: overlay, flags: flags))
             view.layout()
         }
         #expect(view.playerLayer.frame == CGRect(x: -40, y: -22.5, width: 400, height: 225))
@@ -328,16 +330,13 @@ import LoopsmithCore
         view.editing = true
         view.layout()
         let overlay = view.overlay
-        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
-                                            modifierFlags: .option, timestamp: 0, windowNumber: 0,
-                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
+        let start = try cropEvent(.leftMouseDown, at: CGPoint(x: 40, y: 40), in: overlay, flags: .option)
+        let end = try cropEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 150), in: overlay, flags: .option)
         for changeZoom in [true, false] {
-            overlay.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 40, y: 40)))
+            overlay.mouseDown(with: start)
             if changeZoom { view.zoom.zoomIn() } else { view.editing = false }
             view.layout()
-            overlay.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: 200, y: 150)))
+            overlay.mouseDragged(with: end)
             #expect(overlay.crop == Crop())
         }
     }
@@ -362,10 +361,12 @@ import LoopsmithCore
         #expect(editor.videoZoom == VideoZoom())
         #expect(editor.info?.url == second && editor.info?.width == 48 && editor.error == nil && !editor.loading)
         // A file whose frames cannot be decoded is reported and leaves the loaded clip in place.
+        editor.videoZoom.zoomIn()
         editor.load(try await helper.undecodableFixture(in: folder))
         await editor.importTask?.value
         #expect(editor.error == LoopsmithError.undecodableVideo.errorDescription)
         #expect(editor.info?.url == second && !editor.loading)
+        #expect(editor.videoZoom.scale == 1.25)
     }
 
     /// The player shows the raster position `seconds` (seeks aim `positionAim` past it).
@@ -690,10 +691,7 @@ import LoopsmithCore
         let overlay = CropOverlay(frame: NSRect(x: 0, y: 0, width: 960, height: 540))
         overlay.sourceSize = overlay.bounds.size
         func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, option: Bool = false) throws -> NSEvent {
-            let point = overlay.convert(NSPoint(x: x, y: y), to: nil)
-            return try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: option ? .option : [],
-                                                  timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
-                                                  clickCount: 1, pressure: 1))
+            try cropEvent(type, at: CGPoint(x: x, y: y), in: overlay, flags: option ? .option : [])
         }
         overlay.mouseDown(with: try mouse(.leftMouseDown, 81, 80, option: true))
         overlay.mouseDragged(with: try mouse(.leftMouseDragged, 603, 363, option: true))

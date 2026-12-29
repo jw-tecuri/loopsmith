@@ -395,14 +395,13 @@ final class CropOverlay: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         guard enabled else { return }
+        origin = convert(event.locationInWindow, from: nil)
         if canPan && (!editing || event.modifierFlags.contains(.command)) {
             drag = .pan
-            origin = event.locationInWindow
             NSCursor.closedHand.set()
             return
         }
         guard editing else { return }
-        origin = convert(event.locationInWindow, from: nil)
         original = crop
         if event.modifierFlags.contains(.option) { drag = .draw }
         else if let (handle, _) = resizeTargets.first(where: { $0.1.contains(origin) }) {
@@ -411,16 +410,9 @@ final class CropOverlay: NSView {
     }
     override func mouseDragged(with event: NSEvent) {
         guard enabled, let drag, !image.isEmpty else { return }
-        if case .pan = drag {
-            guard canPan else { return }
-            let location = event.locationInWindow
-            onPan(CGPoint(x: location.x - origin.x, y: origin.y - location.y))
-            origin = location
-            return
-        }
-        guard editing else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let dx = (point.x - origin.x) / image.width, dy = (point.y - origin.y) / image.height
+        let delta = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        let dx = delta.x / image.width, dy = delta.y / image.height
         let sw = Int(sourceSize.width), sh = Int(sourceSize.height)
         let lockedRatio = lockedAspect.map { $0 * Double(sh) / Double(sw) }
         func snapped(_ proposed: Crop, handle: CropHandle) -> Crop {
@@ -428,7 +420,11 @@ final class CropOverlay: NSView {
             return proposed.snappedToAspect(lockedAspect, width: sw, height: sh, handle: handle)
         }
         switch drag {
-        case .pan: return
+        case .pan:
+            guard canPan else { return }
+            onPan(delta)
+            origin = point
+            return
         case .move: crop = original.moved(dx: dx, dy: dy, sourceWidth: sw, sourceHeight: sh)
         case .resize(let handle):
             crop = snapped(original.resized(handle, dx: dx, dy: dy, lockedRatio: lockedRatio), handle: handle)
