@@ -196,6 +196,49 @@ import LoopsmithCore
         #expect(editor.canExport && editor.error == nil)
     }
 
+    private func heldSample() throws -> CMSampleBuffer {
+        var buffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, 640, 360, kCVPixelFormatType_32BGRA, nil, &buffer)
+        try #require(status == kCVReturnSuccess)
+        let pixel = try #require(buffer)
+        return try #require(OpeningFrame.immediateSample(pixel))
+    }
+
+    @Test func heldFrameKeepsItsOwnCropUntilReplacementOrTimeout() async throws {
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        defer { view.clearHeldFrame() }
+        view.sourceSize = CGSize(width: 640, height: 360)
+        view.crop = Crop(x: 0.25, y: 0, width: 0.5, height: 0.5)
+        view.layout()
+        let sample = try heldSample()
+        func heldLayer() -> AVSampleBufferDisplayLayer? {
+            view.viewport.layer?.sublayers?.compactMap { $0 as? AVSampleBufferDisplayLayer }.first
+        }
+
+        view.holdFrame(sample)
+        view.previewIncludesCrop = true
+        view.frame.size = CGSize(width: 160, height: 90)
+        view.layout()
+        // No player is attached. The old 250 ms timer would expose a blank view.
+        try await Task.sleep(for: .milliseconds(350))
+        let first = try #require(heldLayer())
+        view.holdFrame(nil)
+        #expect(heldLayer() === first)
+        #expect(first.frame == CGRect(x: -80, y: -90, width: 320, height: 180))
+        #expect(view.playerLayer.frame == CGRect(x: 0, y: 0, width: 160, height: 90))
+
+        view.holdFrame(sample)
+        #expect(first.superlayer == nil)
+        view.previewIncludesCrop = false
+        view.frame.size = CGSize(width: 320, height: 180)
+        view.layout()
+        let second = try #require(heldLayer())
+        #expect(second.frame == CGRect(x: 0, y: 0, width: 320, height: 180))
+        try await eventually("release the held frame even if the player never becomes ready") {
+            heldLayer() == nil
+        }
+    }
+
     @Test func narrowOutputPreviewKeepsTheExportAspect() {
         let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 500, height: 512))
         view.outputRatio = 1.0 / 4096
@@ -859,9 +902,15 @@ import LoopsmithCore
             NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item,
                                             userInfo: [AVPlayerItemFailedToPlayToEndTimeErrorKey: error])
         }
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        view.layout()
+        editor.playerView = view
+        view.holdFrame(try heldSample())
+        let held = try #require(view.viewport.layer?.sublayers?.first { $0 is AVSampleBufferDisplayLayer })
         fail(original, message: "Retired item")
         fail(replica, message: "Active decoder failed")
         try await eventually("the active playback error") { editor.error != nil }
+        #expect(held.superlayer == nil)
         #expect(editor.error == "The video cannot be played: Active decoder failed")
         #expect(!editor.playing && editor.player.rate == 0)
         #expect(editor.start == start && editor.endMarker == end && editor.info != nil)

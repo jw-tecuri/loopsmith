@@ -273,6 +273,7 @@ final class Editor: ObservableObject {
     private func playbackFailed(_ detail: String?) {
         if playing { playhead = shownTime }
         playing = false; player.pause()
+        playerView?.clearHeldFrame()
         discardLoop()
         player.removeAllItems()
         observePlaybackSession()

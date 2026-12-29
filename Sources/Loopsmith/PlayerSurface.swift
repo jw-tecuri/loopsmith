@@ -56,31 +56,52 @@ final class PlayerView: NSView {
     private(set) var displayedSample: CMSampleBuffer?
     private var retriedSample = false
     private var displayLink: CADisplayLink?
-    private var heldLayer: AVSampleBufferDisplayLayer?
+    private var heldFrame: (layer: AVSampleBufferDisplayLayer, relativeFrame: CGRect)?
+    private var releaseTask: Task<Void, Never>?
+    private var readyCount = 0
 
     // AVPlayerLayer can go transparent while swapping compositions. Keep the
     // last picture underneath so it never obscures a ready replacement.
     func holdDisplayedFrame() {
-        guard let pixel = playerLayer.displayedPixelBuffer(),
-              let sample = OpeningFrame.immediateSample(pixel) else { return }
+        holdFrame(playerLayer.displayedPixelBuffer().flatMap(OpeningFrame.immediateSample))
+    }
+
+    func holdFrame(_ sample: CMSampleBuffer?) {
+        // A second swap can arrive while the player is still transparent.
+        // Reuse the existing picture and deadline, but restart readiness.
+        readyCount = 0
+        let size = viewport.bounds.size
+        guard let sample, size.width > 0, size.height > 0 else { return }
         clearHeldFrame()
         let layer = AVSampleBufferDisplayLayer()
         layer.frame = playerLayer.frame
         layer.videoGravity = .resize
         viewport.layer?.insertSublayer(layer, below: playerLayer)
         layer.sampleBufferRenderer.enqueue(sample)
-        heldLayer = layer
-        // Layer readiness can precede actual presentation by a few refreshes.
-        // Allow the swap to settle, then release the single retained buffer.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak layer] in
-            guard let self, let layer, self.heldLayer === layer else { return }
-            self.clearHeldFrame()
+        // The outgoing picture may already include its crop, even when the
+        // incoming picture needs the player layer to crop it (or vice versa).
+        let relative = layer.frame.applying(CGAffineTransform(scaleX: 1 / size.width, y: 1 / size.height))
+        heldFrame = (layer, relative)
+        releaseTask = Task { [weak self] in
+            // Readiness can initially describe the old item and can precede
+            // presentation by several refreshes. Require three consecutive
+            // ready samples, with a three-second limit for a failed player.
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.readyCount = self.playerLayer.isReadyForDisplay ? self.readyCount + 1 : 0
+                if self.readyCount == 3 { break }
+            }
+            self?.clearHeldFrame()
         }
     }
 
     func clearHeldFrame() {
-        heldLayer?.removeFromSuperlayer()
-        heldLayer = nil
+        releaseTask?.cancel()
+        releaseTask = nil
+        heldFrame?.layer.removeFromSuperlayer()
+        heldFrame = nil
     }
 
     func setOpeningFrame(_ frame: OpeningFrame?) {
@@ -186,6 +207,9 @@ final class PlayerView: NSView {
                                        width: fullWidth, height: fullHeight)
         }
         openingLayer.frame = playerLayer.frame
+        if let heldFrame {
+            heldFrame.layer.frame = heldFrame.relativeFrame.applying(CGAffineTransform(scaleX: w, y: h))
+        }
         CATransaction.commit()
     }
 }

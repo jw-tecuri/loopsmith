@@ -20,6 +20,8 @@ Two synthetic clips used different solid colors before, inside and after a 1.00â
 
 A repeat during automated testing found one black sample among 1,396 captures. It was the last sample of a filter replacement run. The cause remains unconfirmed. Follow-up runs marked missing buffers and unready layers with distinct colors, then repeated the original capture during another full test run without the diagnostic colors. Across 434 filter changes, all 4,686 follow-up samples showed the middle shot. Repeat [manual check 28](QA.md#manual-checks) when changing player item replacement or loop timing.
 
+A temporary test build delayed the first filtered pictures by 600 ms while switching between native playback and Tone Curve on two-second loops. The clock advanced while the player layer was unready. With a fixed 250 ms hold, the center of the captured window went black in 42 of 320 samples on the hard-cut clip and 43 of 321 on the comic. Waiting for sustained display readiness produced no black center samples in 320 captures per clip. The timing was injected to test slow swaps. It does not establish the cause of the earlier isolated black sample.
+
 A separate probe simulated a renderer failure on the first wrap of each new HDR still. Across PQ and HLG clips it exercised 14 retries while switching between Tone Curve and Invert. The opening still followed the filter changes, and none of 481 sampled frames had a black test patch. This checks the retry path without reproducing a hardware failure.
 
 ## HDR loop transitions
