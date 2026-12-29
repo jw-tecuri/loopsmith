@@ -15,22 +15,26 @@ struct CompressionTests {
     }
 
     @MainActor private func checkTicks(_ range: ClosedRange<Double>, step: Double? = nil, defaults: [Double]) throws {
-        let slider = NSSlider(value: 0, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
-        if let step {
-            slider.numberOfTickMarks = Int(((range.upperBound - range.lowerBound) / step).rounded()) + 1
-            slider.allowsTickMarkValuesOnly = true
-        } else {
-            slider.numberOfTickMarks = 7
-            slider.allowsTickMarkValuesOnly = false
-        }
-        let cell = try #require(slider.cell as? NSSliderCell)
+        let inset = DefaultValueSlider.measureThumbInset()
         for width: CGFloat in [193, 208] {
+            // macOS 26 can reuse the previous knob geometry after resizing an
+            // unattached slider. Give each width its own control from the start.
+            let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: width, height: 20))
+            slider.minValue = range.lowerBound
+            slider.maxValue = range.upperBound
+            if let step {
+                slider.numberOfTickMarks = Int(((range.upperBound - range.lowerBound) / step).rounded()) + 1
+                slider.allowsTickMarkValuesOnly = true
+            } else {
+                slider.numberOfTickMarks = 7
+                slider.allowsTickMarkValuesOnly = false
+            }
             slider.frame = slider.frame(forAlignmentRect: NSRect(x: 0, y: 0, width: width, height: 20))
+            let cell = try #require(slider.cell as? NSSliderCell)
             for value in defaults {
                 slider.doubleValue = value
                 let center = cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
-                let marker = DefaultValueSlider.Marker(value: value, range: range, step: step, width: width)
-                let tick = marker.position()
+                let tick = DefaultValueSlider.tickPosition(value: value, range: range, width: width, inset: inset)
                 #expect(abs(center - tick) <= 0.5, "range \(range), width \(width), value \(value), center \(center), tick \(tick)")
             }
         }

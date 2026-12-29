@@ -4,7 +4,6 @@ import SwiftUI
 enum SidebarSliderLayout {
     static let labelSpacing: CGFloat = 4
     static let height: CGFloat = 25
-    static let filterTicks = 7
 }
 
 struct DefaultValueSlider: View {
@@ -12,7 +11,8 @@ struct DefaultValueSlider: View {
     let range: ClosedRange<Double>
     let step: Double?
     let defaultValue: Double
-    private var tickX = State<CGFloat?>(initialValue: nil)
+    private static let thumbCenterInset = measureThumbInset()
+    private var thumbInset = State<CGFloat?>(initialValue: nil)
 
     init(value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, defaultValue: Double) {
         _value = value
@@ -25,7 +25,7 @@ struct DefaultValueSlider: View {
         if let step {
             Slider(value: $value, in: range, step: step)
         } else {
-            TickedSlider(value: $value, range: range, ticks: SidebarSliderLayout.filterTicks)
+            TickedSlider(value: $value, range: range, ticks: 7)
         }
     }
 
@@ -34,43 +34,35 @@ struct DefaultValueSlider: View {
             .frame(height: SidebarSliderLayout.height)
             .overlay(alignment: .bottom) {
                 GeometryReader { track in
-                    let marker = Marker(value: defaultValue, range: range, step: step, width: track.size.width)
-                    Capsule().fill(.secondary).frame(width: 2, height: 6)
-                        .position(x: tickX.wrappedValue ?? 0, y: 7)
-                        .opacity(tickX.wrappedValue == nil ? 0 : 1)
-                        .task(id: marker) {
-                            // Measuring a native knob during insertion can reenter SwiftUI layout.
-                            await Task.yield()
-                            guard !Task.isCancelled, marker.width > 0 else { return }
-                            tickX.wrappedValue = marker.position()
-                        }
+                    if let inset = thumbInset.wrappedValue {
+                        let x = Self.tickPosition(value: defaultValue, range: range,
+                                                  width: track.size.width, inset: inset)
+                        Capsule().fill(.secondary).frame(width: 2, height: 6).position(x: x, y: 7)
+                    }
                 }
                 .frame(height: 6)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
+            .onAppear {
+                // AppKit can trigger another layout pass while measuring the knob.
+                // Wait until SwiftUI has finished inserting the slider.
+                guard thumbInset.wrappedValue == nil else { return }
+                DispatchQueue.main.async { thumbInset.wrappedValue = Self.thumbCenterInset }
+            }
     }
 
-    // Match AppKit's rounding and tick spacing without moving the user's slider.
-    struct Marker: Equatable {
-        let value: Double
-        let range: ClosedRange<Double>
-        let step: Double?
-        let width: CGFloat
+    // SwiftUI lays out the alignment rect. AppKit measures the thumb from the full frame.
+    static func measureThumbInset() -> CGFloat {
+        let slider = NSSlider(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        slider.numberOfTickMarks = 2
+        guard let cell = slider.cell as? NSSliderCell else { return 0 }
+        return cell.knobRect(flipped: slider.isFlipped).width / 2 - slider.alignmentRectInsets.left
+    }
 
-        @MainActor func position() -> CGFloat {
-            let slider = NSSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound,
-                                  target: nil, action: nil)
-            slider.numberOfTickMarks = step.map {
-                Int(((range.upperBound - range.lowerBound) / $0).rounded()) + 1
-            } ?? SidebarSliderLayout.filterTicks
-            slider.allowsTickMarkValuesOnly = step != nil
-            let rect = NSRect(x: 0, y: 0, width: width, height: slider.intrinsicContentSize.height)
-            slider.frame = slider.frame(forAlignmentRect: rect)
-            slider.doubleValue = value
-            guard let cell = slider.cell as? NSSliderCell else { return width / 2 }
-            return cell.knobRect(flipped: slider.isFlipped).midX - slider.alignmentRectInsets.left
-        }
+    static func tickPosition(value: Double, range: ClosedRange<Double>, width: CGFloat, inset: CGFloat) -> CGFloat {
+        let fraction = (value - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return inset + (width - 2 * inset) * fraction
     }
 }
 
