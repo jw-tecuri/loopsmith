@@ -18,6 +18,8 @@ On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after at
 
 Two synthetic clips used different solid colors before, inside and after a 1.00–1.25 s selection. Seeking exactly to Start sometimes exposed the preceding picture on both native and filtered wraps. Replacing the player item also produced brief black samples. After moving the queued seek just inside Start and holding the displayed picture beneath the player during replacement, all 1,176 window samples showed the selected color. Runs covered native playback, neutral Tone Curve and repeated removal and addition of the filter.
 
+A repeat during automated testing found one black sample among 1,396 captures. It was the last sample of a filter replacement run. The cause remains unconfirmed. Follow-up runs marked missing buffers and unready layers with distinct colors, then repeated the original capture during another full test run without the diagnostic colors. Across 434 filter changes, all 4,686 follow-up samples showed the middle shot. Repeat [manual check 28](QA.md#manual-checks) when changing player item replacement or loop timing.
+
 A separate probe simulated a renderer failure on the first wrap of each new HDR still. Across PQ and HLG clips it exercised 14 retries while switching between Tone Curve and Invert. The opening still followed the filter changes, and none of 481 sampled frames had a black test patch. This checks the retry path without reproducing a hardware failure.
 
 ## HDR loop transitions
