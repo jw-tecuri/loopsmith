@@ -58,6 +58,10 @@ enum OpeningFrame: @unchecked Sendable {
         CVBufferSetAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey,
                               kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
         FilterRender.context.render(image, to: pixelBuffer, bounds: image.extent, colorSpace: space)
+        return immediateSample(pixelBuffer)
+    }
+
+    static func immediateSample(_ pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {
         let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
         guard let format = try? CMVideoFormatDescription(imageBuffer: pixelBuffer),
               let sample = try? CMSampleBuffer(imageBuffer: pixelBuffer, formatDescription: format,

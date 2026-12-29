@@ -128,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class Editor: ObservableObject {
     @Published var info: VideoInfo?
     let player = AVQueuePlayer()
+    weak var playerView: PlayerView?
     /// Compositions and item replacements need a bounded queue. Plain playback can use AVPlayerLooper.
     private var looper: AVPlayerLooper?
     private var queuedRange: CMTimeRange?
@@ -371,9 +372,13 @@ final class Editor: ObservableObject {
         guard let info, let asset else { return }
         let end = selectionEnd
         let cutStart = info.playbackBoundary(at: start), cutEnd = info.playbackBoundary(at: end)
-        let range = CMTimeRange(start: info.time(cutStart), end: info.frameTime(cutEnd, before: cutEnd))
+        // An exact cut can decode the preceding picture on a queued item.
+        // Aim just inside the first frame, as on a manual seek.
+        let firstTime = info.frameTime(cutStart, before: cutEnd)
+        let range = CMTimeRange(start: firstTime, end: info.frameTime(cutEnd, before: cutEnd))
         let pendingSeek = seeking
         player.pause()
+        if replaceCurrent { playerView?.holdDisplayedFrame() }
         var seekAfterQueue: CMTime?
         // A disabled looper can detach its current replica on deinit. Keep
         // that owner alive and queue the new loop behind the visible picture.
@@ -785,6 +790,7 @@ final class Editor: ObservableObject {
                 let loaded = try await VideoInfo.load(url)
                 try Task.checkCancellation()
                 guard importID == id else { return }
+                playerView?.clearHeldFrame()
                 filters = []
                 playbackFilters.reset()
                 previewIncludesCrop = false

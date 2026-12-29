@@ -14,6 +14,12 @@ Synthetic 10-bit HEVC charts used a neutral ramp and saturated and muted color p
 
 On Rec. 2020 PQ and HLG, forcing SDR tags made the first paused picture after attaching a composition differ sharply from subsequent playback. At 640 pixels the error went from 57.22 to 2.84 on Play for PQ and from 26.93 to 0.74 for HLG. Leaving HDR color settings to AVFoundation kept the paused and playing pictures consistent in that test, though the SDR export still differed. The track HDR characteristic distinguished PQ and HLG from all three SDR charts.
 
+## Hard cuts and filter changes
+
+Two synthetic clips used different solid colors before, inside and after a 1.00–1.25 s selection. Seeking exactly to Start sometimes exposed the preceding picture on both native and filtered wraps. Replacing the player item also produced brief black samples. After moving the queued seek just inside Start and holding the displayed picture beneath the player during replacement, all 1,176 window samples showed the selected color. Runs covered native playback, neutral Tone Curve and repeated removal and addition of the filter.
+
+A separate probe simulated a renderer failure on the first wrap of each new HDR still. Across PQ and HLG clips it exercised 14 retries while switching between Tone Curve and Invert. The opening still followed the filter changes, and none of 481 sampled frames had a black test patch. This checks the retry path without reproducing a hardware failure.
+
 ## HDR loop transitions
 
 A temporary window used the editor and PlayerView with 960 × 540 static 10-bit HEVC charts at 24 fps, a 640 × 360 output and a half-second selection. ScreenCaptureKit captured that window at 320 × 180 in sRGB for six wraps per case. A corner marker identified the opening still. The table shows mean absolute RGB differences in 8-bit levels between the still and ordinary playback, sampled away from the marker. These measurements describe the captured image, not physical HDR display luminance.

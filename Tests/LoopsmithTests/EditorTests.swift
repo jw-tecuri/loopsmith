@@ -554,6 +554,21 @@ import LoopsmithCore
         overlay.mouseDown(with: try mouse(.leftMouseDown, 200, 200))
         overlay.mouseDragged(with: try mouse(.leftMouseDragged, 206, 203))
         #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 87, y: 83, width: 522, height: 283))
+        overlay.mouseUp(with: try mouse(.leftMouseUp, 206, 203))
+
+        // Even when every handle is close to the center, moving and
+        // resizing must remain separate gestures.
+        overlay.mouseDown(with: try mouse(.leftMouseDown, 100, 100, option: true))
+        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 120, 120, option: true))
+        overlay.mouseUp(with: try mouse(.leftMouseUp, 120, 120, option: true))
+        overlay.mouseDown(with: try mouse(.leftMouseDown, 110, 110))
+        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 116, 113))
+        overlay.mouseUp(with: try mouse(.leftMouseUp, 116, 113))
+        #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 106, y: 103, width: 20, height: 20))
+        overlay.mouseDown(with: try mouse(.leftMouseDown, 126, 113))
+        overlay.mouseDragged(with: try mouse(.leftMouseDragged, 136, 113))
+        overlay.mouseUp(with: try mouse(.leftMouseUp, 136, 113))
+        #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 106, y: 103, width: 30, height: 20))
     }
 
     @Test func timelineZoomPreservesThePointerAndClampsToTheVideo() throws {

@@ -249,6 +249,8 @@ extension EditorTests {
 
     @Test func openingFramesPreserveHDRTransferAndLeaveSDRAsImages() throws {
         let chart = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 63, height: 35))
+        let view = PlayerView()
+        defer { view.setOpeningFrame(nil) }
         for (name, transfer) in [(CGColorSpace.itur_2100_PQ, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ),
                                  (CGColorSpace.itur_2100_HLG, kCVImageBufferTransferFunction_ITU_R_2100_HLG)] {
             let space = try #require(CGColorSpace(name: name))
@@ -258,6 +260,8 @@ extension EditorTests {
                 Issue.record("Expected an HDR video sample for \(name)")
                 continue
             }
+            view.setOpeningFrame(.video(sample))
+            #expect(view.displayedSample === sample)
             let buffer = try #require(sample.imageBuffer)
             #expect(CVPixelBufferGetWidth(buffer) == 63)
             #expect(CVPixelBufferGetHeight(buffer) == 35)
@@ -272,6 +276,8 @@ extension EditorTests {
             Issue.record("Expected the original SDR image")
             return
         }
+        view.setOpeningFrame(.image(frame))
+        #expect(view.displayedSample == nil)
         #expect(frame === sdr)
     }
 
@@ -449,8 +455,11 @@ extension EditorTests {
             .deletingLastPathComponent().deletingLastPathComponent()
         let editor = try await loaded(root.appendingPathComponent("test-media/comic.mp4"))
         try #require(editor.info != nil)
-        let layer = AVPlayerLayer(player: editor.player)
-        defer { editor.pause() }
+        let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 640, height: 360))
+        editor.playerView = view
+        let layer = view.playerLayer
+        layer.player = editor.player
+        defer { editor.pause(); view.clearHeldFrame() }
         let player = editor.player
         let kinds = VideoFilter.groups.flatMap(\.filters)
         let blur = try #require(kinds.first { $0.title == "Gaussian Blur" })

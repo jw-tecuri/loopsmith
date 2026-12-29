@@ -107,7 +107,7 @@ struct ContentView: View {
     }
     @ViewBuilder var preview: some View {
         if let info = model.info {
-            PlayerSurface(player: model.player, openingFrame: model.playing ? model.openingFrame : nil,
+            PlayerSurface(editor: model, openingFrame: model.playing ? model.openingFrame : nil,
                           sourceSize: CGSize(width: info.width, height: info.height),
                           crop: $model.crop, editing: model.cropping, previewIncludesCrop: model.previewIncludesCrop,
                           outputRatio: Double(model.width) / Double(max(1, model.height)),

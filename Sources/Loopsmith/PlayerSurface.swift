@@ -4,7 +4,7 @@ import AVFoundation
 import LoopsmithCore
 
 struct PlayerSurface: NSViewRepresentable {
-    let player: AVPlayer
+    let editor: Editor
     let openingFrame: OpeningFrame?
     let sourceSize: CGSize
     @Binding var crop: Crop
@@ -14,10 +14,15 @@ struct PlayerSurface: NSViewRepresentable {
     let lockedCropAspect: Double?
     func makeNSView(context: Context) -> PlayerView { PlayerView() }
     static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
+        view.playerLayer.player = nil
+        view.clearHeldFrame()
         view.setOpeningFrame(nil)
     }
     func updateNSView(_ view: PlayerView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+        if view.playerLayer.player !== editor.player {
+            view.playerLayer.player = editor.player
+            editor.playerView = view
+        }
         view.setOpeningFrame(openingFrame)
         let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         let enabled = context.environment.isEnabled
@@ -38,12 +43,45 @@ struct PlayerSurface: NSViewRepresentable {
     }
 }
 
+private extension AVSampleBufferVideoRenderer {
+    var needsReset: Bool { status == .failed || requiresFlushToResumeDecoding }
+}
+
 final class PlayerView: NSView {
     let playerLayer = AVPlayerLayer()
     private let openingLayer = CALayer()
     private var hdrLayer: AVSampleBufferDisplayLayer?
-    private weak var displayedSample: CMSampleBuffer?
+    // A renderer can release the enqueued buffer when it fails. Keep the
+    // current sample available for one retry until the still changes.
+    private(set) var displayedSample: CMSampleBuffer?
+    private var retriedSample = false
     private var displayLink: CADisplayLink?
+    private var heldLayer: AVSampleBufferDisplayLayer?
+
+    // AVPlayerLayer can go transparent while swapping compositions. Keep the
+    // last picture underneath so it never obscures a ready replacement.
+    func holdDisplayedFrame() {
+        guard let pixel = playerLayer.displayedPixelBuffer(),
+              let sample = OpeningFrame.immediateSample(pixel) else { return }
+        clearHeldFrame()
+        let layer = AVSampleBufferDisplayLayer()
+        layer.frame = playerLayer.frame
+        layer.videoGravity = .resize
+        viewport.layer?.insertSublayer(layer, below: playerLayer)
+        layer.sampleBufferRenderer.enqueue(sample)
+        heldLayer = layer
+        // Layer readiness can precede actual presentation by a few refreshes.
+        // Allow the swap to settle, then release the single retained buffer.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak layer] in
+            guard let self, let layer, self.heldLayer === layer else { return }
+            self.clearHeldFrame()
+        }
+    }
+
+    func clearHeldFrame() {
+        heldLayer?.removeFromSuperlayer()
+        heldLayer = nil
+    }
 
     func setOpeningFrame(_ frame: OpeningFrame?) {
         if case .video(let sample) = frame {
@@ -57,8 +95,11 @@ final class PlayerView: NSView {
                 openingLayer.addSublayer(layer)
                 hdrLayer = layer
             }
-            layer.sampleBufferRenderer.enqueue(sample)
+            let renderer = layer.sampleBufferRenderer
+            if renderer.needsReset { renderer.flush() }
+            renderer.enqueue(sample)
             displayedSample = sample
+            retriedSample = false
         } else {
             hdrLayer?.removeFromSuperlayer()
             hdrLayer = nil
@@ -85,7 +126,20 @@ final class PlayerView: NSView {
         // The first pass may run to the end of the video instead of the trim boundary.
         let loopEnd = player.currentItem?.forwardPlaybackEndTime.seconds ?? .infinity
         let time = player.currentTime().seconds
-        openingLayer.isHidden = !(player.rate > 0 && time + lead >= loopEnd)
+        let atWrap = player.rate > 0 && time + lead >= loopEnd
+        if atWrap, let renderer = hdrLayer?.sampleBufferRenderer, renderer.needsReset,
+           let sample = displayedSample {
+            // Recover at most once per still. Leave the live picture visible
+            // if the renderer cannot display it even after a reset.
+            openingLayer.isHidden = true
+            if !retriedSample {
+                retriedSample = true
+                renderer.flush()
+                renderer.enqueue(sample)
+            }
+            return
+        }
+        openingLayer.isHidden = !atWrap
     }
 
     let viewport = NSView()
@@ -165,18 +219,34 @@ final class CropOverlay: NSView {
          (.bottomRight, CGPoint(x: r.maxX, y: r.maxY)), (.bottom, CGPoint(x: r.midX, y: r.maxY)),
          (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.left, CGPoint(x: r.minX, y: r.midY))]
     }
+    // Use the same non-overlapping targets for clicks and cursors. Keep
+    // the outer reach even when a small crop needs room to move inside.
+    private var resizeTargets: [(CropHandle, CGRect)] {
+        let rect = selection
+        let reach: CGFloat = 10
+        let dx = min(reach, rect.width / 5)
+        let dy = min(reach, rect.height / 5)
+        return handles(rect).map { handle, point in
+            let left = point.x == rect.minX ? reach : dx
+            let right = point.x == rect.maxX ? reach : dx
+            let top = point.y == rect.minY ? reach : dy
+            let bottom = point.y == rect.maxY ? reach : dy
+            return (handle, CGRect(x: point.x - left, y: point.y - top,
+                                   width: left + right, height: top + bottom))
+        }
+    }
+
     override func resetCursorRects() {
         guard enabled else { return }
         registerCursorRect(bounds, cursor: .crosshair)
-        registerCursorRect(selection.insetBy(dx: 7, dy: 7), cursor: .openHand)
-        for (handle, p) in handles(selection) {
+        registerCursorRect(selection, cursor: .openHand)
+        for (handle, target) in resizeTargets {
             let cursor: NSCursor = [.left, .right].contains(handle) ? .resizeLeftRight : [.top, .bottom].contains(handle) ? .resizeUpDown : .crosshair
-            registerCursorRect(CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14), cursor: cursor)
+            registerCursorRect(target, cursor: cursor)
         }
     }
     private func registerCursorRect(_ proposed: CGRect, cursor: NSCursor) {
-        // Insets on a tiny crop and intersections outside the view can produce
-        // CGRect.null (infinite coordinates), which AppKit rejects with an exception.
+        // AppKit rejects CGRect.null from a target outside the visible area.
         let rect = proposed.intersection(bounds).intersection(visibleRect)
         guard !rect.isNull, !rect.isEmpty,
               rect.origin.x.isFinite, rect.origin.y.isFinite,
@@ -211,10 +281,8 @@ final class CropOverlay: NSView {
         origin = convert(event.locationInWindow, from: nil)
         original = crop
         if event.modifierFlags.contains(.option) { drag = .draw }
-        else if let handle = handles(selection).min(by: {
-            hypot($0.1.x - origin.x, $0.1.y - origin.y) < hypot($1.1.x - origin.x, $1.1.y - origin.y)
-        }), hypot(handle.1.x - origin.x, handle.1.y - origin.y) <= 12 {
-            drag = .resize(handle.0)
+        else if let (handle, _) = resizeTargets.first(where: { $0.1.contains(origin) }) {
+            drag = .resize(handle)
         } else { drag = selection.contains(origin) ? .move : .draw }
     }
     override func mouseDragged(with event: NSEvent) {
