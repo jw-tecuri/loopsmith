@@ -27,6 +27,7 @@ struct PlayerSurface: NSViewRepresentable {
         view.zoom = zoom
         view.onZoom = { editor.videoZoom = $0 }
         view.setOpeningFrame(openingFrame)
+        view.showCanvasEdge = !editor.editingGeometry && editor.renderCanvas != nil
         view.overlay.canvasEditor = editor.editingCanvas ? editor : nil
         let geometryChanged = view.editingCanvas != editor.editingCanvas ||
             view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
@@ -216,6 +217,9 @@ final class PlayerView: NSView {
         needsLayout = true
     }
 
+    var showCanvasEdge = false {
+        didSet { if showCanvasEdge != oldValue { needsDisplay = true } }
+    }
     let viewport = NSView()
     let overlay = CropOverlay()
     let canvas = OverlayCanvas()
@@ -229,7 +233,7 @@ final class PlayerView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
+        clipsToBounds = true
         viewport.wantsLayer = true
         viewport.layer?.masksToBounds = true
         viewport.layer?.addSublayer(playerLayer)
@@ -245,6 +249,24 @@ final class PlayerView: NSView {
         overlay.onPan = { [weak self] delta in self?.pan(by: delta) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func draw(_ dirtyRect: NSRect) {
+        guard showCanvasEdge, !viewport.frame.isEmpty else {
+            NSColor.black.setFill()
+            bounds.fill()
+            return
+        }
+        NSColor(white: 0.13, alpha: 1).setFill()
+        bounds.fill()
+        NSColor.black.setFill()
+        viewport.frame.fill()
+        // Keep the entire stroke in the unused space. Clipping to bounds
+        // also hides edges that have scrolled out of view when zoomed.
+        NSColor(white: 0.42, alpha: 1).setStroke()
+        let edge = NSBezierPath(rect: viewport.frame.insetBy(dx: -0.5, dy: -0.5))
+        edge.lineWidth = 1
+        edge.stroke()
+    }
+
     override func layout() {
         super.layout()
         let aspect = editing || outputRatio <= 0 ? sourceSize.width / sourceSize.height : outputRatio
@@ -254,6 +276,7 @@ final class PlayerView: NSView {
         let width = min(w, bounds.width), height = min(h, bounds.height)
         let rect = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
                           width: width, height: height)
+        if showCanvasEdge && viewport.frame != rect { needsDisplay = true }
         guard !rect.isEmpty else {
             viewport.frame = .zero
             overlay.frame = .zero

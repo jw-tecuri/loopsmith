@@ -4,6 +4,8 @@ These notes describe earlier builds. Run numbers refer to the original developme
 
 ## Canvas geometry and export
 
+The default SwiftUI menu drew a narrower bezel for short titles even in an 84-point frame. The native pull-down keeps its width as the title changes. The menu test checks every preset and distinguishes the visible Free option from the hidden item that supplies the button title. An offscreen player test checks the gray guide against the unused area and the picture before and after zooming.
+
 Rounding the left and right edges independently made an odd-width video alternate between two widths when moved at half scale. The renderer and hit targets now use a fixed rounded size and clamp the rounded origin. [Canvas tests](../Tests/LoopsmithTests/CanvasTests.swift) cover every offset of a 79 × 47 video inside a 100 × 68 canvas at half scale, plus the 1 × 1 output limit.
 
 A second fixture places a white overlay wholly in the green top margin above an off-center crop. The tests decode GIF, APNG and lossless WebP and check the overlay, margins and video colors. A separate test checks playback transitions when adding and removing a canvas without filters or overlays, and verifies that the clock advances while moving the video.

@@ -241,28 +241,16 @@ struct ContentView: View {
         let menuWidth: CGFloat = 84
         return VStack(alignment: .leading, spacing: Self.controlRowSpacing) {
             HStack(spacing: 6) {
-                CanvasControls(model: model).frame(width: menuWidth)
+                CanvasControls(model: model).frame(width: menuWidth, height: Self.controlRowHeight)
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
             }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {
-                Menu {
-                    ForEach(CropAspectPreset.standardPresets, id: \.self) { preset in
-                        cropAspectItem(preset)
-                    }
-                    Menu("iPad") {
-                        ForEach(CropAspectPreset.iPadPresets, id: \.self) { preset in
-                            cropAspectItem(preset)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: geometryPreset != .free ? "lock.fill" : "lock.open")
-                            .font(.system(size: 9))
-                        Text(geometryPreset.shortLabel).font(.system(size: 12))
-                    }
-                }.frame(width: menuWidth).accessibilityLabel("\(geometryName) aspect ratio")
-                    .buttonHelp("Choose proportions, lock the current proportions, or choose Free to resize freely")
+                AspectMenu(preset: geometryPreset, name: geometryName) { preset in
+                    if model.canvasMode { model.chooseCanvasAspect(preset) } else { model.setCropAspect(preset) }
+                }
+                .frame(width: menuWidth, height: Self.controlRowHeight)
+                .buttonHelp("Choose proportions, lock the current proportions, or choose Free to resize freely")
                 cropField("W", field: .width)
                 cropField("H", field: .height)
             }.frame(height: Self.controlRowHeight)
@@ -292,14 +280,6 @@ struct ContentView: View {
         }
     }
 
-    private func cropAspectItem(_ preset: CropAspectPreset) -> some View {
-        Toggle(preset.menuLabel, isOn: Binding(
-            get: { preset == geometryPreset },
-            set: { selected in
-                guard selected else { return }
-                if model.canvasMode { model.chooseCanvasAspect(preset) } else { model.setCropAspect(preset) }
-            }))
-    }
     private func cropField(_ label: String, field: CropPixelField) -> some View {
         let canvas = model.canvasMode
         let title = "\(geometryName) \(label) in source pixels"

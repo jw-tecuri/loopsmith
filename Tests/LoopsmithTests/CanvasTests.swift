@@ -6,6 +6,54 @@ import Testing
 @testable import LoopsmithCore
 
 extension EditorTests {
+    @Test func canvasAspectMenuTracksSelectionAcrossBothMenus() throws {
+        let button = AspectButton()
+        let main = try #require(button.menu)
+        let iPad = try #require(main.items.last?.submenu)
+        let label = try #require(main.items.first)
+        let options = main.items + iPad.items
+        var selected: CropAspectPreset?
+        button.selectPreset = { selected = $0 }
+        for preset in CropAspectPreset.allCases {
+            let menu = preset.isIPad ? iPad : main
+            // The hidden pull-down title also reads “Free” initially.
+            let index = try #require(menu.items.firstIndex { ($0.representedObject as? CropAspectPreset) == preset })
+            #expect(!menu.items[index].isHidden)
+            #expect(menu.items[index].title == preset.menuLabel)
+            if button.preset != preset {
+                menu.performActionForItem(at: index)
+                #expect(selected == preset)
+            }
+            button.preset = preset
+            #expect(label.title == preset.shortLabel)
+            #expect(label.image != nil)
+            #expect(options.filter { $0.state == .on } == [menu.items[index]])
+        }
+    }
+
+    @Test func canvasGuideStaysOutsideThePictureAndFollowsZoom() throws {
+        let view = PlayerView(frame: CGRect(x: 0, y: 0, width: 360, height: 200))
+        view.showCanvasEdge = true
+        view.outputRatio = 1
+        func sample(_ x: Int) throws -> CGFloat {
+            view.layout()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let px = x * bitmap.pixelsWide / Int(view.bounds.width)
+            let color = try #require(bitmap.colorAt(x: px, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            return color.redComponent
+        }
+        let outside = try sample(10)
+        #expect(outside > 0)
+        #expect(try sample(79) > outside)
+        #expect(try sample(80) == 0)
+        view.zoom.zoomIn()
+        #expect(try sample(54) > outside)
+        #expect(try sample(79) == 0)
+        view.showCanvasEdge = false
+        #expect(try sample(54) == 0)
+    }
+
     @Test func canvasSizingAndPositionFollowTheCroppedPicture() {
         let editor = Editor()
         editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1, width: 80, height: 48, fps: 10, frameTimes: [0])
