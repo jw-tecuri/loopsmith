@@ -37,11 +37,6 @@ struct TimelineScale {
         return window == selection ? nil : selection
     }
 
-    func zoom(by factor: Double, anchor: Double) -> ClosedRange<Double>? {
-        let length = min(duration, max(4 * frameInterval, span / factor))
-        return range(from: visible.lowerBound + anchor * (span - length), length: length)
-    }
-
     func x(_ seconds: Double, width: CGFloat) -> CGFloat {
         10 + (seconds - visible.lowerBound) / span * max(1, width - 20)
     }
@@ -82,6 +77,7 @@ struct Timeline: View {
                         }
                     }
                 Button {
+                    navigation.interacting = false
                     navigation.marker = nil
                     navigation.window = target
                 } label: {
@@ -90,7 +86,7 @@ struct Timeline: View {
                 }
                 .controlSize(.small)
                 .accessibilityLabel(showFullVideo ? "Show full video" : "Zoom to selection")
-                .buttonHelp(showFullVideo ? "Show full video (or double-click the timeline)" : "Zoom to selection. Pinch or hold ⌘ and scroll up or down on the timeline.")
+                .buttonHelp(showFullVideo ? "Show full video" : "Zoom to selection")
                 .disabled(scale.window == nil && target == nil)
             }
             .onChange(of: model.playhead) { previous, current in
@@ -158,7 +154,6 @@ final class TimelineView: NSView {
         didSet {
             guard enabled != oldValue else { return }
             if !enabled {
-                scrollZoomAnchor = nil
                 draggedMarker = nil
                 overviewOffset = nil
                 onInteraction(false)
@@ -185,7 +180,6 @@ final class TimelineView: NSView {
     var onInteraction: (Bool) -> Void = { _ in }
     var onWindowChange: (ClosedRange<Double>?) -> Void = { _ in }
     private var overviewOffset: Double?
-    private var scrollZoomAnchor: CGFloat?
     private var scale: TimelineScale {
         TimelineScale(duration: duration, frameInterval: frameInterval, window: visibleWindow)
     }
@@ -209,51 +203,21 @@ final class TimelineView: NSView {
         onMarkerChange(nil)
         needsDisplay = true
     }
-    private func zoom(by factor: Double, at point: CGPoint, anchorX: CGFloat? = nil) {
-        let anchor = min(1, max(0, ((anchorX ?? point.x) - 10) / trackWidth))
-        navigate(scale.zoom(by: factor, anchor: anchor))
-        onMarkerChange(marker(at: point))
-    }
-    override func magnify(with event: NSEvent) {
-        guard enabled else { return }
-        onInteraction(event.phase == .began || event.phase == .changed)
-        zoom(by: exp(event.magnification), at: convert(event.locationInWindow, from: nil))
-    }
     override func scrollWheel(with event: NSEvent) {
         let handled = scroll(at: convert(event.locationInWindow, from: nil),
-                             delta: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
-                             precise: event.hasPreciseScrollingDeltas, command: event.modifierFlags.contains(.command),
-                             phase: event.phase, momentum: event.momentumPhase)
+                             deltaX: event.scrollingDeltaX, precise: event.hasPreciseScrollingDeltas,
+                             phase: event.momentumPhase.isEmpty ? event.phase : event.momentumPhase)
         if !handled { super.scrollWheel(with: event) }
     }
 
-    /// Keep a two-finger zoom anchored through the gesture. Its inertial tail
-    /// must neither zoom farther nor turn into a pan when Command is released.
-    func scroll(at point: CGPoint, delta: CGPoint, precise: Bool, command: Bool,
-                phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Bool {
+    func scroll(at point: CGPoint, deltaX: CGFloat, precise: Bool, phase: NSEvent.Phase) -> Bool {
         guard enabled else { return false }
-        if momentum.isEmpty && (phase.isEmpty || phase == .began || phase == .mayBegin) {
-            scrollZoomAnchor = nil
-        }
-        if command || scrollZoomAnchor != nil {
-            if !momentum.isEmpty {
-                onInteraction(false)
-                return true
-            }
-            onInteraction(phase == .began || phase == .changed || phase == .stationary)
-            if !phase.isEmpty, scrollZoomAnchor == nil { scrollZoomAnchor = point.x }
-            // Ignore incidental vertical motion during sideways trackpad swipes.
-            guard command, phase != .cancelled, delta.y != 0,
-                  !precise || abs(delta.y) > abs(delta.x) else { return true }
-            let factor = precise ? exp2(delta.y / 180) : exp(delta.y * 0.12)
-            zoom(by: factor, at: point, anchorX: scrollZoomAnchor)
-            return true
-        }
-
-        let active = momentum.isEmpty ? phase : momentum
-        onInteraction(active == .began || active == .changed || active == .stationary)
-        guard let window = visibleWindow, delta.x != 0 else { return false }
-        let shift = -delta.x * (precise ? 1 : 12) / trackWidth * scale.span
+        let active = phase == .began || phase == .changed || phase == .stationary
+        // The zoom button can remove the window before momentum ends.
+        if !active { onInteraction(false) }
+        guard let window = visibleWindow, deltaX != 0 else { return false }
+        if active { onInteraction(true) }
+        let shift = -deltaX * (precise ? 1 : 12) / trackWidth * scale.span
         navigate(scale.range(from: window.lowerBound + shift, length: scale.span))
         onMarkerChange(marker(at: point))
         return true
@@ -348,10 +312,6 @@ final class TimelineView: NSView {
         guard enabled else { return }
         let p = convert(event.locationInWindow, from: nil)
         onInteraction(true)
-        if event.clickCount == 2, visibleWindow != nil {
-            navigate(nil)
-            return
-        }
         if visibleWindow != nil, p.y >= 30 {
             let thumb = overviewThumb
             overviewOffset = abs(p.x - thumb.midX) <= thumb.width / 2 ? p.x - thumb.minX : thumb.width / 2

@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import AppKit
+import SwiftUI
 import AVFoundation
 import Combine
 import Observation
@@ -737,66 +738,63 @@ import LoopsmithCore
         #expect(overlay.crop.pixelRect(width: 960, height: 540) == CGRect(x: 106, y: 103, width: 30, height: 20))
     }
 
-    @Test func timelineZoomPreservesThePointerAndClampsToTheVideo() throws {
+    @Test func numericFieldsDiscardDraftsAndOnlyCommitChangedIntegers() {
+        let editor = Editor()
+        editor.loopCount = 40_000
+        let field = IntegerField.Field()
+        field.value = Binding(get: { editor.loopCount }, set: {
+            editor.loopCount = min(ExportSettings.maximumAutomaticGIFLoopCount, max(0, $0))
+        })
+        field.stringValue = "7"
+        field.discard()
+        #expect(field.stringValue == "40000" && editor.loopCount == 40_000)
+        field.commit()
+        #expect(editor.loopCount == 40_000)
+        field.stringValue = "invalid"
+        field.commit()
+        #expect(editor.loopCount == 40_000 && field.stringValue == "40000")
+        field.stringValue = "50000"
+        field.commit()
+        #expect(editor.loopCount == 32_767 && field.stringValue == "32767")
+        field.stringValue = "12"
+        field.commit()
+        #expect(editor.loopCount == 12)
+    }
+
+    @Test func timelineFitClampsToTheVideoAndShowsAtLeastFourFrames() throws {
         let full = TimelineScale(duration: 3600, frameInterval: 1.0 / 30, window: nil)
         #expect(full.fit(start: 0, end: 3600) == nil)
         #expect(full.fit(start: 100, end: 102) == 99.75...102.25)
         #expect(full.fit(start: 0, end: 2) == 0...2.5)
         #expect(full.fit(start: 3598, end: 3600) == 3597.5...3600)
-        let range = try #require(full.zoom(by: 4, anchor: 0.25))
-        let zoomed = TimelineScale(duration: full.duration, frameInterval: full.frameInterval, window: range)
-        #expect(zoomed.x(900, width: 820) == full.x(900, width: 820))
-        #expect(zoomed.zoom(by: 0.25, anchor: 0.25) == nil)
-        let closest = try #require(zoomed.zoom(by: 1e6, anchor: 0.5))
+        let closest = try #require(full.fit(start: 900, end: 900.01))
+        let zoomed = TimelineScale(duration: full.duration, frameInterval: full.frameInterval, window: closest)
         #expect(abs(closest.upperBound - closest.lowerBound - 4.0 / 30) < 1e-9)
         #expect(zoomed.handle(.end, start: 900, end: 2100, playhead: 900, width: 820) == nil)
     }
 
-    @Test func trackpadZoomStaysAnchoredAndStopsBeforeMomentum() throws {
+    @Test func scrollingOnlyPansAnAlreadyZoomedTimeline() {
         let view = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
         view.duration = 100
         var interacting = false
         view.onInteraction = { interacting = $0 }
-        func scroll(_ phase: NSEvent.Phase, x: CGFloat, dy: CGFloat, command: Bool = true,
-                    momentum: NSEvent.Phase = []) {
-            let handled = view.scroll(at: CGPoint(x: x, y: 20), delta: CGPoint(x: 2, y: dy),
-                                      precise: true, command: command, phase: phase, momentum: momentum)
-            #expect(handled)
-        }
-
-        scroll(.began, x: 60, dy: 0)
-        scroll(.changed, x: 70, dy: 1) // Mostly horizontal, with a little vertical drift.
-        #expect(view.visibleWindow == nil)
-        scroll(.changed, x: 80, dy: 10)
-        let intermediate = try #require(view.visibleWindow)
-        #expect(intermediate.lowerBound > 0 && intermediate.lowerBound < 12.5)
-        for _ in 0..<17 { scroll(.changed, x: 80, dy: 10) }
-        let zoom = try #require(view.visibleWindow)
-        #expect(interacting)
-        #expect(abs(zoom.lowerBound - 12.5) < 1e-8 && abs(zoom.upperBound - 62.5) < 1e-8)
-        scroll(.changed, x: 80, dy: 8, command: false)
-        scroll(.ended, x: 80, dy: 0, command: false)
+        #expect(!view.scroll(at: .zero, deltaX: 20, precise: true, phase: .began))
+        #expect(view.visibleWindow == nil && !interacting)
+        view.visibleWindow = 40...60
+        #expect(!view.scroll(at: .zero, deltaX: 0, precise: true, phase: .changed))
+        #expect(view.visibleWindow == 40...60 && !interacting)
+        #expect(view.scroll(at: .zero, deltaX: 20, precise: true, phase: .changed))
+        #expect(view.visibleWindow == 38...58 && interacting)
+        #expect(!view.scroll(at: .zero, deltaX: 0, precise: true, phase: .ended))
         #expect(!interacting)
-        scroll([], x: 80, dy: 50, momentum: .began)
-        scroll([], x: 80, dy: 15, command: false, momentum: .changed)
-        scroll([], x: 80, dy: 0, command: false, momentum: .ended)
-        #expect(view.visibleWindow == zoom && !interacting)
-
-        scroll(.began, x: 110, dy: 0, command: false)
-        let panned = try #require(view.visibleWindow)
-        #expect(panned.lowerBound < zoom.lowerBound)
-        scroll(.ended, x: 110, dy: 0, command: false)
-        scroll([], x: 110, dy: 0, command: false, momentum: .changed)
-        let afterMomentum = try #require(view.visibleWindow)
-        #expect(afterMomentum.lowerBound < panned.lowerBound)
-        scroll([], x: 110, dy: 0, command: false, momentum: .ended)
-        scroll(.began, x: 110, dy: -200)
-        #expect(view.visibleWindow == nil)
+        #expect(view.scroll(at: .zero, deltaX: -20, precise: true, phase: .began))
+        view.visibleWindow = nil
+        #expect(!view.scroll(at: .zero, deltaX: 0, precise: true, phase: .cancelled))
+        #expect(!interacting)
+        view.visibleWindow = 38...58
         view.enabled = false
-        #expect(!interacting)
-        let disabledScroll = view.scroll(at: .zero, delta: CGPoint(x: 0, y: 80), precise: true,
-                                         command: true, phase: .changed, momentum: [])
-        #expect(!disabledScroll && !interacting && view.visibleWindow == nil)
+        #expect(!view.scroll(at: .zero, deltaX: 20, precise: true, phase: .began))
+        #expect(view.visibleWindow == 38...58 && !interacting)
     }
 
     @Test func zoomedTimelineFollowsOnlyWhenThePlayheadLeavesTheWindow() {
@@ -824,7 +822,7 @@ import LoopsmithCore
         #expect(target(fitted) == nil)
     }
 
-    @Test func zoomedTimelineSeeksPansAndResetsWithoutEditingMarkers() throws {
+    @Test func zoomedTimelineSeeksAndPansWithoutChangingZoomOrMarkers() throws {
         let timeline = TimelineView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
         timeline.duration = 100
         timeline.visibleWindow = 40...60
@@ -856,8 +854,9 @@ import LoopsmithCore
         #expect(timeline.visibleWindow == 80...100)
         #expect(seek == 50 && editedStart == nil)
         timeline.mouseDown(with: try mouse(.leftMouseDown, 110, 20, clicks: 2))
-        #expect(timeline.visibleWindow == nil)
-        #expect(seek == 50)
+        timeline.mouseUp(with: try mouse(.leftMouseUp, 110, 20, clicks: 2))
+        #expect(timeline.visibleWindow == 80...100 && seek == 90)
+        timeline.visibleWindow = nil
         timeline.start = 50; timeline.endMarker = 50
         #expect(timeline.marker(at: NSPoint(x: 98, y: 6)) == .start)
         #expect(timeline.marker(at: NSPoint(x: 122, y: 6)) == .end)

@@ -9,7 +9,7 @@
 
    Below the timeline, the buttons run from **Set Start** (green S) through **Go to Start**, **Previous frame**, **Play/Pause**, **Next frame**, **Go to End**, and **Set End** (red E). Hold the pointer over a button for one second to see its action.
 
-   **Zoom to Selection** (the magnifying glass) fits a short selection with space on either side. Pinch or hold ⌘ and scroll up or down over the timeline to zoom around the pointer. To pan, scroll left or right without ⌘ or drag the gray thumb below the track. During playback or frame stepping, the timeline scrolls when the playhead leaves the visible range and keeps your zoom level. After manual zooming or panning, the magnifying glass first fits the selection again. Click it once more to show the full video, or double-click the timeline to go there directly. When the markers are close together, their handles spread apart while their stems stay at the exact frames.
+   **Zoom to Selection** (the magnifying glass) fits a short selection with space on either side. To pan, scroll horizontally or drag the gray thumb below the track. During playback or frame stepping, the timeline scrolls when the playhead leaves the visible range and keeps your zoom level. After panning, the magnifying glass first fits the selection again. Click it once more to show the full video. Only the magnifying glass changes timeline zoom. When the markers are close together, their handles spread apart while their stems stay at the exact frames.
 
    To inspect the picture, use **View → Zoom In** (⌘+ or ⌘=), **Zoom Out** (⌘−), and **Reset Zoom** (⌘0). Zoom goes from fit to 16× in 25% steps, with a final step to the limit. Drag the magnified video to pan. With **Crop** on, drag the shaded area to pan. If the crop covers the entire source, drag anywhere away from the handles. You can also ⌘-drag anywhere to pan when the shaded area is out of view. Preview zoom leaves the timeline and exported image unchanged. Opening another clip resets the view.
 
@@ -30,6 +30,8 @@ Exports use the picture shown at each sample time, based on the source frame tim
    - **Reset** (circular arrow) asks for confirmation. Reset restores the full frame without interrupting playback. A retained lock becomes **Original**.
    - The **→** button copies the crop's pixel size to the output dimensions, scaling down proportionally only if needed to stay within 4096 pixels.
 4. Set output dimensions (or use the 320 / 480 / 640 width presets) and choose **Frame step** to control the sampling rate. With the output lock on, dimensions follow the crop's proportions, and both sides scale down together if one would exceed 4096 pixels; turn the lock off to stretch to custom dimensions.
+
+For numeric fields, Return, Tab or clicking away applies a change. Escape discards the pending edit. Leaving a field unchanged preserves its value even if another export format has a lower limit.
 
 ## Filters
 
@@ -62,7 +64,7 @@ Open **Overlays → Add Overlay** to add text, an emoji, a shape or a local imag
 
 - Select a row or click a layer on the video. Drag it to move, drag a corner to resize, or drag the circle to rotate. Double-click text to edit it. **Center** brings the layer back to the middle. When zoomed, drag empty space or hold ⌘ and drag to pan. Finish cropping to use the overlay handles.
 - The top row is in front. Use the arrows to change the order, the checkbox to hide a layer, and the duplicate or trash buttons to make a copy or delete it. Blend mode and opacity apply to the selected layer.
-- New layers follow the selection. **Set start** and **Set end** pin the respective boundary to the current source frame. Both frames are included. The end readout shows the time just after the last included frame. **Use selection** reconnects both boundaries to the markers.
+- New layers follow the selection. **Set start** and **Set end** pin the respective boundary to the current source frame. Both frames are included. The end readout shows the time just after the last included frame. **Use selection** reconnects both boundaries to the markers. If the inspector says **Not visible at this frame**, move the playhead inside the layer’s range to show its handles.
 - Fades use milliseconds of source video. A fade-in starts fully transparent. Reversing the animation also reverses fades, and a palindrome retraces them. Frame step can skip short overlays.
 
 Layers stay visible on every tab. GIF, APNG and WebP apply them after crop, scaling and filters, before grayscale or palette reduction. Editing handles never appear in the export. Opening another video clears the layers.

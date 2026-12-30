@@ -159,8 +159,7 @@ private struct OverlayInspector: View {
     }
 
     private var timing: some View {
-        let start = layer.customStart ?? model.start
-        let end = layer.customEnd ?? model.selectionEnd
+        let art = layer.resolved(start: model.start, end: model.selectionEnd)
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Timing").bold()
@@ -174,17 +173,19 @@ private struct OverlayInspector: View {
             HStack {
                 Button("Set start") { layer.customStart = model.playhead }
                 Spacer()
-                Text(start, format: .number.precision(.fractionLength(3))) + Text(" s")
+                Text(art.start, format: .number.precision(.fractionLength(3))) + Text(" s")
             }
             HStack {
                 Button("Set end") { layer.customEnd = model.info?.frameEnd(at: model.playhead) }
                 Spacer()
-                Text(end, format: .number.precision(.fractionLength(3))) + Text(" s")
+                Text(art.end, format: .number.precision(.fractionLength(3))) + Text(" s")
             }
-            if start >= end {
+            if art.start >= art.end {
                 Text("End must follow start.").foregroundStyle(.orange)
-            } else if start >= model.selectionEnd || end <= model.start {
+            } else if art.start >= model.selectionEnd || art.end <= model.start {
                 Text("Outside the export selection.").foregroundStyle(.orange)
+            } else if art.enabled {
+                OverlayFrameHint(model: model, art: art)
             }
         }.controlSize(.small)
     }
@@ -200,5 +201,19 @@ private struct OverlayInspector: View {
             DefaultValueSlider(value: value, range: range, defaultValue: initial)
                 .accessibilityLabel(label)
         }
+    }
+}
+
+/// Observe the playhead here so playback leaves the inspector and fade sliders in place.
+private struct OverlayFrameHint: View {
+    let model: Editor
+    let art: VideoOverlay
+
+    var body: some View {
+        let active = art.isActive(at: model.playhead)
+        Text("Not visible at this frame.")
+            .foregroundStyle(.secondary)
+            .opacity(active ? 0 : 1)
+            .accessibilityHidden(active)
     }
 }

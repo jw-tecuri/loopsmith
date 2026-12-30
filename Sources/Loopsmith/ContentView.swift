@@ -301,26 +301,24 @@ struct ContentView: View {
         })
         return HStack(spacing: 2) {
             Text(label).font(.system(size: 12)).frame(width: 11)
-            TextField(title, value: value, format: .number.grouping(.never))
-                .frame(width: Self.pixelFieldWidth).multilineTextAlignment(.trailing).accessibilityLabel(title).controlHelp(help)
+            IntegerField(title, value: value)
+                .frame(width: Self.pixelFieldWidth).controlHelp(help)
             Stepper(title,
                     onIncrement: model.canStepCrop(field, by: 1) ? { value.wrappedValue += 1 } : nil,
                     onDecrement: model.canStepCrop(field, by: -1) ? { value.wrappedValue -= 1 } : nil)
                 .labelsHidden().fixedSize().buttonHelp(help)
         }
     }
-    // Numeric TextFields also call their setter with the unchanged (displayed) value when focus
-    // moves; the crop and output setters ignore that so focusing never counts as an edit.
     private var sizeControls: some View {
         let labelWidth: CGFloat = 42
         return VStack(alignment: .leading, spacing: Self.controlRowSpacing) {
             HStack(spacing: 6) {
                 Text("Output").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: labelWidth, alignment: .trailing)
                 HStack(spacing: 6) {
-                    TextField("Output width", value: Binding(get: { model.width }, set: { if $0 != model.width { model.width = $0; model.updateWidth() } }), format: .number.grouping(.never)).frame(width: Self.pixelFieldWidth)
+                    IntegerField("Output width", value: Binding(get: { model.width }, set: { model.width = $0; model.updateWidth() })).frame(width: Self.pixelFieldWidth)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
-                    TextField("Output height", value: Binding(get: { model.height }, set: { if $0 != model.height { model.height = $0; model.updateHeight() } }), format: .number.grouping(.never)).frame(width: Self.pixelFieldWidth)
-                }.multilineTextAlignment(.trailing).controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
+                    IntegerField("Output height", value: Binding(get: { model.height }, set: { model.height = $0; model.updateHeight() })).frame(width: Self.pixelFieldWidth)
+                }.controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
             }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {
                 Toggle(isOn: $model.linked) {
@@ -541,14 +539,14 @@ struct ContentView: View {
         Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
     }
     func integerControl(_ label: String, value: Binding<Int>, range: ClosedRange<Int>, help: String) -> some View {
-        // Typed values are clamped like stepper values, so a field can never hold an out-of-range number.
+        // Only a new value should be clamped to the current format’s range.
         let value = Binding(get: { value.wrappedValue }, set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) })
         return HStack(spacing: 4) {
             HStack(spacing: 4) {
                 Text(label).font(.system(size: 12)).fixedSize()
                 Spacer(minLength: 0)
-                TextField(label, value: value, format: .number.grouping(.never))
-                    .frame(width: 76).multilineTextAlignment(.trailing).accessibilityLabel(label)
+                IntegerField(label, value: value)
+                    .frame(width: 76)
             }.controlHelp(help)
             Stepper(label, value: value, in: range).labelsHidden().fixedSize().buttonHelp(help)
         }
@@ -602,6 +600,7 @@ final class FocusDismissalView: NSView {
                   let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return event }
             if event.type == .keyDown {
                 guard event.keyCode == 53 else { return event } // Escape
+                (editor.delegate as AnyObject? as? IntegerField.Field)?.discard()
                 window.makeFirstResponder(nil)
                 return nil
             }
