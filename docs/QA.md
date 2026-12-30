@@ -14,6 +14,7 @@ Before committing a screenshot, use a standard color profile such as Display P3 
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-30 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 237 tests passed, including [canvas geometry and export](TEST_HISTORY.md#canvas-geometry-and-export) and AppKit drag events. No full manual GUI pass. |
 | 2026-12-29 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 204 tests passed. Checked [filtered export memory](TEST_HISTORY.md#filtered-export-memory) in repeated and long exports using an optimized harness. |
 | 2026-12-29 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 192 tests passed, including [filter changes beyond End](TEST_HISTORY.md#playback-transitions-and-drawing-filters). No manual GUI pass. |
 | 2026-12-29 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | [Playback color](TEST_HISTORY.md#playback-color). All 191 tests passed. Compared on-screen player layers against full-color APNG using the comic clip and synthetic 10-bit HEVC charts. No full manual GUI pass. |

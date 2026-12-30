@@ -60,6 +60,39 @@ extension EditorTests {
         #expect(expanded.resolved(video).x == 220)
     }
 
+    @Test func canvasHandleTracksRefittingButStopsAfterZoomOrWindowResize() throws {
+        for zoom in [true, false] {
+            let editor = Editor()
+            editor.info = VideoInfo(url: URL(fileURLWithPath: "/unused.mov"), duration: 1,
+                                    width: 80, height: 48, fps: 10, frameTimes: [0])
+            editor.setCanvasPixel(.height, 80)
+            let view = PlayerView(frame: NSRect(x: 0, y: 0, width: 444, height: 244))
+            let overlay = view.overlay
+            overlay.canvasEditor = editor
+            view.editingCanvas = true
+            view.outputRatio = 1
+            view.layout()
+            let image = try #require(overlay.imageRect)
+            let handle = CGPoint(x: image.maxX, y: image.midY)
+            overlay.mouseDown(with: try cropEvent(.leftMouseDown, at: handle, in: overlay, flags: []))
+            func drag(_ dx: Double) throws {
+                let point = CGPoint(x: handle.x + dx, y: handle.y)
+                overlay.mouseDragged(with: try cropEvent(.leftMouseDragged, at: point, in: overlay, flags: []))
+            }
+            try drag(50)
+            #expect(editor.canvas.width == 100)
+            view.outputRatio = editor.outputAspect
+            view.layout()
+            try drag(100)
+            #expect(editor.canvas.width > 100)
+            let before = editor.canvas
+            if zoom { view.zoom.zoomIn() } else { view.setFrameSize(CGSize(width: 500, height: 300)) }
+            view.layout()
+            try drag(200)
+            #expect(editor.canvas == before)
+        }
+    }
+
     @Test func canvasOnlyPlaybackAndReset() async throws {
         let folder = try helper.directory()
         defer { try? FileManager.default.removeItem(at: folder) }

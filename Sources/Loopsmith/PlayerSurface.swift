@@ -174,9 +174,15 @@ final class PlayerView: NSView {
     var zoom = VideoZoom() {
         didSet {
             guard zoom != oldValue else { return }
+            overlay.cancelDrag()
             if !zoom.canZoomOut { center = CGPoint(x: 0.5, y: 0.5) }
             needsLayout = true
         }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { overlay.cancelDrag() }
+        super.setFrameSize(newSize)
     }
 
     var onZoom: (VideoZoom) -> Void = { _ in }
@@ -295,7 +301,8 @@ final class CropOverlay: NSView {
     var imageRect: CGRect? {
         didSet {
             guard imageRect != oldValue else { return }
-            // Panning changes only the origin. A new scale invalidates drag coordinates.
+            // Canvas handles resize the fitted image during a drag. Only an
+            // external zoom or window resize should cancel that interaction.
             if imageRect?.size != oldValue?.size, canvasEditor == nil { drag = nil }
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
@@ -331,6 +338,7 @@ final class CropOverlay: NSView {
         case canvas(CanvasLayout, CropHandle?, CGSize, CGPoint)
     }
     private var drag: Drag?
+    func cancelDrag() { drag = nil }
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)

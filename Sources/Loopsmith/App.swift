@@ -184,8 +184,9 @@ final class Editor: ObservableObject {
     @Published var crop = Crop() {
         didSet {
             guard crop != oldValue else { return }
-            layout.fitVideo(croppedSize)
-            geometryChanged()
+            let fitted = layout.fitting(croppedSize)
+            if fitted != layout { layout = fitted }
+            else { geometryChanged() }
         }
     }
     @Published var width = 640 { didSet { if width != oldValue { schedulePreview() } } }
@@ -203,7 +204,12 @@ final class Editor: ObservableObject {
     @Published var colorMode: GIFColorMode = .custom
     @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
-    @Published var layout = CanvasLayout() { didSet { if layout != oldValue { geometryChanged() } } }
+    @Published var layout = CanvasLayout() {
+        didSet {
+            guard layout != oldValue else { return }
+            geometryChanged()
+        }
+    }
     @Published var canvasOptions = false
     @Published var canvasMode = false { didSet { if canvasMode != oldValue && editingGeometry { schedulePreview() } } }
     @Published var editingGeometry = false { didSet { if !canvasMode && editingGeometry != oldValue { schedulePreview() } } }
@@ -896,7 +902,10 @@ final class Editor: ObservableObject {
     /// The crop or canvas changed; linked sizes follow it from the user's last chosen side.
     private func geometryChanged() {
         schedulePreview()
-        if linked { (width, height) = outputAnchor.size(aspect: outputAspect) }
+        guard linked else { return }
+        let size = outputAnchor.size(aspect: outputAspect)
+        if width != size.width { width = size.width }
+        if height != size.height { height = size.height }
     }
     func useCanvasSizeForOutput() {
         guard info != nil else { return }

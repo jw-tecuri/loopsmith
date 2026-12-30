@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Canvas geometry and export
+
+Rounding the left and right edges independently made an odd-width video alternate between two widths when moved at half scale. The renderer and hit targets now use a fixed rounded size and clamp the rounded origin. [Canvas tests](../Tests/LoopsmithTests/CanvasTests.swift) cover every offset of a 79 × 47 video inside a 100 × 68 canvas at half scale, plus the 1 × 1 output limit.
+
+A second fixture places a white overlay wholly in the green top margin above an off-center crop. The tests decode GIF, APNG and lossless WebP and check the overlay, margins and video colors. A separate test checks playback transitions when adding and removing a canvas without filters or overlays, and verifies that the clock advances while moving the video.
+
 ## Filtered export memory
 
 On an M2 with 16 GB of RAM, an optimized command-line harness exported the 1080p gradient fixture with Color Controls at 12 fps. A single 192-frame, 960 × 540 full-color APNG reached 1,591 MiB peak process RSS with direct CGImage input. Clearing caches, recreating the context or wrapping the pixels in another CGImage did not stop growth. With bitmap input the same export peaked at 100 MiB and produced an identical file. Resident memory after twelve eight-frame exports dropped from 803 to 50 MiB and stayed at 50 MiB after forty exports. At 480 × 270, separate 768-frame exports peaked at 96 MiB for full-color APNG and 94 MiB for optimized GIF.

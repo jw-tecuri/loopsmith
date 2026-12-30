@@ -52,8 +52,11 @@ struct CanvasLayout: Equatable {
         if ratio != nil { resize(video, video: video) }
     }
 
-    mutating func fitVideo(_ video: CGSize) {
-        if let size, size.width < video.width || size.height < video.height { resize(size, video: video) }
+    func fitting(_ video: CGSize) -> Self {
+        guard let size, size.width < video.width || size.height < video.height else { return self }
+        var result = self
+        result.resize(size, video: video)
+        return result
     }
 
     private mutating func resize(_ requested: CGSize, video: CGSize) {
