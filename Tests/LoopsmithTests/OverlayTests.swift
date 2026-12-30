@@ -6,7 +6,7 @@ import Testing
 @testable import LoopsmithCore
 @testable import Loopsmith
 
-private func artwork(_ color: CIColor) throws -> VideoOverlay {
+func artwork(_ color: CIColor) throws -> VideoOverlay {
     let image = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
     return VideoOverlay(image: try #require(FilterRender.context.createCGImage(image, from: image.extent)), extent: 2)
 }
@@ -66,7 +66,7 @@ struct OverlayTests {
         }
     }
 
-    @Test func transparentImageImportsKeepAlpha() throws {
+    @Test func transparentImageImportsKeepAlpha() async throws {
         let folder = try ExportTests().directory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("badge.png")
@@ -74,7 +74,9 @@ struct OverlayTests {
         let badge = CIImage(color: .red).cropped(to: bounds.insetBy(dx: 16, dy: 16))
             .composited(over: CIImage(color: .clear).cropped(to: bounds))
         try FilterRender.context.writePNGRepresentation(of: badge, to: url, format: .RGBA8, colorSpace: FilterRender.space)
-        let layer = VideoOverlay(image: try #require(OverlayLayer.readImage(url)), extent: 1)
+        var layer = try await VideoOverlay.loadImage(url)
+        #expect(!layer.hasAnimation)
+        layer.extent = 1
         let renderer = try FrameRenderer(crop: Crop(), width: 64, height: 64, grayscale: false, overlays: [layer])
         let bytes = try renderer.pixels(artwork(.blue).image)
         #expect(bytes[2] == 255 && bytes[(32 * 64 + 32) * 4] == 255)

@@ -72,7 +72,10 @@ struct ContentView: View {
                         .truncationMode(model.exportOutcome == .stillImage ? .tail : .middle)
                         .controlHelp(status)
                 }
-                if model.exporting {
+                if let task = model.overlayImport {
+                    Button("Cancel Import") { task.cancel() }
+                        .buttonHelp("Stop loading the overlay after the current frame.")
+                } else if model.exporting {
                     ProgressView(value: model.progress).frame(width: 90)
                     Text("\(Int(model.progress * 100))%").font(.system(size: 12)).monospacedDigit()
                     Button("Cancel") { model.exportTask?.cancel() }

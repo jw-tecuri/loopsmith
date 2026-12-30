@@ -102,6 +102,10 @@ private struct OverlayInspector: View {
                     if let caption = Binding($layer.caption) {
                         style(caption).id("caption")
                         Divider()
+                    } else if layer.artwork.hasAnimation {
+                        Toggle("Animate", isOn: $layer.artwork.animate)
+                            .buttonHelp("Loop from the layer’s start. Turn off to show only the first frame.")
+                        Divider()
                     }
                     HStack {
                         Text("Position").bold()

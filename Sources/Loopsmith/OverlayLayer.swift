@@ -1,6 +1,6 @@
 import AppKit
-import ImageIO
 import LoopsmithCore
+import UniformTypeIdentifiers
 
 enum SidebarTab: Int {
     case export, filters, overlays
@@ -82,26 +82,23 @@ struct OverlayLayer: Identifiable {
     // Count each bitmap once. An edit replaces its old layer, but a duplicate
     // can still own the previous bitmap.
     func fits(in layers: [OverlayLayer], byteLimit: Int) -> Bool {
-        let image = artwork.image
-        var seen: Set<ObjectIdentifier> = [ObjectIdentifier(image)]
-        var remaining = byteLimit - image.bytesPerRow * image.height
-        for other in layers where other.id != id {
-            let bitmap = other.artwork.image
-            if seen.insert(ObjectIdentifier(bitmap)).inserted {
-                remaining -= bitmap.bytesPerRow * bitmap.height
-            }
-        }
-        return remaining >= 0
+        Self.availableBytes(in: layers, including: self, byteLimit: byteLimit) >= 0
     }
 
-    static func readImage(_ url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 4096,
-            kCGImageSourceShouldCacheImmediately: true
-        ] as CFDictionary)
+    static func availableBytes(in layers: [OverlayLayer], including candidate: OverlayLayer? = nil,
+                               byteLimit: Int = VideoOverlay.artworkLimit) -> Int {
+        var seen = Set<ObjectIdentifier>()
+        var remaining = byteLimit
+        if let candidate {
+            seen.insert(ObjectIdentifier(candidate.artwork.image))
+            remaining -= candidate.artwork.artworkBytes
+        }
+        for layer in layers where layer.id != candidate?.id {
+            if seen.insert(ObjectIdentifier(layer.artwork.image)).inserted {
+                remaining -= layer.artwork.artworkBytes
+            }
+        }
+        return remaining
     }
 }
 
@@ -121,9 +118,10 @@ extension Editor {
 
     func chooseOverlayImage() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
+        // Launch Services may classify .apng as generic data instead of PNG.
+        panel.allowedContentTypes = [.image, UTType(filenameExtension: "apng")].compactMap { $0 }
         panel.prompt = "Add Image"
-        panel.message = "Animated images use their first frame."
+        panel.message = "Animated GIF, PNG and WebP images loop while the layer is visible."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importOverlayImage(url)
     }
@@ -133,10 +131,15 @@ extension Editor {
     func importOverlayImage(_ url: URL) {
         guard info != nil, !busy else { return }
         overlayImport = Task {
-            let image = await Task.detached(priority: .userInitiated) { OverlayLayer.readImage(url) }.value
-            overlayImport = nil
-            guard let image else { error = "Could not read the selected image."; return }
-            insertLayer(OverlayLayer(artwork: VideoOverlay(image: image), name: url.lastPathComponent))
+            do {
+                let artwork = try await VideoOverlay.loadImage(url, byteLimit: OverlayLayer.availableBytes(in: layers))
+                try Task.checkCancellation()
+                overlayImport = nil
+                insertLayer(OverlayLayer(artwork: artwork, name: url.lastPathComponent))
+            } catch {
+                overlayImport = nil
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
 
@@ -163,8 +166,8 @@ extension Editor {
     }
 
     private func fitsArtworkBudget(_ candidate: OverlayLayer) -> Bool {
-        guard candidate.fits(in: layers, byteLimit: 128 * 1024 * 1024) else {
-            error = "Overlay images exceed 128 MiB. Remove a layer or use a smaller image."
+        guard candidate.fits(in: layers, byteLimit: VideoOverlay.artworkLimit) else {
+            error = VideoOverlay.artworkLimitError.localizedDescription
             return false
         }
         return true

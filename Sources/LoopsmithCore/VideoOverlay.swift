@@ -10,7 +10,16 @@ public struct VideoOverlay: Equatable, Sendable {
         case exclusion = "Exclusion", hue = "Hue", saturation = "Saturation", color = "Color", luminosity = "Luminosity"
     }
 
-    public var image: CGImage { didSet { texture = CIImage(cgImage: image) } }
+    public var image: CGImage {
+        didSet {
+            texture = CIImage(cgImage: image)
+            animation = nil
+        }
+    }
+    var animation: OverlayAnimation?
+    public var hasAnimation: Bool { animation != nil }
+    public var animate = true
+    public var artworkBytes: Int { animation?.bytes ?? image.bytesPerRow * image.height }
     private var texture: CIImage
     public var enabled = true
     public var center = CGPoint(x: 0.5, y: 0.5)
@@ -62,7 +71,8 @@ public struct VideoOverlay: Equatable, Sendable {
             .rotated(by: -degrees * .pi / 180)
             .translatedBy(x: -size.width / 2, y: -size.height / 2)
             .scaledBy(x: factor, y: factor)
-        var layer = texture.transformed(by: transform)
+        let frame = animate ? animation?.texture(at: time - start) : nil
+        var layer = (frame ?? texture).transformed(by: transform)
         if alpha < 1 {
             layer = layer.applyingFilter("CIColorMatrix", parameters: [
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)

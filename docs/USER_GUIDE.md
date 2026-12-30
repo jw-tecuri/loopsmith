@@ -60,12 +60,16 @@ Bokeh Blur can slow playback at larger sizes. Export renders each requested samp
 
 ## Overlays
 
-Open **Overlays → Add Overlay** to add text, an emoji, a shape or a local image. Images keep transparency and are loaded at up to 4096 pixels on the longest side. Animated files use their first frame. The editor allows 128 MiB of decoded overlay artwork. Duplicates share artwork until edited. Text and stickers are editable, including font, color, outline and shadow. Color emoji keep their own colors.
+Open **Overlays → Add Overlay** to add text, an emoji, a shape or a local image. Images keep transparency. Text and stickers are editable, including font, color, outline and shadow. Color emoji keep their own colors.
 
+- Choose **Image…** to import a still image or an animated GIF, APNG or WebP. Animated layers repeat from their start time until their end time, regardless of the file’s loop count. Scrub to see the artwork at any source frame. Reverse and Palindrome exports retrace the same animation. A larger **Frame step** can skip short animation frames.
+- Turn off **Animate** to hold the first frame. Turn it back on to see the frame at the current video time. Duplicates can have different start times and Animate settings.
 - Select a row or click a layer on the video. Drag it to move, drag a corner to resize, or drag the circle to rotate. Double-click text to edit it. **Center** brings the layer back to the middle. When zoomed, drag empty space or hold ⌘ and drag to pan. Finish cropping to use the overlay handles.
 - The top row is in front. Use the arrows to change the order, the checkbox to hide a layer, and the duplicate or trash buttons to make a copy or delete it. Blend mode and opacity apply to the selected layer.
 - New layers follow the selection. **Set start** and **Set end** pin the respective boundary to the current source frame. Both frames are included. The end readout shows the time just after the last included frame. **Use selection** reconnects both boundaries to the markers. If the inspector says **Not visible at this frame**, move the playhead inside the layer’s range to show its handles.
 - Fades use milliseconds of source video. A fade-in starts fully transparent. Reversing the animation also reverses fades, and a palindrome retraces them. Frame step can skip short overlays.
+
+The stack can hold 128 MiB of decoded artwork. All frames count, even when **Animate** is off or the layer is hidden. To fit a large animation, reduce its pixel dimensions or frame count before importing. Resizing a layer on the canvas leaves its decoded size unchanged. Duplicates share their artwork. Still images are scaled down to fit within 4096 pixels per side. Animated images must already fit that size and have at most 15,000 frames. **Cancel Import** stops after the current frame and leaves your existing layers intact.
 
 Layers stay visible on every tab. GIF, APNG and WebP apply them after crop, scaling and filters, before grayscale or palette reduction. Editing handles never appear in the export. Opening another video clears the layers.
 
