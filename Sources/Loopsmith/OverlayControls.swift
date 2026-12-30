@@ -169,7 +169,7 @@ private struct OverlayInspector: View {
                     layer.customEnd = nil
                 }.disabled(layer.customStart == nil && layer.customEnd == nil)
             }
-            Text("Set at the current video frame.").font(.caption).foregroundStyle(.secondary)
+            OverlayTimingHint(model: model, art: art).font(.caption)
             HStack {
                 Button("Set start") { layer.customStart = model.playhead }
                 Spacer()
@@ -179,13 +179,6 @@ private struct OverlayInspector: View {
                 Button("Set end") { layer.customEnd = model.info?.frameEnd(at: model.playhead) }
                 Spacer()
                 Text(art.end, format: .number.precision(.fractionLength(3))) + Text(" s")
-            }
-            if art.start >= art.end {
-                Text("End must follow start.").foregroundStyle(.orange)
-            } else if art.start >= model.selectionEnd || art.end <= model.start {
-                Text("Outside the export selection.").foregroundStyle(.orange)
-            } else if art.enabled {
-                OverlayFrameHint(model: model, art: art)
             }
         }.controlSize(.small)
     }
@@ -205,15 +198,19 @@ private struct OverlayInspector: View {
 }
 
 /// Observe the playhead here so playback leaves the inspector and fade sliders in place.
-private struct OverlayFrameHint: View {
+private struct OverlayTimingHint: View {
     let model: Editor
     let art: VideoOverlay
 
     var body: some View {
-        let active = art.isActive(at: model.playhead)
-        Text("Not visible at this frame.")
-            .foregroundStyle(.secondary)
-            .opacity(active ? 0 : 1)
-            .accessibilityHidden(active)
+        if art.start >= art.end {
+            Text("End must follow start.").foregroundStyle(.orange)
+        } else if art.start >= model.selectionEnd || art.end <= model.start {
+            Text("Outside the export selection.").foregroundStyle(.orange)
+        } else if art.enabled && !art.isActive(at: model.playhead) {
+            Text("Not visible at this frame.").foregroundStyle(.secondary)
+        } else {
+            Text("Set at the current video frame.").foregroundStyle(.secondary)
+        }
     }
 }

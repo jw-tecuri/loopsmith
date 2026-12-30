@@ -504,7 +504,6 @@ struct ContentView: View {
             get: { Double(model.dither.rawValue) },
             set: { if let method = DitherMethod(rawValue: Int($0.rounded())) { model.dither = method } }
         )
-        let setting = model.dither.bayerScale.map { "Bayer \($0)" } ?? model.dither.strengthLabel
         return VStack(spacing: SidebarSliderLayout.labelSpacing) {
             HStack {
                 Text("Dithering").font(.system(size: 12))
@@ -517,7 +516,7 @@ struct ContentView: View {
                 .accessibilityLabel("Dithering")
                 .accessibilityValue(model.dither.strengthLabel)
         }
-        .controlHelp("\(setting). Move right for stronger dithering to reduce banding. The default is \(ExportSettings.defaultDither.strengthLabel).")
+        .controlHelp("Move right to reduce color banding. Move left for a smoother texture or all the way left to turn dithering off. The default is \(ExportSettings.defaultDither.strengthLabel).")
     }
 
     static func frameTimingReadout(delay: Double, locale: Locale = .autoupdatingCurrent) -> String {
@@ -693,6 +692,8 @@ struct AnimationPreview: NSViewRepresentable {
             task.didReceive(data)
             task.didFinish()
         }
+        // start delivers the entire response synchronously on the main actor.
+        // If delivery becomes asynchronous, stop must cancel pending callbacks.
         func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
     }
 }
