@@ -92,6 +92,7 @@ public struct ExportSettings: Sendable {
     public var width: Int
     public var height: Int
     public var crop: Crop
+    public var canvas: VideoCanvas?
     public var loopType: LoopType
     /// Total plays: 0 = forever, 1 = once. Each encoder translates this into its own loop metadata.
     public var loopCount: Int

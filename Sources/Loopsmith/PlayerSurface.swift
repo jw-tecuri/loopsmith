@@ -27,7 +27,9 @@ struct PlayerSurface: NSViewRepresentable {
         view.zoom = zoom
         view.onZoom = { editor.videoZoom = $0 }
         view.setOpeningFrame(openingFrame)
-        let geometryChanged = view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
+        view.overlay.canvasEditor = editor.editingCanvas ? editor : nil
+        let geometryChanged = view.editingCanvas != editor.editingCanvas ||
+            view.editing != editing || view.crop != crop || view.sourceSize != sourceSize
         let enabled = context.environment.isEnabled
         let cursorChanged = geometryChanged || view.overlay.enabled != enabled
         if geometryChanged || view.previewIncludesCrop != previewIncludesCrop || view.outputRatio != outputRatio { view.needsLayout = true }
@@ -35,15 +37,16 @@ struct PlayerSurface: NSViewRepresentable {
         view.sourceSize = sourceSize
         view.crop = crop
         view.editing = editing
+        view.editingCanvas = editor.editingCanvas
         view.outputRatio = outputRatio
-        view.canvas.configure(editor, active: enabled && !editing && editor.sidebar == .overlays && !editor.layers.isEmpty)
+        view.canvas.configure(editor, active: enabled && !editing && !editor.editingCanvas && editor.sidebar == .overlays && !editor.layers.isEmpty)
         view.overlay.crop = crop
         view.overlay.sourceSize = sourceSize
         view.overlay.onChange = { crop = $0 }
         view.overlay.enabled = enabled
         view.overlay.lockedAspect = lockedCropAspect
-        if geometryChanged { view.overlay.needsDisplay = true }
-        if cursorChanged { view.window?.invalidateCursorRects(for: view.overlay) }
+        if geometryChanged || editor.editingCanvas { view.overlay.needsDisplay = true }
+        if cursorChanged || editor.editingCanvas { view.window?.invalidateCursorRects(for: view.overlay) }
     }
 }
 
@@ -213,6 +216,7 @@ final class PlayerView: NSView {
     var sourceSize = CGSize(width: 16, height: 9)
     var crop = Crop()
     var editing = false
+    var editingCanvas = false
     var previewIncludesCrop = false
     var outputRatio = 16.0 / 9
     override var isFlipped: Bool { true }
@@ -238,7 +242,8 @@ final class PlayerView: NSView {
     override func layout() {
         super.layout()
         let aspect = editing || outputRatio <= 0 ? sourceSize.width / sourceSize.height : outputRatio
-        let w = min(bounds.width, bounds.height * aspect) * zoom.scale
+        let inset: CGFloat = editingCanvas && !zoom.canZoomOut ? 22 : 0
+        let w = max(0, min(bounds.width - inset * 2, (bounds.height - inset * 2) * aspect)) * zoom.scale
         let h = w / aspect
         let width = min(w, bounds.width), height = min(h, bounds.height)
         let rect = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
@@ -256,13 +261,13 @@ final class PlayerView: NSView {
         let image = CGRect(x: width / 2 - center.x * w, y: height / 2 - center.y * h, width: w, height: h)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         viewport.frame = rect
-        overlay.frame = rect
+        overlay.frame = rect.insetBy(dx: -inset, dy: -inset)
         canvas.frame = rect
         canvas.image = image
-        overlay.imageRect = image
-        overlay.editing = editing
+        overlay.imageRect = image.offsetBy(dx: inset, dy: inset)
+        overlay.editing = editing || editingCanvas
         overlay.canPan = zoom.canZoomOut
-        overlay.isHidden = !editing && !zoom.canZoomOut
+        overlay.isHidden = !editing && !editingCanvas && !zoom.canZoomOut
 
         // Layer coordinates are bottom-up. Placement describes the full source
         // relative to the exported image, before applying preview zoom and pan.
@@ -291,7 +296,7 @@ final class CropOverlay: NSView {
         didSet {
             guard imageRect != oldValue else { return }
             // Panning changes only the origin. A new scale invalidates drag coordinates.
-            if imageRect?.size != oldValue?.size { drag = nil }
+            if imageRect?.size != oldValue?.size, canvasEditor == nil { drag = nil }
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
         }
@@ -314,22 +319,41 @@ final class CropOverlay: NSView {
     var onChange: (Crop) -> Void = { _ in }
     private var original = Crop()
     private var origin = CGPoint.zero
-    private enum Drag { case move, resize(CropHandle), pan }
+    weak var canvasEditor: Editor? {
+        didSet {
+            guard oldValue !== canvasEditor else { return }
+            drag = nil
+            setAccessibilityLabel(canvasEditor == nil ? Self.cropHelp : "Drag an outer handle to resize the canvas or drag the video to reposition it.")
+        }
+    }
+    private enum Drag {
+        case move, resize(CropHandle), pan
+        case canvas(CanvasLayout, CropHandle?, CGSize, CGPoint)
+    }
     private var drag: Drag?
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Drag a handle to resize the crop or drag inside to move it. When zoomed, drag outside or Command-drag anywhere to pan.")
+        setAccessibilityLabel(Self.cropHelp)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    private static let cropHelp = "Drag a handle to resize the crop or drag inside to move it. When zoomed, drag outside or Command-drag anywhere to pan."
+
     // Match Crop.moved: a fractional inset can still select every source pixel.
     private var canMoveCrop: Bool {
-        crop.pixelRect(width: Int(sourceSize.width), height: Int(sourceSize.height)).size != sourceSize
+        if let canvasEditor { return canvasEditor.renderCanvas != nil }
+        return crop.pixelRect(width: Int(sourceSize.width), height: Int(sourceSize.height)).size != sourceSize
     }
     private var selection: CGRect {
-        CGRect(x: image.minX + crop.x * image.width, y: image.minY + crop.y * image.height,
+        if let editor = canvasEditor {
+            let output = CGSize(width: editor.width, height: editor.height)
+            let rect = editor.canvas.videoRect(cropSize: editor.croppedSize, output: output)
+            return rect.applying(.init(a: image.width / output.width, b: 0, c: 0,
+                                       d: image.height / output.height, tx: image.minX, ty: image.minY))
+        }
+        return CGRect(x: image.minX + crop.x * image.width, y: image.minY + crop.y * image.height,
                width: crop.width * image.width, height: crop.height * image.height)
     }
     private func handles(_ r: CGRect) -> [(CropHandle, CGPoint)] {
@@ -341,7 +365,7 @@ final class CropOverlay: NSView {
     // Use the same non-overlapping targets for clicks and cursors. Keep
     // the outer reach even when a small crop needs room to move inside.
     private var resizeTargets: [(CropHandle, CGRect)] {
-        let rect = selection
+        let rect = canvasEditor == nil ? selection : image
         let reach: CGFloat = 10
         let dx = min(reach, rect.width / 5)
         let dy = min(reach, rect.height / 5)
@@ -379,22 +403,29 @@ final class CropOverlay: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         guard editing else { return }
-        let rect = selection
+        let rect = canvasEditor == nil ? selection : image
         let shade = NSBezierPath(rect: bounds)
         shade.appendRect(rect); shade.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.5).setFill(); shade.fill()
         NSColor.systemOrange.setStroke()
         let borderRect = rect.width > 2 && rect.height > 2 ? rect.insetBy(dx: 1, dy: 1) : rect
         let border = NSBezierPath(rect: borderRect); border.lineWidth = 2; border.stroke()
-        NSColor.white.withAlphaComponent(0.3).setStroke()
-        let grid = NSBezierPath()
-        for fraction in [1.0 / 3, 2.0 / 3] {
-            grid.move(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.minY))
-            grid.line(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.maxY))
-            grid.move(to: CGPoint(x: rect.minX, y: rect.minY + fraction * rect.height))
-            grid.line(to: CGPoint(x: rect.maxX, y: rect.minY + fraction * rect.height))
+        if canvasEditor != nil {
+            NSColor.white.withAlphaComponent(0.8).setStroke()
+            let outline = NSBezierPath(rect: selection)
+            outline.setLineDash([4, 4], count: 2, phase: 0)
+            outline.stroke()
+        } else {
+            NSColor.white.withAlphaComponent(0.3).setStroke()
+            let grid = NSBezierPath()
+            for fraction in [1.0 / 3, 2.0 / 3] {
+                grid.move(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.minY))
+                grid.line(to: CGPoint(x: rect.minX + fraction * rect.width, y: rect.maxY))
+                grid.move(to: CGPoint(x: rect.minX, y: rect.minY + fraction * rect.height))
+                grid.line(to: CGPoint(x: rect.maxX, y: rect.minY + fraction * rect.height))
+            }
+            grid.stroke()
         }
-        grid.stroke()
         for (_, point) in handles(rect) {
             let handle = NSBezierPath(roundedRect: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8), xRadius: 1, yRadius: 1)
             NSColor.white.setFill(); handle.fill()
@@ -407,14 +438,24 @@ final class CropOverlay: NSView {
         drag = nil
         let forcePan = canPan && event.modifierFlags.contains(.command)
         if editing && !forcePan {
-            original = crop
-            if let (handle, _) = resizeTargets.first(where: { $0.1.contains(origin) }) {
-                drag = .resize(handle)
-                return
-            }
-            if canMoveCrop && selection.contains(origin) {
-                drag = .move
-                return
+            let handle = resizeTargets.first(where: { $0.1.contains(origin) })?.0
+            if let editor = canvasEditor {
+                if handle != nil || (canMoveCrop && selection.contains(origin)) {
+                    let c = editor.canvas
+                    let scale = CGSize(width: image.width / CGFloat(c.width), height: image.height / CGFloat(c.height))
+                    drag = .canvas(editor.layout, handle, scale, event.locationInWindow)
+                    return
+                }
+            } else {
+                original = crop
+                if let handle {
+                    drag = .resize(handle)
+                    return
+                }
+                if canMoveCrop && selection.contains(origin) {
+                    drag = .move
+                    return
+                }
             }
         }
         if canPan {
@@ -429,6 +470,13 @@ final class CropOverlay: NSView {
         let dx = delta.x / image.width, dy = delta.y / image.height
         let sw = Int(sourceSize.width), sh = Int(sourceSize.height)
         switch drag {
+        case .canvas(let layout, let handle, let scale, let start):
+            guard let editor = canvasEditor, scale.width > 0, scale.height > 0 else { return }
+            // The fitted viewport itself moves during a resize. Measure in
+            // window coordinates against the initial canvas throughout the drag.
+            let movement = CGPoint(x: event.locationInWindow.x - start.x, y: start.y - event.locationInWindow.y)
+            editor.layout = layout.dragged(handle, delta: movement, scale: scale, video: editor.croppedSize)
+            return
         case .pan:
             guard canPan else { return }
             onPan(delta)

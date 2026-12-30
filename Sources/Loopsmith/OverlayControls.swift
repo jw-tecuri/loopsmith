@@ -112,7 +112,7 @@ private struct OverlayInspector: View {
                         Spacer()
                         Button("Center") { layer.artwork.center = CGPoint(x: 0.5, y: 0.5) }.controlSize(.small)
                     }
-                    Text(model.cropping ? "Finish cropping to move overlays." :
+                    Text(model.editingCanvas ? "Finish editing the canvas to move overlays." : model.cropping ? "Finish cropping to move overlays." :
                          "Drag on the video to move. Drag corners to resize or the circle to rotate.")
                         .font(.caption).foregroundStyle(.secondary)
                     slider("Size", $layer.artwork.scale, OverlayLayer.scaleRange, 1, 100, "%")

@@ -18,7 +18,7 @@ final class FrameRenderer {
     private var source = [UInt8]()
 
     init(crop: Crop, width: Int, height: Int, grayscale: Bool, filters: [VideoFilter] = [],
-         overlays: [VideoOverlay] = []) throws {
+         overlays: [VideoOverlay] = [], canvas: VideoCanvas? = nil) throws {
         guard crop.isValid else { throw LoopsmithError.invalidSettings("The crop must lie inside the video frame.") }
         guard (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else {
@@ -27,7 +27,7 @@ final class FrameRenderer {
         let scale = min(1, 160.0 / Double(max(width, height)))
         sampleWidth = max(1, Int(Double(width) * scale))
         sampleHeight = max(1, Int(Double(height) * scale))
-        effects = FilterRender(filters: filters, width: width, height: height, crop: crop, overlays: overlays)
+        effects = FilterRender(filters: filters, width: width, height: height, crop: crop, overlays: overlays, canvas: canvas)
         self.crop = crop
         self.width = width
         self.height = height

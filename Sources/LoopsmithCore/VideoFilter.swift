@@ -124,13 +124,14 @@ public struct FilterRender: Equatable, Sendable {
     public let filters: [VideoFilter]
     public let width, height: Int
     public let crop: Crop
+    public let canvas: VideoCanvas?
     public let overlays: [VideoOverlay]
 
     public init?(filters: [VideoFilter], width: Int, height: Int, crop: Crop,
-                 keepDisabledStack: Bool = false, overlays: [VideoOverlay] = []) {
+                 keepDisabledStack: Bool = false, overlays: [VideoOverlay] = [], canvas: VideoCanvas? = nil) {
         let active = filters.filter(\.enabled)
         let layers = overlays.filter(\.enabled)
-        guard !active.isEmpty || !layers.isEmpty || (keepDisabledStack && (!filters.isEmpty || !overlays.isEmpty)),
+        guard canvas != nil || !active.isEmpty || !layers.isEmpty || (keepDisabledStack && (!filters.isEmpty || !overlays.isEmpty)),
               crop.isValid, (1...ExportSettings.maximumDimension).contains(width),
               (1...ExportSettings.maximumDimension).contains(height) else { return nil }
         self.filters = active
@@ -138,6 +139,7 @@ public struct FilterRender: Equatable, Sendable {
         self.width = width
         self.height = height
         self.crop = crop
+        self.canvas = canvas
     }
 
     public func render(_ input: CIImage, editingCrop: Bool = false, sourceSize: CGSize? = nil, time: Double = 0) -> CIImage {
@@ -156,7 +158,10 @@ public struct FilterRender: Equatable, Sendable {
               let sourceHeight = Int(exactly: bounds.height.rounded(.down)), sourceHeight > 0 else { return source }
         var rect = crop.pixelRect(width: sourceWidth, height: sourceHeight)
         rect.origin = CGPoint(x: bounds.minX + rect.minX, y: bounds.maxY - rect.maxY)
-        let target = CGRect(x: 0, y: 0, width: width, height: height)
+        let output = CGRect(x: 0, y: 0, width: width, height: height)
+        var video = canvas?.videoRect(cropSize: rect.size, output: output.size) ?? output
+        video.origin.y = output.height - video.maxY
+        let target = CGRect(origin: .zero, size: video.size)
         var image = source.cropped(to: rect).transformed(by: .init(translationX: -rect.minX, y: -rect.minY))
         if image.extent != target {
             let scale = target.height / rect.height
@@ -165,11 +170,19 @@ public struct FilterRender: Equatable, Sendable {
             ]).cropped(to: target)
         }
         for filter in filters { image = filter.apply(to: image) }
+        if let color = canvas?.background {
+            let rgb = CGColor(colorSpace: Self.space, components: [CGFloat(color.red) / 255,
+                CGFloat(color.green) / 255, CGFloat(color.blue) / 255, 1])!
+            let background = CIImage(color: CIColor(cgColor: rgb)).cropped(to: output)
+            image = image.transformed(by: .init(translationX: video.minX, y: video.minY))
+                .composited(over: background)
+        }
         for layer in overlays { image = layer.apply(over: image, at: time) }
         guard editingCrop else { return image }
         // Outside the selection retain the original picture under the dimmed overlay.
         let transform = CGAffineTransform(translationX: rect.minX, y: rect.minY)
             .scaledBy(x: rect.width / target.width, y: rect.height / target.height)
+        image = image.cropped(to: video).transformed(by: .init(translationX: -video.minX, y: -video.minY))
         return image.clampedToExtent().transformed(by: transform).cropped(to: rect).composited(over: source)
     }
 }

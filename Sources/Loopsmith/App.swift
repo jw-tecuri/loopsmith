@@ -181,7 +181,13 @@ final class Editor: ObservableObject {
         }
     }
     /// Linked output sizes follow the crop without interrupting source playback.
-    @Published var crop = Crop() { didSet { if crop != oldValue { cropChanged() } } }
+    @Published var crop = Crop() {
+        didSet {
+            guard crop != oldValue else { return }
+            layout.fitVideo(croppedSize)
+            geometryChanged()
+        }
+    }
     @Published var width = 640 { didSet { if width != oldValue { schedulePreview() } } }
     @Published var height = 360 { didSet { if height != oldValue { schedulePreview() } } }
     /// Export every Nth raster frame: the output rate is the raster rate / N, sampled by time.
@@ -197,8 +203,19 @@ final class Editor: ObservableObject {
     @Published var colorMode: GIFColorMode = .custom
     @Published var linked = true { didSet { if linked && !oldValue { updateWidth() } } }
     private var outputAnchor = OutputSizeAnchor.width(640)
+    @Published var layout = CanvasLayout() { didSet { if layout != oldValue { geometryChanged() } } }
+    @Published var canvasOptions = false
+    @Published var canvasMode = false { didSet { if canvasMode != oldValue && editingGeometry { schedulePreview() } } }
+    @Published var editingGeometry = false { didSet { if !canvasMode && editingGeometry != oldValue { schedulePreview() } } }
+    var editingCanvas: Bool { canvasMode && editingGeometry }
+    var cropping: Bool {
+        get { !canvasMode && editingGeometry }
+        set {
+            if newValue { canvasMode = false }
+            editingGeometry = newValue
+        }
+    }
     @Published var confirmingCropReset = false
-    @Published var cropping = false { didSet { if cropping != oldValue { schedulePreview() } } }
     @Published var cropAspectPreset: CropAspectPreset = .free
     var keepCropRatio: Bool { cropAspectPreset != .free }
     @Published var cropAspect = 16.0 / 9
@@ -302,7 +319,7 @@ final class Editor: ObservableObject {
 
     // Combine paired width/height edits and limit slider updates to 30 Hz.
     private func schedulePreview() {
-        guard refreshTask == nil, !filters.isEmpty || !layers.isEmpty || playbackFilters.current != nil else { return }
+        guard refreshTask == nil, renderCanvas != nil || !filters.isEmpty || !layers.isEmpty || playbackFilters.current != nil else { return }
         refreshTask = Task { [weak self] in
             // Installing a composition during a scrub can interrupt the seek.
             // Keep coalescing edits until the player reaches its latest target.
@@ -739,6 +756,7 @@ final class Editor: ObservableObject {
                        colorMode: colorMode, loopType: loopType, loopCount: loopCount, loopDelayMS: loopDelayMS,
                        speedPercent: speedPercent, reduceAPNGColors: reduceAPNGColors)
         if settings.usesAPNGShades { settings.colors = apngShades }
+        settings.canvas = renderCanvas
         settings.filters = filters
         settings.overlays = overlaySnapshots
         settings.compression = compression
@@ -830,6 +848,7 @@ final class Editor: ObservableObject {
                 playbackFilters.reset()
                 previewIncludesCrop = false
                 sidebar = .export
+                layout = CanvasLayout(); canvasMode = false; canvasOptions = false
                 info = loaded; crop = Crop(); cropping = false
                 cropAspect = Double(loaded.width) / Double(loaded.height)
                 cropAspectPreset = keepCropRatio ? .original : .free
@@ -845,7 +864,7 @@ final class Editor: ObservableObject {
                 setEnd(loaded.duration)
                 seek(loaded.firstFrameTime) // the new item starts at 0, possibly inside that empty edit
                 outputAnchor = .width(min(640, loaded.width))
-                (width, height) = outputAnchor.size(aspect: cropPixelAspect)
+                (width, height) = outputAnchor.size(aspect: outputAspect)
                 exported = nil; exportStatus = nil; exportOutcome = nil
                 status = Self.summary(loaded)
             } catch {
@@ -861,28 +880,28 @@ final class Editor: ObservableObject {
             }
         }
     }
-    /// Width was edited (or the lock turned on); with the lock on, height follows the crop's pixel
+    /// Width was edited (or the lock turned on); with the lock on, height follows the canvas’s pixel
     /// proportions and both sides scale down together at the limit. Unlinked sides clamp independently.
     func updateWidth() {
         outputAnchor = .width(max(1, width))
-        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
+        if linked { (width, height) = outputAnchor.size(aspect: outputAspect) }
         else { width = min(ExportSettings.maximumDimension, max(1, width)) }
     }
     /// Height was edited; the counterpart of `updateWidth`.
     func updateHeight() {
         outputAnchor = .height(max(1, height))
-        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
+        if linked { (width, height) = outputAnchor.size(aspect: outputAspect) }
         else { height = min(ExportSettings.maximumDimension, max(1, height)) }
     }
-    /// The crop changed; linked sizes follow it from the user's last chosen side.
-    private func cropChanged() {
+    /// The crop or canvas changed; linked sizes follow it from the user's last chosen side.
+    private func geometryChanged() {
         schedulePreview()
-        if linked { (width, height) = outputAnchor.size(aspect: cropPixelAspect) }
+        if linked { (width, height) = outputAnchor.size(aspect: outputAspect) }
     }
-    func useCropSizeForOutput() {
+    func useCanvasSizeForOutput() {
         guard info != nil else { return }
-        outputAnchor = .width(pixelCrop(.width))
-        (width, height) = outputAnchor.size(aspect: cropPixelAspect)
+        outputAnchor = .width(canvas.width)
+        (width, height) = outputAnchor.size(aspect: outputAspect)
     }
     func export() {
         guard let info, canExport else { return }

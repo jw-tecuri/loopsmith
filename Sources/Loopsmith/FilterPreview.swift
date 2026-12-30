@@ -15,7 +15,7 @@ struct FilterPreview: Equatable, Sendable {
         // bypassed, keep the same composition and apply only crop and scaling.
         guard let render = FilterRender(filters: editor.filters, width: editor.width, height: editor.height,
                                         crop: editor.crop, keepDisabledStack: true,
-                                        overlays: editor.overlaySnapshots) else { return nil }
+                                        overlays: editor.overlaySnapshots, canvas: editor.renderCanvas) else { return nil }
         self.render = render
         editing = editor.cropping
         size = editing ? CGSize(width: info.width, height: info.height) : CGSize(width: render.width, height: render.height)

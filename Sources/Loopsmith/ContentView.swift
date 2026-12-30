@@ -234,15 +234,14 @@ struct ContentView: View {
     private static let pixelFieldWidth: CGFloat = 57
     private static let buttonLabelHeight: CGFloat = 18
 
+    private var geometryName: String { model.canvasMode ? "Canvas" : "Crop" }
+    private var geometryPreset: CropAspectPreset { model.canvasMode ? model.layout.preset : model.cropAspectPreset }
+
     private var cropControls: some View {
         let menuWidth: CGFloat = 84
         return VStack(alignment: .leading, spacing: Self.controlRowSpacing) {
             HStack(spacing: 6) {
-                Toggle(isOn: $model.cropping) {
-                    Text("Crop").frame(maxWidth: .infinity, minHeight: Self.buttonLabelHeight)
-                }.toggleStyle(.button).frame(width: menuWidth)
-                    .accessibilityLabel("Edit Crop")
-                    .buttonHelp(model.cropping ? "Show the cropped preview" : "Edit the crop rectangle")
+                CanvasControls(model: model).frame(width: menuWidth)
                 cropField("X", field: .x)
                 cropField("Y", field: .y)
             }.frame(height: Self.controlRowHeight)
@@ -258,12 +257,12 @@ struct ContentView: View {
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: model.keepCropRatio ? "lock.fill" : "lock.open")
+                        Image(systemName: geometryPreset != .free ? "lock.fill" : "lock.open")
                             .font(.system(size: 9))
-                        Text(model.cropAspectPreset.shortLabel).font(.system(size: 12))
+                        Text(geometryPreset.shortLabel).font(.system(size: 12))
                     }
-                }.frame(width: menuWidth).accessibilityLabel("Crop aspect ratio")
-                    .buttonHelp("Choose crop proportions, lock the current proportions, or choose Free to resize freely")
+                }.frame(width: menuWidth).accessibilityLabel("\(geometryName) aspect ratio")
+                    .buttonHelp("Choose proportions, lock the current proportions, or choose Free to resize freely")
                 cropField("W", field: .width)
                 cropField("H", field: .height)
             }.frame(height: Self.controlRowHeight)
@@ -277,38 +276,48 @@ struct ContentView: View {
             Button { model.confirmingCropReset = true } label: {
                 Image(systemName: "arrow.counterclockwise").frame(width: iconWidth, height: Self.buttonLabelHeight)
             }.frame(height: Self.controlRowHeight)
-                .accessibilityLabel("Reset crop").buttonHelp("Reset crop")
-                .alert("Reset crop?", isPresented: $model.confirmingCropReset) {
+                .accessibilityLabel("Reset \(geometryName)").buttonHelp("Reset \(geometryName)")
+                .alert("Reset \(geometryName)?", isPresented: $model.confirmingCropReset) {
                     Button("Cancel", role: .cancel) { }
-                    Button("Reset Crop", role: .destructive) { model.resetCrop() }
+                    Button("Reset \(geometryName)", role: .destructive) {
+                        if model.canvasMode { model.layout = CanvasLayout() } else { model.resetCrop() }
+                    }
                 } message: {
-                    Text("Restore the crop to the full video frame?")
+                    Text(model.canvasMode ? "Remove all margins and reset the background?" : "Restore the crop to the full video frame?")
                 }
-            Button { model.useCropSizeForOutput() } label: {
+            Button { model.useCanvasSizeForOutput() } label: {
                 Image(systemName: "arrow.right").frame(width: iconWidth, height: Self.buttonLabelHeight)
             }.frame(height: Self.controlRowHeight)
-                .accessibilityLabel("Use crop size for output").buttonHelp("Set output dimensions to the crop’s pixel size (up to \(ExportSettings.maximumDimension) pixels per side)")
+                .accessibilityLabel("Use canvas size for output").buttonHelp("Set output dimensions to the full canvas size (up to \(ExportSettings.maximumDimension) pixels per side)")
         }
     }
 
     private func cropAspectItem(_ preset: CropAspectPreset) -> some View {
         Toggle(preset.menuLabel, isOn: Binding(
-            get: { preset == model.cropAspectPreset },
-            set: { selected in if selected { model.setCropAspect(preset) } }))
+            get: { preset == geometryPreset },
+            set: { selected in
+                guard selected else { return }
+                if model.canvasMode { model.chooseCanvasAspect(preset) } else { model.setCropAspect(preset) }
+            }))
     }
     private func cropField(_ label: String, field: CropPixelField) -> some View {
-        let title = "Crop \(label) in source pixels"
-        let help = "\(title). Editing this value turns on Crop."
-        let value = Binding(get: { model.pixelCrop(field) }, set: {
-            if $0 != model.pixelCrop(field) { model.setPixelCrop(field, $0) }
+        let canvas = model.canvasMode
+        let title = "\(geometryName) \(label) in source pixels"
+        let help = canvas ? (field == .x || field == .y ? "Position the video from the top left of the canvas" :
+                            "Size of the full canvas in source pixels, including margins") : "\(title). Editing this value turns on Crop."
+        let value = Binding(get: { canvas ? model.canvas.pixel(field) : model.pixelCrop(field) }, set: {
+            if canvas { model.setCanvasPixel(field, $0) } else { model.setPixelCrop(field, $0) }
         })
+        func canStep(_ delta: Int) -> Bool {
+            canvas ? model.canStepCanvas(field, by: delta) : model.canStepCrop(field, by: delta)
+        }
         return HStack(spacing: 2) {
             Text(label).font(.system(size: 12)).frame(width: 11)
-            IntegerField(title, value: value)
+            IntegerField(title, value: value).id(canvas)
                 .frame(width: Self.pixelFieldWidth).controlHelp(help)
             Stepper(title,
-                    onIncrement: model.canStepCrop(field, by: 1) ? { value.wrappedValue += 1 } : nil,
-                    onDecrement: model.canStepCrop(field, by: -1) ? { value.wrappedValue -= 1 } : nil)
+                    onIncrement: canStep(1) ? { value.wrappedValue += 1 } : nil,
+                    onDecrement: canStep(-1) ? { value.wrappedValue -= 1 } : nil)
                 .labelsHidden().fixedSize().buttonHelp(help)
         }
     }
@@ -321,7 +330,7 @@ struct ContentView: View {
                     IntegerField("Output width", value: Binding(get: { model.width }, set: { model.width = $0; model.updateWidth() })).frame(width: Self.pixelFieldWidth)
                     Text("×").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 10)
                     IntegerField("Output height", value: Binding(get: { model.height }, set: { model.height = $0; model.updateHeight() })).frame(width: Self.pixelFieldWidth)
-                }.controlHelp("Output width and height in pixels. Lock proportions to follow the crop.")
+                }.controlHelp("Output width and height in pixels. Lock proportions to follow the canvas.")
             }.frame(height: Self.controlRowHeight)
             HStack(spacing: 6) {
                 Toggle(isOn: $model.linked) {

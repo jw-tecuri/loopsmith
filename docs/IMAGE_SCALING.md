@@ -2,7 +2,7 @@
 
 ## Current export path
 
-Active [filters or overlays](ARCHITECTURE.md#live-filters-and-overlays) use Core Image Lanczos scaling at output resolution before applying the stack. The paths and measurements below describe exports without active filters or overlays.
+Active [filters or overlays](ARCHITECTURE.md#live-filters-and-overlays) and [canvas margins](ARCHITECTURE.md#canvas) use Core Image Lanczos scaling to the video rectangle at output resolution. The paths and measurements below describe exports without these features.
 
 [FrameRenderer](../Sources/LoopsmithCore/FrameRenderer.swift) uses standard vImage resampling on opaque resized frames. It converts the source crop to encoded sRGB with `vImageBuffer_InitWithCGImage` and `kvImageNoAllocate`, then scales all four channels with `vImageScale_ARGB8888`. The output is opaque RGBA. Grayscale uses linear-light luminance after scaling. Each export reuses one conversion buffer up to 64 MiB while decoding can proceed in parallel. Core Graphics handles 1:1, alpha, larger crops and conversion or scaling failures.
 

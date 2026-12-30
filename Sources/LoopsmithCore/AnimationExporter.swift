@@ -84,7 +84,8 @@ public actor AnimationExporter {
     static func samplesRenderedFrames(_ settings: ExportSettings) -> Bool {
         guard settings.usesOptimizedPalette else { return false }
         // Source thumbnails lack the effects and can choose entirely wrong colors.
-        if settings.filters.contains(where: \.enabled) || settings.overlays.contains(where: \.enabled) { return true }
+        if settings.canvas != nil || settings.filters.contains(where: \.enabled)
+            || settings.overlays.contains(where: \.enabled) { return true }
         return (2...paletteSampleLimit).contains(settings.sourceFrameCount)
             && renderedFramesFit(settings, bytes: 64 * 1024 * 1024)
     }
@@ -203,6 +204,13 @@ public actor AnimationExporter {
                                     allowKey: Bool, progress: @Sendable (Double) async -> Void) async throws -> AnimationExportOutcome {
         let settings = requestedSettings.forVideo(info)
         try settings.validate(duration: info.duration, firstFrameTime: info.firstFrameTime)
+        if let canvas = settings.canvas {
+            let video = settings.crop.pixelRect(width: info.width, height: info.height)
+            guard canvas.x >= 0, canvas.y >= 0, canvas.width > canvas.x, canvas.height > canvas.y,
+                  canvas.width - canvas.x >= Int(video.width), canvas.height - canvas.y >= Int(video.height) else {
+                throw LoopsmithError.invalidSettings("The canvas must contain the entire cropped video.")
+            }
+        }
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
         // Its own error names the folder and the reason (permissions, a read-only volume, a full disk).
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
@@ -252,7 +260,7 @@ public actor AnimationExporter {
         }
         let renderer = try FrameRenderer(crop: settings.crop, width: settings.width, height: settings.height,
                                          grayscale: settings.grayscale, filters: settings.filters,
-                                         overlays: settings.overlays)
+                                         overlays: settings.overlays, canvas: settings.canvas)
         var renderedFrames = [[UInt8]]()
         var palette: IndexedPalette?
         let reuseFrames = Self.canReuseRenderedFrames(settings)
