@@ -54,7 +54,7 @@ Optimized color palettes use [Oklab](../Sources/LoopsmithCore/Oklab.swift). Weig
 
 For optimized color palettes, the mapper splits each frame into up to four horizontal bands. Workers share a read-only search tree and each writes its own output rows and 512 KiB slice of the export’s 2 MiB cache. Bayer offsets use absolute canvas coordinates. All workers finish before the encoder consumes the frame. Cache hits require the full RGB key. On a miss, the mapper searches a fixed-point Oklab tree. Both searches resolve equal distances in favor of the lower palette index.
 
-The exporter writes beside the destination in a temporary directory. It only reports completion after the finished file is in place. The preview reads the exported file locally.
+The exporter writes beside the destination in a temporary directory. Before encoding and again before publication it compares file identifiers to protect the source. When those are missing, it compares device and inode numbers, rejecting ambiguous overwrites. Automatic GIF and APNG verification normally maps the completed file. If mapping fails, the verifier reads files up to 64 MiB directly and copies larger files to local temporary storage in cancellable 1 MiB blocks for mapping. It only reports completion after the finished file is in place. The preview reads the exported file locally.
 
 ## Further reading
 

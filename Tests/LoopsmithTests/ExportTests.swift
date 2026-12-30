@@ -399,6 +399,54 @@ struct ExportTests {
         #expect(try Data(contentsOf: link) == original)
     }
 
+    @Test func fallbackFileIdentityFollowsLinksAndRejectsUnknownFiles() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.mov")
+        let other = folder.appendingPathComponent("other.gif")
+        let hard = folder.appendingPathComponent("hard.gif")
+        let symbolic = folder.appendingPathComponent("symbolic.gif")
+        try Data([1]).write(to: source)
+        try Data([1]).write(to: other)
+        try FileManager.default.linkItem(at: source, to: hard)
+        try FileManager.default.createSymbolicLink(at: symbolic, withDestinationURL: source)
+        #expect(try AnimationExporter.sameFileByStat(source, source))
+        #expect(try AnimationExporter.sameFileByStat(source, hard))
+        #expect(try AnimationExporter.sameFileByStat(symbolic, hard))
+        #expect(try !AnimationExporter.sameFileByStat(source, other))
+        #expect(throws: LoopsmithError.self) {
+            try AnimationExporter.sameFileByStat(source, folder.appendingPathComponent("missing"))
+        }
+    }
+
+    @Test func verificationFallbackPreservesEveryByteAfterLocalCopyIsRemoved() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("export.png")
+        var bytes = Data(repeating: 87, count: (2 << 20) + 1)
+        bytes[1 << 20] = 45
+        bytes[2 << 20] = 93
+        try bytes.write(to: url)
+        let direct = try AnimationExporter.unmappableFileData(at: url, readLimit: bytes.count)
+        let copied = try AnimationExporter.unmappableFileData(at: url, readLimit: bytes.count - 1)
+        try FileManager.default.removeItem(at: url)
+        #expect(direct == bytes && copied == bytes)
+        #expect(throws: (any Error).self) { try AnimationExporter.unmappableFileData(at: url) }
+    }
+
+    @Test func cancelledVerificationStopsBeforeCopyingLargeExports() async throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("export.png")
+        try Data([1]).write(to: url)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try AnimationExporter.unmappableFileData(at: url, readLimit: 0)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: url) == Data([1]))
+    }
+
     @Test func publicationRechecksDestinationAfterEncoding() throws {
         let folder = try directory()
         defer { try? FileManager.default.removeItem(at: folder) }

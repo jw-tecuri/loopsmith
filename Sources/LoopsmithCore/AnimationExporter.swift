@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 // AVAssetImageGenerator lacks Sendable conformance. Each export owns one
 // generator and joins the decoding task before reusing it or tearing it down.
 @preconcurrency import AVFoundation
@@ -413,10 +414,64 @@ public actor AnimationExporter {
             throw LoopsmithError.invalidSettings("Choose a regular file as the export destination.")
         }
         let input = try source.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey])
-        guard let id = input.fileResourceIdentifier, let other = target.fileResourceIdentifier, !id.isEqual(other) else {
+        let sameFile: Bool
+        if let id = input.fileResourceIdentifier, let other = target.fileResourceIdentifier {
+            sameFile = id.isEqual(other)
+        } else {
+            sameFile = try sameFileByStat(source, url)
+        }
+        guard !sameFile else {
             throw LoopsmithError.invalidSettings("Choose a different file to avoid replacing the source video.")
         }
         return true
+    }
+
+    // Some volumes omit Foundation identifiers. Comparing paths alone would
+    // miss hard links. stat follows symlinks and identifies the mounted file.
+    static func sameFileByStat(_ source: URL, _ destination: URL) throws -> Bool {
+        func identity(_ url: URL) throws -> (dev_t, ino_t) {
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_ino != 0 else {
+                throw LoopsmithError.invalidSettings("Could not verify that the destination differs from the source video. Choose a new filename.")
+            }
+            return (info.st_dev, info.st_ino)
+        }
+        return try identity(source) == identity(destination)
+    }
+
+    // Keep large exports out of the heap even on volumes without mmap.
+    // The local mapping remains valid after its temporary file is unlinked.
+    static func verificationData(at url: URL) throws -> Data {
+        try Task.checkCancellation()
+        if let data = try? Data(contentsOf: url, options: .alwaysMapped) { return data }
+        return try unmappableFileData(at: url)
+    }
+
+    static func unmappableFileData(at url: URL, readLimit: Int = 64 * 1024 * 1024) throws -> Data {
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= readLimit {
+            return try Data(contentsOf: url)
+        }
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("loopsmith-verify-\(UUID().uuidString)")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent("data")
+        try Data().write(to: copy)
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: copy)
+        defer { try? output.close() }
+        // A network copy can take minutes. Bound both memory and work between checks.
+        while true {
+            try Task.checkCancellation()
+            let copied = try autoreleasepool {
+                guard let block = try input.read(upToCount: 1 << 20), !block.isEmpty else { return false }
+                try output.write(contentsOf: block)
+                return true
+            }
+            if !copied { break }
+        }
+        return try Data(contentsOf: copy, options: .alwaysMapped)
     }
 
     static func publish(_ temporary: URL, to url: URL, source: URL, automaticGIF: ExportSettings?) throws {
@@ -430,8 +485,7 @@ public actor AnimationExporter {
     }
 
     private static func verifyAutomaticGIF(at url: URL, settings: ExportSettings) throws {
-        try Task.checkCancellation()
-        let bytes = try Data(contentsOf: url, options: .alwaysMapped)
+        let bytes = try verificationData(at: url)
         let frameCount = settings.frameCount
         var source: CGImageSource?
         let complete = try GIFValidation.complete(bytes, width: settings.width, height: settings.height, frameCount: frameCount) { index in
@@ -450,7 +504,7 @@ public actor AnimationExporter {
     /// Walk chunk boundaries without decoding or copying the compressed frames. A single
     /// sample is a plain PNG with no timing or loop metadata.
     static func verifyPNG(at url: URL, settings: ExportSettings) throws -> AnimationExportOutcome {
-        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        let data = try verificationData(at: url)
         let error = LoopsmithError.encoding("The exported PNG is incomplete")
         guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw error }
         func word(at index: Int) -> Int {
