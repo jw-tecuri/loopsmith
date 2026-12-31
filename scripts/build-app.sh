@@ -46,15 +46,19 @@ if [[ -n "$REVISION" ]]; then
   TAG_VERSION="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$REVISION" 2>/dev/null || true)"
   BUILD_DIRTY=false
 fi
-# The release workflow passes LOOPSMITH_VERSION; local builds use the latest release tag or 0.8.0.
+# GitHub tag archives have no .git directory. Recognize their extracted
+# folder name and leave other unversioned snapshots explicitly at 0.0.0.
+if [[ -z "$REVISION" && "${PROJECT_ROOT##*/}" =~ ^loopsmith-v?([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+  TAG_VERSION="${BASH_REMATCH[1]}"
+fi
 VERSION="${LOOPSMITH_VERSION:-${TAG_VERSION#v}}"
-VERSION="${VERSION:-0.8.0}"
+VERSION="${VERSION:-0.0.0}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf 'Version %s is not of the form 1.2.3.\n' "$VERSION" >&2; exit 1; fi
 # Keep the package path stable for SwiftPM's incremental cache, under the shared lock.
 SOURCE_PREPARED=1
 rm -rf "$SOURCE"
 mkdir -p "$SOURCE"
-inputs=(LICENSE THIRD_PARTY_NOTICES.md Package.swift Package.resolved Sources Tests Vendor Resources scripts/build-icon.sh)
+inputs=(LICENSE THIRD_PARTY_NOTICES.md Package.swift Package.resolved Sources Tests Vendor Resources scripts/build-icon.sh scripts/build-app.sh scripts/build-lock.sh)
 for input in "${inputs[@]}"; do
   if [[ -L "$input" ]]; then printf 'Build input is a symbolic link: %s\n' "$input" >&2; exit 1; fi
   if [[ -e "$input" ]]; then

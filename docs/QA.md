@@ -14,6 +14,7 @@ Before committing a screenshot, use a standard color profile such as Display P3 
 
 | Date | Mac | macOS | Toolchain | Scope |
 | --- | --- | --- | --- | --- |
+| 2026-12-31 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 245 tests passed. Checked [anamorphic preview, seek recovery, file drops and export safety](TEST_HISTORY.md#anamorphic-preview-and-export-safety). No full manual GUI pass. |
 | 2026-12-30 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 239 tests passed, including [ratio menu selection and the canvas guide](TEST_HISTORY.md#canvas-geometry-and-export). Offscreen checks only. |
 | 2026-12-30 | Apple Silicon | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 237 tests passed, including [canvas geometry and export](TEST_HISTORY.md#canvas-geometry-and-export) and AppKit drag events. No full manual GUI pass. |
 | 2026-12-29 | Apple M2 | 27.3.1 (26C91) | Command Line Tools, Swift 6.4.4 | All 204 tests passed. Checked [filtered export memory](TEST_HISTORY.md#filtered-export-memory) in repeated and long exports using an optimized harness. |

@@ -78,7 +78,8 @@ int LoopsmithWebPFinish(LoopsmithWebP *p, int timestamp, const char *path, int *
         WebPDataClear(&data);
         return 0;
     }
-    FILE *f = fopen(path, "wb");
+    // Exclusive creation refuses any pre-existing entry, including a symlink.
+    FILE *f = fopen(path, "wbx");
     int ok = 0;
     if (f) { ok = fwrite(data.bytes, 1, data.size, f) == data.size; if (fclose(f)) ok = 0; }
     if (!ok) snprintf(p->error, sizeof(p->error), "writing the file failed: %s", strerror(errno));

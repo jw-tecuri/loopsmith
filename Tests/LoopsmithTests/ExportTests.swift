@@ -1,6 +1,7 @@
 import Testing
 import AVFoundation
 import ImageIO
+import CWebP
 @testable import LoopsmithCore
 
 struct ExportTests {
@@ -388,7 +389,9 @@ struct ExportTests {
         let link = folder.appendingPathComponent("linked.gif")
         try FileManager.default.linkItem(at: info.url, to: link)
         let settings = ExportSettings(start: 0, end: 1, fps: 10, width: 40, height: 24, crop: Crop())
-        for destination in [info.url, link, folder] {
+        let dangling = folder.appendingPathComponent("dangling.gif")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: folder.appendingPathComponent("missing"))
+        for destination in [info.url, link, folder, dangling] {
             await #expect(throws: LoopsmithError.self) {
                 try await AnimationExporter().export(info: info, settings: settings, to: destination) { _ in
                     Issue.record("An invalid destination reached the encoder")
@@ -461,6 +464,37 @@ struct ExportTests {
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
         #expect(try Data(contentsOf: temporary) == Data([2]))
+    }
+
+    @Test func webPRefusesToWriteOrPublishASymbolicLink() throws {
+        let folder = try directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.mov")
+        let temporary = folder.appendingPathComponent("export.webp")
+        let destination = folder.appendingPathComponent("result.webp")
+        try Data([42]).write(to: source)
+        try FileManager.default.createSymbolicLink(at: temporary, withDestinationURL: source)
+        let encoder = try #require(LoopsmithWebPCreate(2, 2, 0, 1, 50, 4, 0, 1 << 20))
+        defer { LoopsmithWebPDestroy(encoder) }
+        let frame = [UInt8](repeating: 255, count: 16)
+        try #require(LoopsmithWebPAdd(encoder, frame, 8, 0) != 0)
+        var animated: Int32 = 0
+        #expect(LoopsmithWebPFinish(encoder, 100, temporary.path, &animated) == 0)
+        #expect(throws: LoopsmithError.self) {
+            try AnimationExporter.publish(temporary, to: destination, source: source, automaticGIF: nil)
+        }
+        #expect(try Data(contentsOf: source) == Data([42]))
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @Test func leadInAloneIsNotAnExportableRange() throws {
+        var settings = ExportSettings(start: 0.9985, end: 0.999, fps: 10, width: 20, height: 20, crop: Crop())
+        for end in [0.999, 1.0] {
+            settings.end = end
+            #expect(throws: LoopsmithError.self) { try settings.validate(duration: 2, firstFrameTime: 1) }
+        }
+        settings.end = 1.1
+        try settings.validate(duration: 2, firstFrameTime: 1)
     }
 
     @Test func testInvalidSettings() throws {

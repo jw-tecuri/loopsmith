@@ -198,6 +198,21 @@ struct CanvasTests {
         }
     }
 
+    @Test func anamorphicPlaybackUsesDisplayPixelsForCropAndCanvas() throws {
+        let input = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 80, height: 48))
+        let size = CGSize(width: 96, height: 48)
+        let canvas = VideoCanvas(width: 120, height: 60, x: 12, y: 6)
+        for crop in [Crop(), Crop(x: 0.25, width: 0.75)] {
+            let renderer = try #require(FilterRender(filters: [], width: 120, height: 60, crop: crop, canvas: canvas))
+            let preview = renderer.render(input, sourceSize: size)
+            let frame = try #require(FilterRender.context.createCGImage(preview, from: preview.extent))
+            let pixels = try rgbaBytes(frame)
+            let white = (0..<120).filter { pixels[(30 * 120 + $0) * 4] > 128 }
+            #expect(white == Array(12..<(crop.width == 1 ? 108 : 84)))
+            #expect(renderer.render(input, editingCrop: true, sourceSize: size).extent.size == size)
+        }
+    }
+
     @Test func filtersStayInsideVideoAndCropEditingRestoresSourceCoordinates() throws {
         let input = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 80, height: 48))
         let invert = try #require(VideoFilter.groups.flatMap(\.filters).first { $0.title == "Invert" })

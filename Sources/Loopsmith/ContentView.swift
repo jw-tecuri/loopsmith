@@ -99,8 +99,10 @@ struct ContentView: View {
         .onDisappear { model.pause() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard !model.busy, let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url { Task { @MainActor in model.load(url) } }
+            let finish = model.beginDrop()
+            _ = provider.loadObject(ofClass: URL.self) { url, error in
+                let detail = error?.localizedDescription
+                Task { @MainActor in finish(url, detail) }
             }
             return true
         }

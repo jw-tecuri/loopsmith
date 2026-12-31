@@ -2,6 +2,12 @@
 
 These notes describe earlier builds. Run numbers refer to the original development repository. For the current procedure see [QA](QA.md).
 
+## Anamorphic preview and export safety
+
+A 40:33 pixel aspect fixture produced an 80 × 48 composition image and a 96 × 48 decoded still. On a 120 × 60 canvas, the moving picture originally ended 16 pixels early. After correcting display geometry, both paths covered columns 12 through 107 inclusive. [Canvas tests](../Tests/LoopsmithTests/CanvasTests.swift) check the same margins with and without cropping.
+
+[Editor tests](../Tests/LoopsmithTests/EditorTests.swift) deliver a late file drop while the export destination is being chosen and simulate an interrupted seek with Play pending. [Export tests](../Tests/LoopsmithTests/ExportTests.swift) check dangling destinations, WebP staging links and selections entirely before the first frame. The separate [preview memory investigation](investigations/preview-memory.md) compares three ways of opening large exports.
+
 ## Canvas geometry and export
 
 The default SwiftUI menu drew a narrower bezel for short titles even in an 84-point frame. The native pull-down keeps its width as the title changes. The menu test checks every preset and distinguishes the visible Free option from the hidden item that supplies the button title. An offscreen player test checks the gray guide against the unused area and the picture before and after zooming.

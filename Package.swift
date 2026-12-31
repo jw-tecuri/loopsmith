@@ -19,6 +19,6 @@ let package = Package(
         .target(name: "LoopsmithCore", dependencies: ["CWebP"]),
         .executableTarget(name: "Loopsmith", dependencies: ["LoopsmithCore"]),
         // Media pipeline and editor-model tests; the editor is tested through the app target itself.
-        .testTarget(name: "LoopsmithTests", dependencies: ["LoopsmithCore", "Loopsmith", "CWebPTestSupport"])
+        .testTarget(name: "LoopsmithTests", dependencies: ["LoopsmithCore", "Loopsmith", "CWebP", "CWebPTestSupport"])
     ]
 )

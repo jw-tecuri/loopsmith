@@ -69,7 +69,7 @@ import LoopsmithCore
         editor.frameStep = 1
         let still = folder.appendingPathComponent("still.webp")
         editor.setEnd(0.1)
-        editor.export(to: still)
+        editor.export { _, _ in still }
         await editor.exportTask?.value
         #expect(editor.exported == still)
         #expect(editor.exportOutcome == .stillImage)
@@ -78,7 +78,7 @@ import LoopsmithCore
 
         let animated = folder.appendingPathComponent("animated.webp")
         editor.setEnd(0.5)
-        editor.export(to: animated)
+        editor.export { _, _ in animated }
         #expect(editor.exportOutcome == nil)
         await editor.exportTask?.value
         #expect(editor.exported == animated)
@@ -1253,6 +1253,65 @@ import LoopsmithCore
         let target = 4 + 2.5 * direction
         editor.seek(target)
         try await expectPlaybackStart(editor, at: target)
+    }
+
+    @Test(arguments: [true, false])
+    func failedSeekRetainsPlayOnceAndIgnoresStaleReplies(retryFinishes: Bool) async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let editor = try await loaded(helper.fixture(in: folder))
+        let info = try #require(editor.info)
+        try await show(editor, 0.5)
+        editor.seek(1)
+        editor.playing = true
+        let target = info.frameTime(1, aim: info.positionAim)
+        let first = try #require(editor.seekID)
+        editor.completeSeek(id: first, time: target, finished: false, retry: false)
+        let second = try #require(editor.seekID)
+        #expect(first != second && editor.playing)
+        editor.completeSeek(id: first, time: target, finished: true, retry: false)
+        #expect(editor.seekID == second)
+        if retryFinishes {
+            defer { editor.pause() }
+            try await eventually("the retried seek starts playback") {
+                editor.seekID == nil && editor.player.rate > 0
+            }
+            #expect(editor.playing && editor.error == nil)
+        } else {
+            editor.completeSeek(id: second, time: target, finished: false, retry: true)
+            #expect(editor.seekID == nil && !editor.playing && editor.error != nil)
+        }
+    }
+
+    @Test func pendingDropCannotReplaceClipWhileChoosingExportDestination() async throws {
+        let folder = try helper.directory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try await helper.fixture(in: folder)
+        let other = try await helper.fixture(in: folder)
+        let editor = try await loaded(source)
+        let finish = editor.beginDrop()
+        editor.export { proposedSource, _ in
+            #expect(proposedSource == source)
+            finish(other, nil)
+            #expect(!editor.loading)
+            return nil
+        }
+        await editor.importTask?.value
+        #expect(editor.info?.url == source)
+        #expect(editor.canExport && editor.exportTask == nil)
+    }
+
+    @Test func droppedFileErrorsAreReportedAndStaleResultsIgnored() {
+        let editor = Editor()
+        let stale = editor.beginDrop()
+        let current = editor.beginDrop()
+        stale(URL(fileURLWithPath: "/stale.mov"), nil)
+        #expect(editor.importTask == nil)
+        current(nil, "Provider failed")
+        #expect(editor.error == "Provider failed")
+        editor.error = nil
+        editor.beginDrop()(nil, nil)
+        #expect(editor.error != nil)
     }
 
     @Test func repeatedPlayPauseKeepsTheDecodedItemAttached() async throws {

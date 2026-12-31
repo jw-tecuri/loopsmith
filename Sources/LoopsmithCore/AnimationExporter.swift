@@ -213,7 +213,8 @@ public actor AnimationExporter {
         }
         let workspace = url.deletingLastPathComponent().appendingPathComponent(".loopsmith-\(UUID().uuidString)", isDirectory: true)
         // Its own error names the folder and the reason (permissions, a read-only volume, a full disk).
-        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: workspace) }
         let temporary = workspace.appendingPathComponent("export.\(settings.format.fileExtension)")
         let generator = VideoInfo.frameGenerator(for: AVURLAsset(url: info.url))
@@ -413,14 +414,25 @@ public actor AnimationExporter {
         return outcome
     }
 
+    // Check the directory entry itself. fileExists follows links and reports
+    // a dangling link as a free name, even though publication will fail.
+    private static func regularFileExists(_ url: URL) throws -> Bool {
+        var entry = stat()
+        guard lstat(url.path, &entry) == 0 else {
+            if errno == ENOENT { return false }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard entry.st_mode & S_IFMT == S_IFREG else {
+            throw LoopsmithError.invalidSettings("Choose a regular file as the export destination.")
+        }
+        return true
+    }
+
     // Check before doing expensive work and again just before replacing an existing file.
     // Compare file identities so a different spelling or hard link cannot hide the input.
     private static func canReplace(_ url: URL, source: URL) throws -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        let target = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .fileResourceIdentifierKey])
-        guard target.isRegularFile == true else {
-            throw LoopsmithError.invalidSettings("Choose a regular file as the export destination.")
-        }
+        guard try regularFileExists(url) else { return false }
+        let target = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey])
         let input = try source.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey])
         let sameFile: Bool
         if let id = input.fileResourceIdentifier, let other = target.fileResourceIdentifier {
@@ -483,6 +495,9 @@ public actor AnimationExporter {
     }
 
     static func publish(_ temporary: URL, to url: URL, source: URL, automaticGIF: ExportSettings?) throws {
+        guard try regularFileExists(temporary) else {
+            throw LoopsmithError.encoding("the temporary export is missing")
+        }
         if let automaticGIF {
             try verifyAutomaticGIF(at: temporary, settings: automaticGIF)
         }

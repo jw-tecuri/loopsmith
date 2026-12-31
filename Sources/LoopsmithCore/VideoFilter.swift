@@ -150,6 +150,13 @@ public struct FilterRender: Equatable, Sendable {
         if extent.isInfinite {
             let size = sourceSize ?? CGSize(width: width, height: height)
             source = input.cropped(to: CGRect(origin: .zero, size: size))
+        } else if let size = sourceSize, size != extent.size, !extent.isEmpty,
+                  size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+            // The player can supply coded pixels for anamorphic video. Match
+            // the generator's display pixels before rounding crop/canvas edges.
+            source = input.transformed(by: .init(translationX: -extent.minX, y: -extent.minY))
+                .transformed(by: .init(scaleX: size.width / extent.width, y: size.height / extent.height))
+                .cropped(to: CGRect(origin: .zero, size: size))
         } else {
             source = input
         }

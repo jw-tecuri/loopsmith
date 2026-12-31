@@ -234,6 +234,8 @@ public struct ExportSettings: Sendable {
             let seconds = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(3))
             return "Set End on or after Start, both within the video (\(first.formatted(seconds))–\(duration.formatted(seconds)) s)."
         }
+        // A rounded Start may precede the first sample, but End is exclusive.
+        guard end > first else { return "The selection ends before the first video frame is included." }
         guard fps.isFinite, fps > 0, fps <= Self.maximumFrameRate else {
             return "Set a frame rate above 0 and no higher than \(Self.maximumFrameRate.formatted()) fps."
         }

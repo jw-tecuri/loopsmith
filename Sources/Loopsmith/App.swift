@@ -255,6 +255,7 @@ final class Editor: ObservableObject {
     var exportTask: Task<Void, Never>?
     private(set) var importTask: Task<Void, Never>?
     private var importID = UUID()
+    private var pendingDrop: UUID?
     init() {
         player.isMuted = true
         observePlaybackSession()
@@ -589,20 +590,30 @@ final class Editor: ObservableObject {
     }
     /// Play can arrive while a scrub is still decoding. Only the latest seek
     /// may start playback, whether it reused the loop or prepared a new one.
-    private func seekPlayer(to time: CMTime) {
+    private func seekPlayer(to time: CMTime, retry: Bool = false) {
         let id = UUID(); seekID = id
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
-                guard let self, self.seekID == id else { return }
-                self.seekID = nil
-                if let latest = self.aimedTime, latest != time {
-                    self.seekPlayer(to: latest)
-                    return
-                }
-                guard self.playing else { return }
-                if finished { self.player.play() }
-                else { self.seek(self.playhead) }
+                self?.completeSeek(id: id, time: time, finished: finished, retry: retry)
             }
+        }
+    }
+
+    func completeSeek(id: UUID, time: CMTime, finished: Bool, retry: Bool) {
+        guard seekID == id else { return }
+        seekID = nil
+        if let latest = aimedTime, latest != time {
+            seekPlayer(to: latest)
+            return
+        }
+        guard playing else { return }
+        if finished {
+            player.play()
+        } else if !retry {
+            // A manual seek would clear the pending Play request.
+            seekPlayer(to: time, retry: true)
+        } else {
+            playbackFailed("Could not seek to the selected frame. Try another frame.")
         }
     }
     func step(_ direction: Double) {
@@ -821,7 +832,23 @@ final class Editor: ObservableObject {
     }
     var settingsAreValid: Bool { info != nil && settingsProblem == nil }
     var canExport: Bool { settingsAreValid && !busy }
+    // Finder may resolve a file URL after another Open, drop or Save dialog.
+    func beginDrop() -> @MainActor @Sendable (URL?, String?) -> Void {
+        let id = UUID()
+        pendingDrop = id
+        return { [weak self] url, detail in
+            guard let self, self.pendingDrop == id else { return }
+            self.pendingDrop = nil
+            guard let url, url.isFileURL else {
+                self.error = detail ?? "Could not read the dropped file. Try Open Video instead."
+                return
+            }
+            self.load(url)
+        }
+    }
+
     func open() {
+        pendingDrop = nil
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
         panel.allowsMultipleSelection = false
@@ -833,6 +860,7 @@ final class Editor: ObservableObject {
     }
     func load(_ url: URL) {
         guard !exporting, overlayImport == nil else { return }
+        pendingDrop = nil
         pause(); loading = true; status = "Reading video…"
         importTask?.cancel()
         let id = UUID(); importID = id
@@ -913,18 +941,23 @@ final class Editor: ObservableObject {
         (width, height) = outputAnchor.size(aspect: outputAspect)
     }
     func export() {
-        guard let info, canExport else { return }
-        pause()
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [format.contentType]
-        panel.nameFieldStringValue = info.url.deletingPathExtension().lastPathComponent + "." + format.fileExtension
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        export(to: url)
+        export { source, format in
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [format.contentType]
+            panel.nameFieldStringValue = source.deletingPathExtension().lastPathComponent + "." + format.fileExtension
+            return panel.runModal() == .OK ? panel.url : nil
+        }
     }
-    func export(to url: URL) {
+
+    func export(chooseDestination: (URL, OutputFormat) -> URL?) {
         guard let info, canExport else { return }
+        // The modal panel runs a nested event loop. Invalidate pending drops
+        // and capture the export before any provider completion can run.
+        pendingDrop = nil
         pause()
         let config = settings
+        let clip = importID
+        guard let url = chooseDestination(info.url, config.format), clip == importID, !busy else { return }
         exporting = true; progress = 0; exported = nil; exportOutcome = nil
         exportStatus = "Encoding \(config.format.rawValue)…"
         exportTask = Task {
